@@ -1,0 +1,164 @@
+name: PR Guard (경계·환경·위생 자동 검사)
+
+on:
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  pr-guard:
+    name: PR 적절성 자동 검사
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run PR Guard checks
+        shell: python3 {0}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          STEP_SUMMARY: ${{ github.step_summary }}
+        run: |
+          import os
+          import re
+          import subprocess
+          import sys
+
+          base_ref = os.environ["BASE_REF"]
+          head_ref = os.environ["HEAD_REF"]
+          summary_path = os.environ["STEP_SUMMARY"]
+
+          diff_out = subprocess.check_output(
+              ["git", "diff", "--name-status", f"origin/{base_ref}...HEAD"],
+              text=True,
+          ).splitlines()
+
+          changed_files = []
+          non_deleted_files = []
+          for line in diff_out:
+              if not line.strip():
+                  continue
+              parts = line.split("\t")
+              status = parts[0]
+              path = parts[-1]
+              changed_files.append((status, path))
+              if not status.startswith("D"):
+                  non_deleted_files.append(path)
+
+          errors = []
+          warnings = []
+
+          # 1. 금지된 빌드 산출물 / 임시 파일 혼입 검사
+          forbidden_patterns = [
+              r"(^|/)build/",
+              r"(^|/)install/",
+              r"(^|/)log/",
+              r"(^|/)__pycache__/",
+              r"(^|/)\.venv/",
+              r"(^|/)venv/",
+              r"^logs/dev/(?!\.gitkeep$)",
+              r"^노션 문서/",
+              r"\.(pyc|pyo|bag|db3|mcap)$",
+          ]
+          for path in non_deleted_files:
+              for pat in forbidden_patterns:
+                  if re.search(pat, path):
+                      errors.append(f"[금지 파일 혼입] `{path}` (`.gitignore` 대상이 PR에 포함됨)")
+                      break
+
+          # 2. 소유권 경계 검사 (브랜치 접두어 기준)
+          is_part_a_branch = bool(re.match(r"^(feat|fix)/a[-/]", head_ref))
+          is_part_b_branch = bool(re.match(r"^(feat|fix)/b[-/]", head_ref))
+
+          touched_a = [p for _, p in changed_files if p.startswith("bearing_ws/src/bearing_workcell/")]
+          touched_b = [p for _, p in changed_files if p.startswith("bearing_ws/src/bearing_logistics/")]
+          touched_common = [
+              p for _, p in changed_files
+              if p.startswith("bearing_ws/src/bearing_interfaces/")
+              or p.startswith("bearing_ws/src/bearing_description/")
+              or p in ("AGENTS.md", "requirements.txt", ".gitattributes", ".gitignore")
+          ]
+          touched_docs = [p for _, p in changed_files if p.startswith("docs/")]
+
+          if is_part_a_branch and touched_b:
+              errors.append(
+                  f"[소유권 경계 침범] 파트 A 브랜치(`{head_ref}`)에서 파트 B 영역(`bearing_logistics/`) 수정됨: {', '.join(touched_b[:5])}"
+              )
+          if is_part_b_branch and touched_a:
+              errors.append(
+                  f"[소유권 경계 침범] 파트 B 브랜치(`{head_ref}`)에서 파트 A 영역(`bearing_workcell/`) 수정됨: {', '.join(touched_a[:5])}"
+              )
+          if touched_common:
+              warnings.append(
+                  f"[공용 영역 변경 주의] 사전 합의가 필요한 공용 파일이 수정되었습니다: {', '.join(touched_common[:8])}"
+              )
+
+          # 3. 줄바꿈(CRLF) 혼입 검사 (Windows <-> Ubuntu 외장 SSD 안전장치)
+          text_exts = (
+              ".py", ".sh", ".bash", ".yaml", ".yml", ".xml", ".urdf", ".xacro",
+              ".sdf", ".world", ".srv", ".action", ".msg", ".cmake", ".md",
+              ".csv", ".jsonl", ".json", ".txt",
+          )
+          for path in non_deleted_files:
+              if path.endswith(text_exts) or os.path.basename(path) == "CMakeLists.txt":
+                  if os.path.isfile(path):
+                      with open(path, "rb") as f:
+                          data = f.read()
+                      if b"\r\n" in data:
+                          errors.append(f"[CRLF 줄바꿈 감지] `{path}` — LF로 변환 필요 (`.gitattributes` 확인)")
+
+          # 4. Gazebo Harmonic/Ignition 금지 API 혼입 검사 (Gazebo Classic 11 전용)
+          gz_forbidden = re.compile(r"\b(ros_gz|gz-sim|gz_sim|ign_gazebo|ignition-gazebo)\b")
+          for path in non_deleted_files:
+              if path.startswith("bearing_ws/src/") and path.endswith(
+                  (".py", ".xml", ".urdf", ".xacro", ".sdf", ".world", ".yaml", ".yml", ".txt")
+              ):
+                  if os.path.isfile(path):
+                      with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                          content = f.read()
+                      match = gz_forbidden.search(content)
+                      if match:
+                          errors.append(
+                              f"[Gazebo 버전 불일치] `{path}`에서 금지 API `{match.group(0)}` 감지 (Gazebo Classic 11 전용 `gazebo_ros` 사용 필수)"
+                          )
+
+          # 5. GitHub Actions Job Summary 작성
+          lines = [
+              "## PR Guard 자동 검수 리포트",
+              f"- **브랜치**: `{head_ref}` → `{base_ref}`",
+              f"- **총 변경 파일 수**: `{len(changed_files)}`개",
+              "",
+              "| 영역 | 변경 파일 수 | 비고 |",
+              "| :--- | :---: | :--- |",
+              f"| 파트 A (`bearing_workcell/`) | {len(touched_a)} | 임나경 소유 |",
+              f"| 파트 B (`bearing_logistics/`) | {len(touched_b)} | 강주호 소유 |",
+              f"| 공용 (`interfaces`/`description`/`AGENTS.md` 등) | {len(touched_common)} | 사전 합의 필요 |",
+              f"| 문서/로그 (`docs/`) | {len(touched_docs)} | SSOT / ADR / Worklog |",
+              "",
+          ]
+
+          if warnings:
+              lines.append("### ⚠️ 리뷰어 확인 필요 (Warnings)")
+              for w in warnings:
+                  lines.append(f"- {w}")
+              lines.append("")
+
+          if errors:
+              lines.append("### ❌ 머지 차단 항목 (Errors)")
+              for e in errors:
+                  lines.append(f"- {e}")
+              lines.append("")
+          else:
+              lines.append("### ✅ 자동 검사 통과 (머지 가능 조건 충족)")
+              lines.append("- 금지 산출물 미포함, 소유권 경계 준수, LF 줄바꿈, Gazebo Classic 11 호환성 확인 완료.")
+
+          summary_text = "\n".join(lines) + "\n"
+          print(summary_text)
+          with open(summary_path, "a", encoding="utf-8") as sf:
+              sf.write(summary_text)
+
+          if errors:
+              sys.exit(1)

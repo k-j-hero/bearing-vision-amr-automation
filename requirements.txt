@@ -1,0 +1,8 @@
+# 프로젝트 공통 Python 외부 의존성 (Ubuntu 22.04 / Python 3.10)
+# 새 외부 라이브러리 추가 전 반드시 팀 합의 후 이 파일에 버전을 명시할 것 (AGENTS.md 준수)
+# 예:
+# pymodbus==3.6.9
+# opencv-contrib-python==4.9.0.80
+# numpy<2.0
+# pandas>=2.0,<3.0
+# pyyaml>=6.0

@@ -1,0 +1,38 @@
+# ==============================================================================
+# 외장 SSD (Windows <-> Ubuntu 22.04) 왕복 개발 시 줄바꿈(LF) 강제 통일
+# ==============================================================================
+* text=auto eol=lf
+
+# 코드 · 설정 · 문서 · ROS 2 파일 명시적 LF 강제
+*.py text eol=lf
+*.sh text eol=lf
+*.bash text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.xml text eol=lf
+*.urdf text eol=lf
+*.xacro text eol=lf
+*.sdf text eol=lf
+*.world text eol=lf
+*.srv text eol=lf
+*.action text eol=lf
+*.msg text eol=lf
+*.cmake text eol=lf
+CMakeLists.txt text eol=lf
+*.md text eol=lf
+*.csv text eol=lf
+*.jsonl text eol=lf
+*.json text eol=lf
+*.txt text eol=lf
+
+# 바이너리 에셋 (줄바꿈 변환 절대 금지)
+*.stl binary
+*.STL binary
+*.dae binary
+*.obj binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.pdf binary
+*.zip binary
+*.tar.gz binary
