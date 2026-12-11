@@ -31,27 +31,46 @@ jobs:
           head_ref = os.environ["HEAD_REF"]
           summary_path = os.environ["STEP_SUMMARY"]
 
+          # core.quotepath=false 필수 (한글 경로 이스케이프 우회 버그 방지)
           diff_out = subprocess.check_output(
-              ["git", "diff", "--name-status", f"origin/{base_ref}...HEAD"],
+              ["git", "-c", "core.quotepath=false", "diff", "--name-status", f"origin/{base_ref}...HEAD"],
               text=True,
           ).splitlines()
 
-          changed_files = []
+          changed_paths = []
           non_deleted_files = []
           for line in diff_out:
               if not line.strip():
                   continue
               parts = line.split("\t")
               status = parts[0]
-              path = parts[-1]
-              changed_files.append((status, path))
-              if not status.startswith("D"):
-                  non_deleted_files.append(path)
+              # Rename(Rxxx) / Copy(Cxxx)는 원본(parts[1])과 대상(parts[2]) 모두 소유권 검사 대상에 포함
+              if (status.startswith("R") or status.startswith("C")) and len(parts) >= 3:
+                  src_path, dst_path = parts[1], parts[2]
+                  changed_paths.extend([src_path, dst_path])
+                  non_deleted_files.append(dst_path)
+              else:
+                  path = parts[-1]
+                  changed_paths.append(path)
+                  if not status.startswith("D"):
+                      non_deleted_files.append(path)
+
+          changed_paths = list(dict.fromkeys(changed_paths))
+          non_deleted_files = list(dict.fromkeys(non_deleted_files))
 
           errors = []
           warnings = []
 
-          # 1. 금지된 빌드 산출물 / 임시 파일 혼입 검사
+          # 0. 브랜치 명명 규칙 검증 (비표준 브랜치 우회 차단)
+          is_part_a_branch = bool(re.match(r"^(feat|fix)/a[-/]", head_ref))
+          is_part_b_branch = bool(re.match(r"^(feat|fix)/b[-/]", head_ref))
+          is_common_branch = bool(re.match(r"^(chore|docs|fix)/common[-/]", head_ref))
+          if not (is_part_a_branch or is_part_b_branch or is_common_branch):
+              errors.append(
+                  f"[브랜치 명명 규칙 위반] `{head_ref}` — `feat/a-*`, `fix/a-*`, `feat/b-*`, `fix/b-*`, `chore/common-*` 형식만 허용"
+              )
+
+          # 1. 금지된 빌드 산출물 / 임시 파일 / 비밀키 / 대용량 모델 가중치 혼입 검사
           forbidden_patterns = [
               r"(^|/)build/",
               r"(^|/)install/",
@@ -59,33 +78,46 @@ jobs:
               r"(^|/)__pycache__/",
               r"(^|/)\.venv/",
               r"(^|/)venv/",
+              r"(^|/)node_modules/",
+              r"^mes_app/frontend/dist/",
+              r"(^|/)pgdata/",
+              r"(^|/)\.env($|\.(?!example$))",
               r"^logs/dev/(?!\.gitkeep$)",
               r"^노션 문서/",
-              r"\.(pyc|pyo|bag|db3|mcap)$",
+              r"(^|/)\.(vscode|idea|gemini|codex)/",
+              r"\.egg-info/",
+              r"\.(pyc|pyo|bag|db3|mcap|mp4|avi|sqlite|sqlite3|sqlite-wal|sqlite-shm|dump|pt|pth|onnx|engine|safetensors)$",
+              r"\.sql\.gz$",
           ]
           for path in non_deleted_files:
               for pat in forbidden_patterns:
                   if re.search(pat, path):
-                      errors.append(f"[금지 파일 혼입] `{path}` (`.gitignore` 대상이 PR에 포함됨)")
+                      errors.append(f"[금지 파일 혼입] `{path}` (`.gitignore` / 모델 가중치 / 비밀키 차단 대상)")
                       break
+              if os.path.isfile(path):
+                  size_mb = os.path.getsize(path) / (1024 * 1024)
+                  if size_mb > 10.0:
+                      errors.append(f"[대용량 파일 차단] `{path}` ({size_mb:.1f} MB > 10 MB 상한 초과)")
 
           # 2. 소유권 경계 검사 (브랜치 접두어 기준)
-          is_part_a_branch = bool(re.match(r"^(feat|fix)/a[-/]", head_ref))
-          is_part_b_branch = bool(re.match(r"^(feat|fix)/b[-/]", head_ref))
-
-          touched_a = [p for _, p in changed_files if p.startswith("bearing_ws/src/bearing_workcell/")]
-          touched_b = [p for _, p in changed_files if p.startswith("bearing_ws/src/bearing_logistics/")]
+          touched_a = [p for p in changed_paths if p.startswith("bearing_ws/src/bearing_workcell/")]
+          touched_b = [
+              p for p in changed_paths
+              if p.startswith("bearing_ws/src/bearing_logistics/")
+              or p.startswith("mes_app/")
+          ]
           touched_common = [
-              p for _, p in changed_files
+              p for p in changed_paths
               if p.startswith("bearing_ws/src/bearing_interfaces/")
               or p.startswith("bearing_ws/src/bearing_description/")
-              or p in ("AGENTS.md", "requirements.txt", ".gitattributes", ".gitignore")
+              or p.startswith(".github/")
+              or p in ("AGENTS.md", "README.md", "requirements.txt", ".gitattributes", ".gitignore", ".env.example")
           ]
-          touched_docs = [p for _, p in changed_files if p.startswith("docs/")]
+          touched_docs = [p for p in changed_paths if p.startswith("docs/")]
 
           if is_part_a_branch and touched_b:
               errors.append(
-                  f"[소유권 경계 침범] 파트 A 브랜치(`{head_ref}`)에서 파트 B 영역(`bearing_logistics/`) 수정됨: {', '.join(touched_b[:5])}"
+                  f"[소유권 경계 침범] 파트 A 브랜치(`{head_ref}`)에서 파트 B 영역(`bearing_logistics/` 또는 `mes_app/`) 수정됨: {', '.join(touched_b[:5])}"
               )
           if is_part_b_branch and touched_a:
               errors.append(
@@ -96,46 +128,55 @@ jobs:
                   f"[공용 영역 변경 주의] 사전 합의가 필요한 공용 파일이 수정되었습니다: {', '.join(touched_common[:8])}"
               )
 
-          # 3. 줄바꿈(CRLF) 혼입 검사 (Windows <-> Ubuntu 외장 SSD 안전장치)
+          # 3. 줄바꿈(CRLF) 및 UTF-8 BOM 혼입 검사 (Windows <-> Ubuntu 외장 SSD 안전장치)
           text_exts = (
               ".py", ".sh", ".bash", ".yaml", ".yml", ".xml", ".urdf", ".xacro",
               ".sdf", ".world", ".srv", ".action", ".msg", ".cmake", ".md",
-              ".csv", ".jsonl", ".json", ".txt",
+              ".csv", ".jsonl", ".json", ".txt", ".vue", ".js", ".ts", ".css",
+              ".html", ".sql", ".cpp", ".hpp", ".c", ".h", ".ini", ".cfg",
+              ".toml", ".launch", ".rviz", ".example",
           )
+          text_basenames = {"CMakeLists.txt", "Dockerfile", "CODEOWNERS", ".gitignore", ".gitattributes"}
           for path in non_deleted_files:
-              if path.endswith(text_exts) or os.path.basename(path) == "CMakeLists.txt":
+              if path.endswith(text_exts) or os.path.basename(path) in text_basenames:
                   if os.path.isfile(path):
                       with open(path, "rb") as f:
                           data = f.read()
                       if b"\r\n" in data:
                           errors.append(f"[CRLF 줄바꿈 감지] `{path}` — LF로 변환 필요 (`.gitattributes` 확인)")
+                      if data.startswith(b"\xef\xbb\xbf"):
+                          errors.append(f"[UTF-8 BOM 감지] `{path}` — BOM 없는 UTF-8로 저장 필요")
 
-          # 4. Gazebo Harmonic/Ignition 금지 API 혼입 검사 (Gazebo Classic 11 전용)
+          # 4. Gazebo Harmonic/Ignition 금지 API 혼입 검사 (Gazebo Classic 11 전용, 주석 라인 제외)
           gz_forbidden = re.compile(r"\b(ros_gz|gz-sim|gz_sim|ign_gazebo|ignition-gazebo)\b")
           for path in non_deleted_files:
               if path.startswith("bearing_ws/src/") and path.endswith(
-                  (".py", ".xml", ".urdf", ".xacro", ".sdf", ".world", ".yaml", ".yml", ".txt")
+                  (".py", ".cpp", ".hpp", ".xml", ".urdf", ".xacro", ".sdf", ".world", ".yaml", ".yml", ".cmake", ".txt")
               ):
                   if os.path.isfile(path):
                       with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                          content = f.read()
-                      match = gz_forbidden.search(content)
-                      if match:
-                          errors.append(
-                              f"[Gazebo 버전 불일치] `{path}`에서 금지 API `{match.group(0)}` 감지 (Gazebo Classic 11 전용 `gazebo_ros` 사용 필수)"
-                          )
+                          for lineno, raw_line in enumerate(f, 1):
+                              stripped = raw_line.strip()
+                              if stripped.startswith(("#", "//", "<!--", "*")):
+                                  continue
+                              match = gz_forbidden.search(raw_line)
+                              if match:
+                                  errors.append(
+                                      f"[Gazebo 버전 불일치] `{path}:{lineno}`에서 금지 API `{match.group(0)}` 감지 (Gazebo Classic 11 `gazebo_ros` 전용)"
+                                  )
+                                  break
 
           # 5. GitHub Actions Job Summary 작성
           lines = [
               "## PR Guard 자동 검수 리포트",
               f"- **브랜치**: `{head_ref}` → `{base_ref}`",
-              f"- **총 변경 파일 수**: `{len(changed_files)}`개",
+              f"- **총 변경 파일 수**: `{len(changed_paths)}`개",
               "",
               "| 영역 | 변경 파일 수 | 비고 |",
               "| :--- | :---: | :--- |",
               f"| 파트 A (`bearing_workcell/`) | {len(touched_a)} | 임나경 소유 |",
-              f"| 파트 B (`bearing_logistics/`) | {len(touched_b)} | 강주호 소유 |",
-              f"| 공용 (`interfaces`/`description`/`AGENTS.md` 등) | {len(touched_common)} | 사전 합의 필요 |",
+              f"| 파트 B (`bearing_logistics/`, `mes_app/`) | {len(touched_b)} | 강주호 소유 |",
+              f"| 공용 (`interfaces`/`description`/`.github`/`AGENTS.md` 등) | {len(touched_common)} | 사전 합의 필요 |",
               f"| 문서/로그 (`docs/`) | {len(touched_docs)} | SSOT / ADR / Worklog |",
               "",
           ]
@@ -153,7 +194,7 @@ jobs:
               lines.append("")
           else:
               lines.append("### ✅ 자동 검사 통과 (머지 가능 조건 충족)")
-              lines.append("- 금지 산출물 미포함, 소유권 경계 준수, LF 줄바꿈, Gazebo Classic 11 호환성 확인 완료.")
+              lines.append("- 브랜치 규칙, 금지 파일/가중치 미포함, 소유권 경계, LF/UTF-8(No BOM), Gazebo Classic 11 호환성 확인 완료.")
 
           summary_text = "\n".join(lines) + "\n"
           print(summary_text)

@@ -2,7 +2,7 @@
 
 > **기간**: 2026-12-09 ~ 2026-12-24 (2인 팀 프로젝트)  
 > **팀원**: 임나경 (파트 A — 작업 셀 / Codex) · 강주호 (파트 B — 물류·시스템 / Antigravity)  
-> **개발 환경**: **Ubuntu 22.04 / ROS 2 Humble / Gazebo Classic 11.10.2 / Python 3.10**
+> **개발 환경**: **Ubuntu 22.04 / ROS 2 Humble / Gazebo Classic 11.10.2 / Python 3.10** · **MES**: **FastAPI + PostgreSQL(Docker) + Vue.js**
 
 ---
 
@@ -17,6 +17,8 @@
 * [docs/03_인터페이스_및_로그스키마.md](docs/03_인터페이스_및_로그스키마.md) — ROS 2 Service/Action, Modbus TCP, `runs.csv`·`events.jsonl`, `fail_code` 6종
 * [docs/04_형상관리_및_실험규칙.md](docs/04_형상관리_및_실험규칙.md) — 패키지 소유권, Git/PR/에이전트 협업, 실험 태그 규칙
 * [docs/05_Gate별_통합체크리스트.md](docs/05_Gate별_통합체크리스트.md) — Gate 1~4 완료 기준(DoD), Plan B, 실물 안전 수칙
+* [docs/06_기술스택_주요기능_및_통신프로토콜.md](docs/06_기술스택_주요기능_및_통신프로토콜.md) — 기술 스택 점검표(5계층), 주요 기능 4대 요약, 동작 흐름, 통신 프로토콜 다이어그램
+* [docs/07_LLM모델선정_및_AI활용기록.md](docs/07_LLM모델선정_및_AI활용기록.md) — SSAFY GMS 관제·진단 AI 에이전트 모델 선정 방법론 및 AI 활용(프롬프트·결과) 기록장
 * [docs/logs/DECISION_LOG.md](docs/logs/DECISION_LOG.md) & [docs/logs/EXPERIMENT_WORKLOG.md](docs/logs/EXPERIMENT_WORKLOG.md) — 의사결정 근거(ADR) 및 개선 이력
 
 ---
@@ -30,12 +32,16 @@
 ├── docs/                            # [공동] 확정 스펙 및 의사결정·실험 추적 로그
 ├── logs/
 │   ├── dev/                         # 개발·디버깅 임시 로그 (.gitignore 제외)
-│   └── exp/                         # 공식 Baseline / imp* 실험 데이터
+│   └── exp/                         # 공식 Baseline / imp* / pai* 실험 데이터
+├── mes_app/                         # [강주호 B · 노트북] 경량 MES(FastAPI+PostgreSQL(Docker)+Vue.js) & AI 에이전트(제어 개입 0%)
+│   ├── docker-compose.yml           # PostgreSQL 중앙 DB (영구 볼륨 + JSONB/파티셔닝 기반)
+│   ├── backend/                     # FastAPI 단일 서버(Vue dist 서빙), Store-and-Forward 멱등 적재기, Read-Only AI 에이전트
+│   └── frontend/                    # Vue.js 실시간 관제·작업지시·전후 비교 대시보드
 └── bearing_ws/src/
     ├── bearing_interfaces/          # [공동 · 12/11 동결] .srv, .action, config.yaml
-    ├── bearing_description/         # [공동] URDF/Xacro, Onshape .stl(Meter), Gazebo 월드
-    ├── bearing_workcell/            # [임나경 A] 비전, 캘리브레이션, SO-101/Dobot 제어
-    └── bearing_logistics/           # [강주호 B] RPi 상태 머신/Modbus, TurtleBot3 도킹, 로거
+    ├── bearing_description/         # [공동] 기구 시뮬레이션 (URDF/Xacro, Onshape .stl(Meter), Gazebo 월드)
+    ├── bearing_workcell/            # [임나경 A · Jetson+컨베이어 RPi] 컨베이어(Modbus TCP), D435i 비전, SO-101(IK/FK + Physical AI 픽)
+    └── bearing_logistics/           # [강주호 B · 별도 RPi+TB3 RPi] 중앙 상태 머신/Edge 로거, Dobot 핸드오버, TB3 4단계 도킹
 ```
 
 ---

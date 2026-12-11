@@ -1,0 +1,20 @@
+# /cell/pick_place (Action: RPi Master B -> Jetson SO-101 A)
+# Goal
+string part_type           # "608ZZ" | "606ZZ" | "607ZZ" | "DUMMY_608"
+string verdict             # "OK" | "NG"
+string target_slot         # "SLOT_A" | "SLOT_B" | "NG_ZONE"
+int32 pocket_idx           # 0 ~ 5 (-1 when target_slot == "NG_ZONE")
+float32 pick_x_m           # From /cell/inspect (m, Stateless workcell contract)
+float32 pick_y_m           # (m)
+float32 pick_z_m           # (m)
+string pick_mode           # "DETERMINISTIC" | "PAI_STATIC"
+---
+# Result
+bool success
+float32 place_err_mm       # Overhead D435i top-view placement error (mm)
+int32 step_ms              # Pick + Place total duration (ms)
+string fail_code           # NONE | VIS_GLARE_FAIL | JIG_GRASP_FAIL | CAL_MARKER_MISS | DOCK_TOL_EXCEED | COM_TIMEOUT
+---
+# Feedback
+string phase               # "APPROACH_PICK" | "GRASP" | "MOVE_PLACE" | "RELEASE"
+float32 progress_ratio     # 0.0 ~ 1.0

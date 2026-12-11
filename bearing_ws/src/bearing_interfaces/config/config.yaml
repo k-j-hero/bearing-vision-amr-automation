@@ -1,0 +1,100 @@
+# ==============================================================================
+# 공용 설정 파일 (Gate 1 동결 + DEC-012 3축 감사 기하·타임아웃 정합본)
+# 단위 표준: 위치/좌표 Meter(m), 각도 Radian(rad) (단, 로그/허용오차 키는 접미어 mm/deg/ms 명시)
+# ==============================================================================
+system:
+  mode: "sim"                      # "sim" | "real" | "mock"
+  exp_tag: "dev_test"              # 개발 시 dev_test, 공식 실험 시 baseline_sim / baseline_real / imp* / pai_*
+  jig_ver: "v0_raw"
+  log_dir: "logs/dev"              # 공식 실험 시 "logs/exp" (sim | real만 허용)
+  tray_capacity: 6                 # TRAY_FULL 기준 수량
+
+network:
+  ros_domain_id: 42
+  conveyor_modbus_host: "192.168.50.40"   # ④ 컨베이어 RPi (A) 전용 서버
+  conveyor_modbus_port: 5020
+  conveyor_modbus_unit_id: 1
+  cell_modbus_enabled: false              # 선택적 ③ 별도 RPi 읽기 전용 HMI 미러
+  cell_modbus_host: "192.168.50.30"
+  cell_modbus_port: 5021
+  rpi_bridge_url: "http://192.168.50.30:8081"
+  mes_api_url: "http://192.168.50.10:8000"
+  hil_jetson_ip: "192.168.55.1"           # 가상 HIL USB-C RNDIS (PC <-> Jetson)
+  hil_pc_ip: "192.168.55.100"
+
+hardware_ports:                    # udev 고정 심링크 (재부팅 시리얼 포트 스왑 방지)
+  so101_serial: "/dev/so101"
+  dobot_serial: "/dev/dobot"
+  tb3_opencr_serial: "/dev/opencr"
+
+timeouts_ms:
+  inspect_service: 3000            # 초과 시 COM_TIMEOUT
+  work_order_service: 2000
+  operator_cmd_service: 2000
+  workcell_verify_place: 2000
+  camera_frame: 1000
+  pick_place_action: 15000
+  handover_action: 20000
+  nav2_action: 45000
+  docking_action: 30000
+  modbus_io: 1000                  # 단일 Modbus TCP I/O 타임아웃
+  conveyor_step: 5000              # 물리 1스텝 공급 완료(reg[1]==3 DONE) 타임아웃
+  ingest_http: 2000                # 초과 시 로컬 버퍼 보존 후 백오프 재시도
+  rpi_bridge_http: 3000            # FastAPI -> RPi 브리지 (> work_order_service 2000ms)
+  llm_agent: 5000                  # 초과 시 Rule-based 폴백 (제어 비블로킹)
+
+safety_limits:
+  so101_max_vel_scale: 0.3         # 첫 실물 테스트 저속 상한 (0.0 ~ 1.0)
+  so101_max_acc_scale: 0.3
+  dobot_max_vel_scale: 0.3
+  dobot_max_acc_scale: 0.3
+  tb3_max_linear_vel: 0.15         # m/s (Waffle Pi 트레이 적재 안정 상한)
+  tb3_max_linear_acc: 0.10         # m/s^2
+  tb3_max_angular_vel: 0.5         # rad/s
+
+# 작업대 고정 기준 ArUco 마커 원점(worktable_marker_frame, Z_abs=0.180m) 기준 [x, y, z] (Meter)
+# ※ DEC-012 수학적 검증 완료: Dobot R=207~247mm, SO-101 전 포켓/픽/NG <=219.5mm, Waffle Pi 충돌 0
+workspace_offsets_m:
+  table_height_abs: 0.180          # TB3 주행 바닥(0) 대비 작업대 상판 절대 높이
+  amr_deck_height_abs: 0.200       # Waffle Pi 상단 트레이 데크 절대 높이 (LiDAR 0.185m + 15mm 이격)
+  dobot_base: [-0.150, 0.165, 0.000]
+  so101_base: [0.215, 0.165, 0.000]
+  camera_d435i: [0.090, 0.135, 0.540]     # Z_abs=0.720m (RGB FOV 743x415mm, 0.58 mm/px)
+  slot_a_origin: [0.045, 0.095, 0.000]    # Dobot R=207mm, SO-101 6포켓 148~219.5mm
+  slot_b_origin: [0.045, 0.235, 0.000]    # Dobot R=207mm, SO-101 6포켓 148~219.5mm
+  conveyor_pick_zone: [0.195, -0.010, 0.060]  # -Y 진입, SO-101 R=176mm (실물 높이 보정)
+  ng_zone: [0.215, 0.340, 0.000]          # SO-101 +Y 외곽 R=175mm (Dobot 비간섭)
+  tb3_dock_deck: [-0.180, 0.410, 0.020]   # Dobot R=246.8mm (+97도), 작업대 L자 컷아웃 여유
+  dock_marker_wall: [-0.025, 0.410, 0.000]    # 작업대 측면 수직/45도 마커 (-X 대면)
+
+amr_waypoints:                     # map 프레임 [x_m, y_m, yaw_rad] (현장 SLAM 맵 작성 후 실측 반영)
+  handover_pre_dock: [0.000, 0.000, 0.000]
+  drop_off: [1.500, 0.000, 0.000]
+  dropoff_mode: "timer"            # "timer" (sim/자동 시연) | "manual" (실물 작업자 CONFIRM_UNLOAD)
+  dropoff_dwell_ms: 5000           # timer 모드 하역 대기 시간 (ms)
+
+docking:
+  dock_approach_vel: 0.08          # m/s (1단계 Nav2 감속 접근 상한)
+  dock_max_retries: 3              # count (2단계 전면 카메라 수직/45도 마커 미세 보정 최대 횟수)
+  dock_pos_tol_mm: 10.0            # mm (4단계 정차 위치 허용 오차)
+  dock_yaw_tol_deg: 3.0            # deg (4단계 정차 각도 허용 오차)
+  settle_ms: 800                   # ms (4단계 허용 오차 유지 확인 시간 -> DOCKED)
+
+conveyor:
+  mode: "static"                   # "static" (정지형 확정; constant는 Future Work)
+  step_pulses: 800                 # 정지형 1회 공급 스텝 수 (실물 튜닝값)
+  max_step_freq_hz: 350            # RP5 libgpiod 탈조 방지 보수적 주파수 상한
+  max_empty_steps: 3               # NO_PART 연속 발생 시 IDLE 대기 전환 기준
+
+vision:
+  camera_model: "realsense_d435i"  # 상단 탑뷰 단일 카메라 (Z_cam=+540mm)
+  image_width: 1280                # 실물 온디맨드 1280x720 (0.58 mm/px)
+  image_height: 720
+  hil_image_width: 640             # 가상 HIL 16:9 1/2 축소 (camera_info 종횡비 유지)
+  hil_image_height: 360
+  image_encoding: "rgb8"
+  hil_use_compressed: true         # PC Gazebo <-> Jetson USB-C 가상 HIL 시 /compressed + SensorDataQoS
+  wrist_camera_enabled: false      # 손목 카메라는 후속 Physical AI 과제용 제외 (탑뷰 D435i 단독)
+  conveyor_surface_z_m: 0.060      # 작업대 상판(0) 대비 컨베이어 벨트 상면 높이 (Ray-Plane 교차용)
+  bearing_height_m: 0.007          # 608ZZ 기준 베어링 두께 (7mm)
+  glare_threshold: 0.18            # 초과 시 VIS_GLARE_FAIL

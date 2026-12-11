@@ -1,8 +1,17 @@
-# 프로젝트 공통 Python 외부 의존성 (Ubuntu 22.04 / Python 3.10)
-# 새 외부 라이브러리 추가 전 반드시 팀 합의 후 이 파일에 버전을 명시할 것 (AGENTS.md 준수)
-# 예:
-# pymodbus==3.6.9
-# opencv-contrib-python==4.9.0.80
-# numpy<2.0
-# pandas>=2.0,<3.0
-# pyyaml>=6.0
+# ==============================================================================
+# OT 현장 노드 공통 Python 의존성 (Ubuntu 22.04 / ROS 2 Humble / Python 3.10)
+# ※ 노드별 특성 의존성:
+#    - MES 백엔드(① 노트북): mes_app/backend/requirements.txt (rclpy 미사용)
+#    - ② Jetson 비전/AI: JetPack 6 CUDA PyTorch, ultralytics, pyrealsense2(RSUSB) 별도 설치
+#    - ② Jetson LeRobot Physical AI: cv_bridge(numpy<2.0) 충돌 방지를 위해 별도 venv 격리
+#    - ③ 별도 RPi 브리지(:8081): Python stdlib http.server 사용 (추가 프레임워크 불필요)
+#    - ④ 컨베이어 RPi(RP5): OS 패키지 python3-libgpiod / python3-lgpio 사용
+# ==============================================================================
+numpy<2.0
+pyyaml>=6.0.1,<7.0
+pymodbus>=3.6.9,<3.7
+pyserial>=3.5,<4.0
+pydobotplus>=0.1.0,<1.0
+httpx>=0.27.0,<0.28
+opencv-contrib-python>=4.9.0.80,<4.11
+pandas>=2.2.0,<2.3
