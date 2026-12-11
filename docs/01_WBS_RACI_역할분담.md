@@ -13,7 +13,7 @@
 | 구분 | 임나경 (파트 A — 작업 셀) | 강주호 (파트 B — 물류·시스템) |
 | :--- | :--- | :--- |
 | **핵심 책임** | 비전 검사 · 베어링 적재(SO-101) · 트레이 핸드오버(Dobot) · Physical AI 픽 비교 트랙 | RPi 오케스트레이션 · AMR 4단계 도킹 · 중앙 로깅 · 경량 MES & LLM 코파일럿 |
-| **ROS 2 / SW** | - 상단 비전(`part_type`, `verdict`, `glare_pixel_ratio`)<br>- 작업대 캘리브레이션(고정 기준 마커)<br>- SO-101(`ros2_control`: 고정 좌표 **Place는 IK/FK**, 컨베이어 **Pick은 결정론적 픽 + Physical AI 국소 비교**)<br>- Dobot Magician(`ros2_control` 트레이 핸드오버) | - Raspberry Pi 단일 노드(`Modbus TCP` + 상태 머신 마스터)<br>- TurtleBot3(`Nav2` + 4단계 마커 도킹 루프 + `DOCKED` 판정)<br>- 중앙 로거(`runs.csv`, `events.jsonl` 생성 및 집계)<br>- 경량 MES(`FastAPI + PostgreSQL(Docker) + Vue.js`) 및 LLM 코파일럿(제어 개입 0%) |
+| **ROS 2 / SW** | - 상단 비전 **`Intel RealSense D435i` + `YOLO` + `OpenCV`** (`part_type`, `verdict`, `glare_pixel_ratio`)<br>- 작업대 캘리브레이션(고정 기준 마커)<br>- SO-101(`ros2_control` / LeRobot: 고정 좌표 **Place는 IK/FK**, 컨베이어 **Pick은 결정론적 픽 + Physical AI 국소 비교**)<br>- Dobot Magician(`ros2_control` 트레이 핸드오버) | - Raspberry Pi 단일 노드(`Modbus TCP` + 상태 머신 마스터 + 컨베이어 스텝 구동 `reg[0]`)<br>- TurtleBot3(`Nav2` + 4단계 마커 도킹 루프 + `DOCKED` 판정)<br>- 중앙 로거(`runs.csv`, `events.jsonl` 생성 및 집계)<br>- 경량 MES(`FastAPI + PostgreSQL(Docker) + Vue.js`), LLM 코파일럿(제어 개입 0%), Voice(TTS/STT — MES 단계 추가) |
 | **기구 (Onshape / 3D 출력)** | - 6구 포켓형 트레이 (2~3개, 기본 그리퍼 파지부 반영)<br>- *(커스텀 핑거 팁 미사용 — 기본 그리퍼 사용)*<br>- *(필요 시 더미 베어링 15~25개 출력)* | - TurtleBot3 상단 적재 가이드/데크 (1~2개)<br>- 바닥 정차 마커(ArUco/AprilTag) 및 물리 정렬 가이드 배치 |
 | **시뮬레이션 (Gazebo)** | - 작업대 위 검사·파지·적재·핸드오버 동작<br>- 파지 안정화(임시 Attach/Detach) 적용 | - Gazebo 기본 월드 뼈대 및 TurtleBot3 스폰<br>- 전체 상태 머신/핸드셰이크 및 로깅 파이프라인 검증 |
 

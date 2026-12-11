@@ -25,6 +25,8 @@
 * `docs/03_인터페이스_및_로그스키마.md`: ROS 2 Service/Action 계약, Modbus TCP 플래그, `runs.csv`/`events.jsonl` 스키마, `fail_code` 6종
 * `docs/04_형상관리_및_실험규칙.md`: 패키지 구조, Git 브랜치, 에이전트 협업 규칙, 실험 태그 규칙
 * `docs/05_Gate별_통합체크리스트.md`: Gate 1~4 통과 기준(DoD), 일정 지연 시 Plan B, 실물 안전·동결 수칙
+* `docs/06_기술스택_주요기능_및_통신프로토콜.md`: 5계층 기술 스택 점검표, 주요 기능 4대 요약, 4대 시나리오 동작 흐름, 통신 프로토콜 다이어그램, 시뮬레이터·치수 기준
+* `docs/07_LLM모델선정_및_AI활용기록.md`: SSAFY GMS 프록시 기반 LLM 코파일럿 모델 선정 평가 계획 및 AI 활용(프롬프트·결과) 누적 기록장
 * `docs/logs/DECISION_LOG.md`: 설계·변경 의사결정 근거(ADR) 누적 기록
 * `docs/logs/EXPERIMENT_WORKLOG.md`: 작업·트러블슈팅·개선 전후 지표(Before→After) 누적 기록
 
@@ -34,11 +36,12 @@
 
 * **제어 구조**: **중앙 집중형** — Raspberry Pi 단일 노드(파트 B)가 셀 전체 상태 머신 마스터이며, 작업 셀(파트 A)에 단계별 명령을 내린다.
 * **4계층 서브시스템 구조**:
-  1. **운영/관제 계층 (`mes_app/`, 파트 B)**: **경량 MES**(`FastAPI + PostgreSQL(Docker) + Vue.js`)로 작업 지시(Work Order/Recipe), 실시간 관제, 전후 비교 리포트를 제공하며, **로그 기반 LLM 코파일럿(제어 개입 0%)**으로 이상 원인 3줄 요약·자연어 로그 조회·실험 리포트 초안을 생성한다.
-  2. **제어·조율 계층 (`bearing_logistics/`, 파트 B)**: Raspberry Pi 단일 노드(ROS 2 상태 머신 마스터, `Modbus TCP` 중계, 중앙 로거 `runs.csv`·`events.jsonl` 전담).
-  3. **인지·계측 계층 (파트 A + 파트 B)**: 상단 비전 카메라(파트 A: `part_type`/`verdict`/`glare_pixel_ratio` 판별 및 고정 마커 캘리브레이션) + 바닥 도킹 마커 계측(파트 B: `dx`, `dy`, `dyaw` 계측).
+  1. **운영/관제 계층 (`mes_app/`, 파트 B)**: **경량 MES**(`FastAPI + PostgreSQL(Docker) + Vue.js`, `rosbridge` 미사용 · REST/SSE 단일 통신)로 작업 지시(Work Order/Recipe), 실시간 관제, 전후 비교 리포트를 제공하며, **로그 기반 LLM 코파일럿(제어 개입 0%, SSAFY GMS)** 및 **Voice(TTS 이상 음성 안내 / 선택 STT — MES 단계 추가)**를 제공한다.
+  2. **제어·조율 계층 (`bearing_logistics/`, 파트 B)**: Raspberry Pi 단일 노드(ROS 2 상태 머신 마스터, `Modbus TCP` 중계 및 컨베이어 스텝 구동 `reg[0]`, 중앙 로거 `runs.csv`·`events.jsonl` 전담).
+  3. **인지·계측 계층 (파트 A + 파트 B)**: 상단 비전 **`Intel RealSense D435i` + `YOLO` + `OpenCV`**(파트 A: `part_type`/`verdict`/`glare_pixel_ratio` 판별 및 고정 마커 캘리브레이션) + 바닥 도킹 마커 계측(파트 B: `dx`, `dy`, `dyaw` 계측).
   4. **구동·기구 계층 (파트 A + 파트 B)**:
-     * **SO-101 (파트 A)**: 컨베이어 공급 베어링 **픽(Pick)** + **6구 포켓 트레이 / NG 구역 적재(Place)**.
+     * **Conveyor Belt (파트 B — RP5 Motion Profile · Modbus `reg[0]`)**: 필수 1단계 **정지형(Stop-and-Pick)** 스텝 이송 후 정지, 도전 2단계 **정속 이동(Constant-Speed)**.
+     * **SO-101 (파트 A — LeRobot / SO-ARM)**: 컨베이어 공급 베어링 **픽(Pick)** + **6구 포켓 트레이 / NG 구역 적재(Place)**.
        * **하이브리드 역할 분리**: 고정 지그 적재(**Place**)는 **100% 결정론적 IK/FK**로 수행하며, **Physical AI**는 전체 공정 책임에서 제외한 **국소 실험/비교 트랙**으로서 컨베이어 위 베어링 **파지(Pick)** 구간에만 제한 적용한다. (1단계 필수: **정지형(Stop-and-Pick)**, 2단계 도전: **정속 이동(Constant-Speed Pick)**)
      * **Dobot Magician (파트 A)**: 만재(6구) 트레이를 TurtleBot3 상단으로 상차(`LOAD_TO_AMR`) 및 복귀한 빈 트레이를 빈 슬롯으로 원위치 복귀(`RETURN_TO_SLOT`).
      * **TurtleBot3 (파트 B)**: 만재 트레이 배치 이송(`Nav2`) 및 **4단계 도킹·정차 루프**(① Nav2 감속 접근 → ② 바닥 마커 상대 오차 2~3회 미세 보정 → ③ 물리 정렬 가이드/챔퍼 흡수 → ④ 허용 오차 내 `settle_ms` 유지 후 `DOCKED`).

@@ -65,3 +65,15 @@
   - `.gitignore` 및 `pr_guard.yml`에 `pgdata/`, `*.dump`, `*.sql.gz` 등 DB 데이터 보호 규칙 추가
 - **결과 / 지표 변화**: 단기 프로젝트 배포 편의성(`docker compose up -d`)과 실공정 장기 지속가능성·장애 복구력을 동시에 충족하는 아키텍처로 SSOT 정합화 완료
 - **관련 증빙**: `DEC-008`, `AGENTS.md`, `docs/00~05`
+
+
+### [2026-12-11] [담당: 공동(A/B)] Gate 1 인터페이스 상세 계약 동결 및 기술스택·통신프로토콜·LLM 선정 문서화 완료
+- **태그 / 환경**: `Phase=Gate 1 문서화 완료 (DEC-009)`
+- **대상 영역**: `AGENTS.md`, `README.md`, `docs/00~03`, `docs/06_기술스택_주요기능_및_통신프로토콜.md`, `docs/07_LLM모델선정_및_AI활용기록.md`, `docs/logs/DECISION_LOG.md`
+- **현상 / 문제 (근거)**: SSAFY 로봇 트랙 5계층 기술 스택 점검표 및 Gate 1 동결 기준 대비 `D435i`/`YOLO`/`Conveyor reg[0]`/Voice 반영 시점, `RoboDK`·`rosbridge` 제외 근거, ROS 2 세부 필드·Modbus 번지·PostgreSQL DDL·LLM 모델 선정 평가표가 미정리 상태였음.
+- **조치 / 변경 내용 (이유)**:
+  - `docs/03`에 ROS 2 `.srv`/`.action` 4종 자료형, Modbus Holding Register(`reg[0]~reg[5]`)·Coil(`coil[0]~coil[7]`) 맵, PostgreSQL DDL(`work_orders`, `runs`, `events` `JSONB`+파티셔닝+`source_line_hash UNIQUE`), FastAPI REST/SSE API 7종, `config.yaml` 전체 키 완전 동결
+  - `docs/06` 신규 작성: 5계층 기술 스택 점검표, 전체 스택 맵, 주요 기능 4대 카드, 역할 분담, 4대 시나리오 동작 흐름도, 통신 프로토콜 다이어그램, Gate 1 Onshape 기구 치수 정합 시트
+  - `docs/07` 신규 작성: SSAFY GMS 프록시 기준 용도별(트랙 A/B) LLM 모델 선정 평가 계획표 및 AI 활용(프롬프트·결과·전후 비교) 누적 기록장
+- **결과 / 지표 변화**: Gate 1 착수·병렬 개발 및 최종 발표 아티팩트 대응 문서화 패키지(`docs/00~07`) 완결
+- **관련 증빙**: `DEC-009`, `docs/03_인터페이스_및_로그스키마.md`, `docs/06_기술스택_주요기능_및_통신프로토콜.md`, `docs/07_LLM모델선정_및_AI활용기록.md`

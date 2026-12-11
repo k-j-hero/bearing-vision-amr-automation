@@ -17,6 +17,8 @@
 * [docs/03_인터페이스_및_로그스키마.md](docs/03_인터페이스_및_로그스키마.md) — ROS 2 Service/Action, Modbus TCP, `runs.csv`·`events.jsonl`, `fail_code` 6종
 * [docs/04_형상관리_및_실험규칙.md](docs/04_형상관리_및_실험규칙.md) — 패키지 소유권, Git/PR/에이전트 협업, 실험 태그 규칙
 * [docs/05_Gate별_통합체크리스트.md](docs/05_Gate별_통합체크리스트.md) — Gate 1~4 완료 기준(DoD), Plan B, 실물 안전 수칙
+* [docs/06_기술스택_주요기능_및_통신프로토콜.md](docs/06_기술스택_주요기능_및_통신프로토콜.md) — 기술 스택 점검표(5계층), 주요 기능 4대 요약, 동작 흐름, 통신 프로토콜 다이어그램
+* [docs/07_LLM모델선정_및_AI활용기록.md](docs/07_LLM모델선정_및_AI활용기록.md) — SSAFY GMS LLM 모델 선정 방법론 및 AI 활용(프롬프트·결과) 기록장
 * [docs/logs/DECISION_LOG.md](docs/logs/DECISION_LOG.md) & [docs/logs/EXPERIMENT_WORKLOG.md](docs/logs/EXPERIMENT_WORKLOG.md) — 의사결정 근거(ADR) 및 개선 이력
 
 ---

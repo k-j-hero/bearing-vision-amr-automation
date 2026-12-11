@@ -143,3 +143,20 @@
   - PostgreSQL의 WAL 기반 ACID 크래시 복구, MVCC 동시성, `events.meta` `JSONB`+GIN 인덱싱, 월 단위 파티셔닝/보존 정책(TimescaleDB 확장 호환)으로 **실공정 지속가능성**을 확보하면서, `Docker Compose`로 Windows/Ubuntu 환경 일치성까지 동시에 해결함.
   - 비전 NG 이미지는 DB `BLOB`에 넣지 않고 파일/오브젝트 스토리지 경로만 저장하는 원칙을 병행함.
 - **영향 범위**: `AGENTS.md`, `README.md`, `docs/00~05`, `mes_app/`(`docker-compose.yml` 및 FastAPI 멱등 적재 워커), `.gitignore`, `.github/workflows/pr_guard.yml`
+
+
+---
+
+## DEC-009: SSAFY 로봇 트랙 기술 스택 정합 확정 (`D435i` · `YOLO` · `Conveyor reg[0]` · `Gazebo` 단일화 · `rosbridge` 미사용 · Voice 2단계)
+- **일자 / 결정자**: 2026-12-11 / 임나경(A), 강주호(B)
+- **상태**: 확정 (`Accepted`)
+- **배경 / 문제**:
+  1. SSAFY 로봇 트랙 기술 스택 점검표(5계층)와 필수 제공 HW/SW 목록(`Dobot`, `TurtleBot3`, `SO-ARM`, `Conveyor Belt`, `D435i`, `RoboDK`) 기준으로 상단 비전 카메라 모델, 컨베이어 구동 프로토콜, 시뮬레이터 범위, 프론트-로봇 통신 방식(`rosbridge` 여부), Voice(`TTS`/`STT`) 포함 시점을 명확히 확정할 필요가 있음.
+  2. Gate 1(`12/11`) 인터페이스 동결을 위해 `.srv`/`.action` 자료형, Modbus 번지 맵, PostgreSQL DDL, FastAPI 엔드포인트, `config.yaml` 전체 키를 문서상 선확정해야 함.
+- **고려한 대안**:
+  1. `RoboDK` + `Gazebo` 이중 시뮬레이터 운영 + `rosbridge` 추가 도입 → 16일 2인 일정에 시뮬레이터·중계 서버 이중 관리 부담 및 브라우저 직접 ROS 제어 보안 리스크 증가.
+  2. **`Intel RealSense D435i + YOLO + OpenCV`** 및 **`Conveyor Belt (RP5 Motion Profile · Modbus reg[0])`**를 공식 반영하되, 시뮬레이터는 **`Gazebo Classic 11` 단일화**(`RoboDK` 제외 사유 명문화), 프론트 실시간 통신은 **FastAPI REST/SSE 단일 통로**(`rosbridge` 미사용), **Voice(`TTS`/`STT`)는 MES 구현 2단계에서 추가**.
+- **최종 결정 및 근거**:
+  - **대안 2 채택**. 제공된 물리 HW 5종(`Dobot`, `TurtleBot3`, `SO-101`, `Conveyor Belt`, `D435i`)을 모두 공정 핵심 기능에 자연스럽게 통합하면서, 다중 로봇·Nav2·상태 머신·로깅 통합 검증에 최적인 `Gazebo Classic 11` 단일 시뮬레이터와 `FastAPI REST/SSE` 단일 통로로 복잡도를 최소화함.
+  - LLM 코파일럿은 **SSAFY GMS 프록시 기준 용도별(트랙 A: 3줄 원인 요약 / 트랙 B: 자연어 조회·리포트) 모델 선정 평가 방법론**을 도입해 정확도·속도·크레딧 근거를 확보함.
+- **영향 범위**: `AGENTS.md`, `README.md`, `docs/00~03`, `docs/06_기술스택_주요기능_및_통신프로토콜.md`, `docs/07_LLM모델선정_및_AI활용기록.md`
