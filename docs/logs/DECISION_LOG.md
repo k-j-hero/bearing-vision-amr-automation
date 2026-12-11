@@ -107,3 +107,39 @@
   - `.gitattributes`(`eol=lf`) 및 `core.fileMode false` 설정으로 Windows ↔ Ubuntu 왕복 안정성 확보.
   - `main` 직접 Push를 금지하고 `.github/pull_request_template.md`, `.github/CODEOWNERS`, `.github/workflows/pr_guard.yml`을 도입해 PR 생성 즉시 경계·줄바꿈·금지 파일·Gazebo Classic 11 호환성을 자동 검증.
 - **영향 범위**: `docs/00_프로젝트_마스터스펙.md`, `.gitignore`, `.gitattributes`, `README.md`, `.github/`, `AGENTS.md`, `docs/04_형상관리_및_실험규칙.md`
+
+
+---
+
+## DEC-007: 4계층 아키텍처 고도화 (경량 MES · 비개입 LLM 코파일럿 · Physical AI 국소 픽 비교 · AMR 4단계 도킹)
+- **일자 / 결정자**: 2026-12-11 / 임나경(A), 강주호(B)
+- **상태**: 부분 대체 (`Accepted` — 단, DBMS 항목은 `DEC-008`로 대체됨)
+- **배경 / 문제**:
+  1. 로그(`runs.csv`, `events.jsonl`)를 생성하는 것만으로는 현장 작업 지시·실시간 관제·전후 비교 증명이 수동 분석에 머무르고, `fail_code` 발생 시 원인 파악 및 복구 지연(`recovery_ms`)이 발생함.
+  2. Physical AI를 전체 공정에 무리하게 투입하면 16일 일정 내 재현성과 오차 원인 분리가 붕괴될 위험이 있으나, 컨베이어 위 베어링 파지(Pick) 구간은 고정 좌표 적재(Place)와 달리 위치/자세 변동이 존재해 국소 비교 가치가 높음.
+  3. TurtleBot3 정차 오차(`dock_pos_err_mm`, `dock_yaw_err_deg`)를 제어하는 구체적 단계와 재시도 상한이 명문화되어야 시뮬레이션과 실물에서 동일하게 검증 가능함.
+- **고려한 대안**:
+  1. Physical AI로 Pick & Place 전체를 대체 + LLM이 상태 머신 예외 복구를 직접 제어 → 재현성 붕괴, LLM 지연으로 로봇 루프 블로킹 및 안전 리스크 발생.
+  2. 결정론적 ROS 2 상태 머신과 `runs.csv`·`events.jsonl` SSOT를 그대로 동결하고, ① 상위 관제 계층(`mes_app/`: `FastAPI + SQLite + Vue.js`)과 제어 개입 0% LLM 코파일럿을 비동기 분리 추가, ② SO-101의 **Place는 100% IK/FK**, **Pick만 Physical AI 국소 비교 트랙**(필수 1단계: 정지형 `pai_pick_static` → 도전 2단계: 정속 이동 `pai_pick_moving`)으로 격리, ③ AMR 도킹을 4단계 결정론적 루프로 명세.
+- **최종 결정 및 근거**:
+  - **대안 2 채택**. `runs.csv` 15컬럼과 `fail_code` 6종을 깨지 않고 상위 관제(경량 MES + LLM 코파일럿)를 파생 Read-Model(SQLite)로 결합해 포트폴리오 증명력과 운영 완성도를 높이면서도, 로봇 제어 루프의 100% 독립 동작(생존 1순위)을 보장함.
+  - SO-101의 **Pick(컨베이어 파지 — 변동 포즈)**과 **Place(고정 지그 적재 — IK/FK)**를 명확히 분리함으로써 Physical AI 비교 실험의 오차 원인을 Pick 구간으로 순수 분리하고, 정지형 필수 완결 후 정속 이동에 도전하는 2단계 리스크 격리 전략을 확립함.
+- **영향 범위**: `AGENTS.md`, `README.md`, `docs/00~05`, `mes_app/`(파트 B 신규 소유), `.gitignore`, `.gitattributes`, `.github/workflows/pr_guard.yml`, `.github/CODEOWNERS`
+
+
+---
+
+## DEC-008: 실공정 지속가능성·장애 복구를 위한 중앙 MES DBMS `PostgreSQL(Docker)` 승격 및 Edge Store-and-Forward 2계층 채택
+- **일자 / 결정자**: 2026-12-11 / 임나경(A), 강주호(B)
+- **상태**: 확정 (`Accepted` — `DEC-007`의 SQLite 항목 대체)
+- **배경 / 문제**:
+  1. 단기 프로젝트(수천 사이클, ~10MB) 수준에서는 SQLite로 충분하지만, 실제 제조 공정(다중 라인 · 20시간/일 · 3~5년 품질 역추적 보존 시 수억 행 · 수백 GB)을 가정하면 SQLite는 다중 Writer 락 병목, `VACUUM` 정지(무중단 삭제 불가), HA/백업·권한 분리 한계에 부딪힘.
+  2. 동시에 중앙 DB나 사내망 장애(Fail)가 발생해도 현장 로봇 셀의 제어 루프는 1ms도 멈추지 않고, 복구 시 유실·중복 없이 자동 동기화되어야 함.
+- **고려한 대안**:
+  1. SQLite 유지 → 16일 개발은 간편하나 실공정 장기 가동·다중 라인 확장성 및 무중단 보존 정책(Retention) 증명 불가.
+  2. **2계층 하이브리드(`Edge 로컬 파일 버퍼` + `Central PostgreSQL(Docker Compose)`)** → RPi는 기존 `runs.csv`·`events.jsonl`에 1행씩 즉시 `flush()`(Store-and-Forward)하여 제어 루프 100% 독립을 보장하고, 중앙 PostgreSQL은 비동기 적재 워커의 `UNIQUE + ON CONFLICT DO NOTHING`(멱등 적재)으로 장애 복구 시 유실 `0건`·중복 `0건` 달성.
+- **최종 결정 및 근거**:
+  - **대안 2 채택 (`FastAPI + PostgreSQL(Docker) + Vue.js`)**.
+  - PostgreSQL의 WAL 기반 ACID 크래시 복구, MVCC 동시성, `events.meta` `JSONB`+GIN 인덱싱, 월 단위 파티셔닝/보존 정책(TimescaleDB 확장 호환)으로 **실공정 지속가능성**을 확보하면서, `Docker Compose`로 Windows/Ubuntu 환경 일치성까지 동시에 해결함.
+  - 비전 NG 이미지는 DB `BLOB`에 넣지 않고 파일/오브젝트 스토리지 경로만 저장하는 원칙을 병행함.
+- **영향 범위**: `AGENTS.md`, `README.md`, `docs/00~05`, `mes_app/`(`docker-compose.yml` 및 FastAPI 멱등 적재 워커), `.gitignore`, `.github/workflows/pr_guard.yml`

@@ -7,8 +7,9 @@
 # 파트 A — 임나경 (작업 셀: 비전, SO-101, Dobot)
 # /bearing_ws/src/bearing_workcell/   @<github-id-nakyung>
 
-# 파트 B — 강주호 (물류·시스템: RPi, TurtleBot3, 중앙 로거)
+# 파트 B — 강주호 (물류·시스템: RPi, TurtleBot3, 중앙 로거, 경량 MES & LLM 코파일럿)
 # /bearing_ws/src/bearing_logistics/  @k-j-hero
+# /mes_app/                           @k-j-hero
 
 # 공용 영역 — 양쪽 확인 필요 (사전 합의 대상)
 # /bearing_ws/src/bearing_interfaces/ @k-j-hero @<github-id-nakyung>

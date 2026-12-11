@@ -35,3 +35,33 @@
   - 개발 환경 고정(`Ubuntu 22.04 / ROS 2 Humble / Gazebo Classic 11.10.2`), 커스텀 핑거 팁 미사용·기본 그리퍼 유지(`DEC-005`), Gate 1~4 완료 기준 및 Plan B 확정
 - **결과 / 지표 변화**: 기획·체계 수립 Phase 5단계(`docs/01~05`, `AGENTS.md`, 추적 로그) 전면 문서화 완료 (Gate 1 코드/STL 착수 준비 완료)
 - **관련 증빙**: `AGENTS.md`, `docs/01_WBS_RACI_역할분담.md`, `docs/02_시스템_아키텍처_및_상태전이.md`, `docs/03_인터페이스_및_로그스키마.md`, `docs/04_형상관리_및_실험규칙.md`, `docs/05_Gate별_통합체크리스트.md`
+
+
+---
+
+## 2026-12-11
+
+### [2026-12-11] [담당: 공동(A/B)] 4계층 아키텍처 고도화 사양 확정 및 SSOT 문서·PR Guard 일괄 반영
+- **태그 / 환경**: `Phase=설계 고도화 (Gate 1 사전 확정)`
+- **대상 영역**: `AGENTS.md`, `README.md`, `docs/00~05`, `docs/logs/DECISION_LOG.md`, `.gitignore`, `.gitattributes`, `.github/`
+- **현상 / 문제 (근거)**: 기존 스펙은 셀 제어와 로그 스키마 중심으로 정의되어 있었으며, 현장 작업 지시·실시간 관제·전후 비교 시각화(MES), `fail_code` 기반 원인 요약(LLM 코파일럿), Physical AI의 국소 비교 경계, AMR 도킹 4단계 루프의 계약이 명문화되지 않았음.
+- **조치 / 변경 내용 (이유)**:
+  - `DEC-007` 수립 및 4계층 아키텍처(운영/관제 → 제어·조율 → 인지·계측 → 구동·기구)로 전체 SSOT 문서 일괄 정합화
+  - `mes_app/`(`FastAPI + SQLite + Vue.js`, 파트 B 소유) 신설 및 SQLite Read-Model·LLM 제어 개입 0% 비블로킹 규약 명문화
+  - SO-101 하이브리드 경계 확정: 고정 지그 Place는 100% IK/FK, 컨베이어 Pick만 Physical AI 국소 비교 트랙(필수 1단계: 정지형 `pai_pick_static` → 도전 2단계: 정속 이동 `pai_pick_moving`)
+  - AMR 4단계 도킹 루프(`dock_approach_vel`, `dock_max_retries`, `dock_pos_tol_mm`, `dock_yaw_tol_deg`, `settle_ms`) 계약 추가
+  - `.gitignore`, `.gitattributes`, `pr_guard.yml`, `CODEOWNERS`에 `mes_app/` 소유권 경계 및 `.env`·`*.sqlite*`·`node_modules/`·`dist/`·Vue/JS LF 검사 반영
+- **결과 / 지표 변화**: 기존 `runs.csv` 15컬럼·`fail_code` 6종 하위 호환을 100% 유지하면서 4계층 고도화 사양 및 Plan B 방어선 문서화 완료
+- **관련 증빙**: `DEC-007`, `AGENTS.md`, `docs/00~05`, `.github/workflows/pr_guard.yml`
+
+
+### [2026-12-11] [담당: 강주호(B) / 공동 합의] 실공정 지속가능성 반영 — 중앙 MES DBMS `PostgreSQL(Docker)` 승격 및 Edge Store-and-Forward 복구 구조 확정
+- **태그 / 환경**: `Phase=설계 고도화 (DEC-008)`
+- **대상 영역**: `AGENTS.md`, `README.md`, `docs/00~05`, `docs/logs/DECISION_LOG.md`, `.gitignore`, `.github/`
+- **현상 / 문제 (근거)**: 실공정 장기 가동(다중 라인 · 3~5년 품질 역추적 · 수억 행 규모) 기준에서 단일 SQLite는 동시 쓰기 락, 무중단 파티션 삭제(`Retention`), 장애 복구/확장성에 구조적 한계 존재.
+- **조치 / 변경 내용 (이유)**:
+  - 중앙 MES DBMS를 **PostgreSQL(Docker Compose)**로 승격하고, Edge(`runs.csv`·`events.jsonl` 로컬 버퍼) → 비동기 Store-and-Forward 멱등 적재(`ON CONFLICT DO NOTHING`) → Central PostgreSQL(`JSONB` + 월 단위 파티셔닝 기반) 2계층 구조 확정 (`DEC-008`)
+  - DB/네트워크/컨테이너 장애 시에도 RPi 제어 루프 무중단 + 복구 후 유실 `0건`·중복 `0건` 동기화 및 원본 로그 기반 100% 재구축(Replay) 원칙 명문화
+  - `.gitignore` 및 `pr_guard.yml`에 `pgdata/`, `*.dump`, `*.sql.gz` 등 DB 데이터 보호 규칙 추가
+- **결과 / 지표 변화**: 단기 프로젝트 배포 편의성(`docker compose up -d`)과 실공정 장기 지속가능성·장애 복구력을 동시에 충족하는 아키텍처로 SSOT 정합화 완료
+- **관련 증빙**: `DEC-008`, `AGENTS.md`, `docs/00~05`

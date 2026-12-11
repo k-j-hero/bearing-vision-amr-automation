@@ -2,7 +2,7 @@
 
 > **기간**: 2026-12-09 ~ 2026-12-24 (2인 팀 프로젝트)  
 > **팀원**: 임나경 (파트 A — 작업 셀 / Codex) · 강주호 (파트 B — 물류·시스템 / Antigravity)  
-> **개발 환경**: **Ubuntu 22.04 / ROS 2 Humble / Gazebo Classic 11.10.2 / Python 3.10**
+> **개발 환경**: **Ubuntu 22.04 / ROS 2 Humble / Gazebo Classic 11.10.2 / Python 3.10** · **MES**: **FastAPI + PostgreSQL(Docker) + Vue.js**
 
 ---
 
@@ -30,12 +30,16 @@
 ├── docs/                            # [공동] 확정 스펙 및 의사결정·실험 추적 로그
 ├── logs/
 │   ├── dev/                         # 개발·디버깅 임시 로그 (.gitignore 제외)
-│   └── exp/                         # 공식 Baseline / imp* 실험 데이터
+│   └── exp/                         # 공식 Baseline / imp* / pai* 실험 데이터
+├── mes_app/                         # [강주호 B] 경량 MES(FastAPI+PostgreSQL(Docker)+Vue.js) & LLM 코파일럿(제어 개입 0%)
+│   ├── docker-compose.yml           # PostgreSQL 중앙 DB (영구 볼륨 + JSONB/파티셔닝 기반)
+│   ├── backend/                     # FastAPI API, Store-and-Forward 멱등 적재 워커, 비동기 LLM 코파일럿
+│   └── frontend/                    # Vue.js 실시간 관제·작업지시·전후 비교 대시보드
 └── bearing_ws/src/
     ├── bearing_interfaces/          # [공동 · 12/11 동결] .srv, .action, config.yaml
     ├── bearing_description/         # [공동] URDF/Xacro, Onshape .stl(Meter), Gazebo 월드
-    ├── bearing_workcell/            # [임나경 A] 비전, 캘리브레이션, SO-101/Dobot 제어
-    └── bearing_logistics/           # [강주호 B] RPi 상태 머신/Modbus, TurtleBot3 도킹, 로거
+    ├── bearing_workcell/            # [임나경 A] 비전, 캘리브레이션, SO-101(IK/FK + Physical AI 픽 비교)/Dobot 제어
+    └── bearing_logistics/           # [강주호 B] RPi 상태 머신/Modbus, TurtleBot3 4단계 도킹, 중앙 로거
 ```
 
 ---

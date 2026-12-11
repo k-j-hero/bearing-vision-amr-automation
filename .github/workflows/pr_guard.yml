@@ -59,9 +59,14 @@ jobs:
               r"(^|/)__pycache__/",
               r"(^|/)\.venv/",
               r"(^|/)venv/",
+              r"(^|/)node_modules/",
+              r"^mes_app/frontend/dist/",
+              r"(^|/)pgdata/",
+              r"(^|/)\.env($|\.(?!example$))",
               r"^logs/dev/(?!\.gitkeep$)",
               r"^노션 문서/",
-              r"\.(pyc|pyo|bag|db3|mcap)$",
+              r"\.(pyc|pyo|bag|db3|mcap|sqlite|sqlite3|dump)$",
+              r"\.sql\.gz$",
           ]
           for path in non_deleted_files:
               for pat in forbidden_patterns:
@@ -74,7 +79,11 @@ jobs:
           is_part_b_branch = bool(re.match(r"^(feat|fix)/b[-/]", head_ref))
 
           touched_a = [p for _, p in changed_files if p.startswith("bearing_ws/src/bearing_workcell/")]
-          touched_b = [p for _, p in changed_files if p.startswith("bearing_ws/src/bearing_logistics/")]
+          touched_b = [
+              p for _, p in changed_files
+              if p.startswith("bearing_ws/src/bearing_logistics/")
+              or p.startswith("mes_app/")
+          ]
           touched_common = [
               p for _, p in changed_files
               if p.startswith("bearing_ws/src/bearing_interfaces/")
@@ -85,7 +94,7 @@ jobs:
 
           if is_part_a_branch and touched_b:
               errors.append(
-                  f"[소유권 경계 침범] 파트 A 브랜치(`{head_ref}`)에서 파트 B 영역(`bearing_logistics/`) 수정됨: {', '.join(touched_b[:5])}"
+                  f"[소유권 경계 침범] 파트 A 브랜치(`{head_ref}`)에서 파트 B 영역(`bearing_logistics/` 또는 `mes_app/`) 수정됨: {', '.join(touched_b[:5])}"
               )
           if is_part_b_branch and touched_a:
               errors.append(
@@ -100,7 +109,7 @@ jobs:
           text_exts = (
               ".py", ".sh", ".bash", ".yaml", ".yml", ".xml", ".urdf", ".xacro",
               ".sdf", ".world", ".srv", ".action", ".msg", ".cmake", ".md",
-              ".csv", ".jsonl", ".json", ".txt",
+              ".csv", ".jsonl", ".json", ".txt", ".vue", ".js", ".ts", ".css", ".html",
           )
           for path in non_deleted_files:
               if path.endswith(text_exts) or os.path.basename(path) == "CMakeLists.txt":
@@ -134,7 +143,7 @@ jobs:
               "| 영역 | 변경 파일 수 | 비고 |",
               "| :--- | :---: | :--- |",
               f"| 파트 A (`bearing_workcell/`) | {len(touched_a)} | 임나경 소유 |",
-              f"| 파트 B (`bearing_logistics/`) | {len(touched_b)} | 강주호 소유 |",
+              f"| 파트 B (`bearing_logistics/`, `mes_app/`) | {len(touched_b)} | 강주호 소유 |",
               f"| 공용 (`interfaces`/`description`/`AGENTS.md` 등) | {len(touched_common)} | 사전 합의 필요 |",
               f"| 문서/로그 (`docs/`) | {len(touched_docs)} | SSOT / ADR / Worklog |",
               "",

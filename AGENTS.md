@@ -30,15 +30,18 @@
 
 ---
 
-## 3. 확정된 시스템 아키텍처 요약
+## 3. 확정된 시스템 아키텍처 요약 (4계층 구조)
 
 * **제어 구조**: **중앙 집중형** — Raspberry Pi 단일 노드(파트 B)가 셀 전체 상태 머신 마스터이며, 작업 셀(파트 A)에 단계별 명령을 내린다.
-* **장비별 역할**:
-  * **상단 비전 카메라 (파트 A)**: 규격(`part_type`: `608ZZ`, `606ZZ`, `607ZZ`, `DUMMY_608`) 및 결함(`verdict`: `OK`/`NG`) 판별, `glare_pixel_ratio` 측정, 고정 마커 기반 캘리브레이션
-  * **SO-101 (파트 A)**: 베어링 픽·분류 및 **6구 포켓 트레이** / NG 구역 적재
-  * **Dobot Magician (파트 A)**: 만재(6구) 트레이를 TurtleBot3 상단으로 상차(`LOAD_TO_AMR`) 및 복귀한 빈 트레이를 빈 슬롯으로 원위치 복귀(`RETURN_TO_SLOT`)
-  * **TurtleBot3 (파트 B)**: 만재 트레이 배치 이송(`Nav2`), 바닥 마커·물리 가이드 기반 정밀 정차(`DOCKED`)
-  * **Raspberry Pi 단일 노드 (파트 B)**: ROS 2 상태 머신 오케스트레이션, `Modbus TCP` 상태 중계, 중앙 로거(`runs.csv`, `events.jsonl`)
+* **4계층 서브시스템 구조**:
+  1. **운영/관제 계층 (`mes_app/`, 파트 B)**: **경량 MES**(`FastAPI + PostgreSQL(Docker) + Vue.js`)로 작업 지시(Work Order/Recipe), 실시간 관제, 전후 비교 리포트를 제공하며, **로그 기반 LLM 코파일럿(제어 개입 0%)**으로 이상 원인 3줄 요약·자연어 로그 조회·실험 리포트 초안을 생성한다.
+  2. **제어·조율 계층 (`bearing_logistics/`, 파트 B)**: Raspberry Pi 단일 노드(ROS 2 상태 머신 마스터, `Modbus TCP` 중계, 중앙 로거 `runs.csv`·`events.jsonl` 전담).
+  3. **인지·계측 계층 (파트 A + 파트 B)**: 상단 비전 카메라(파트 A: `part_type`/`verdict`/`glare_pixel_ratio` 판별 및 고정 마커 캘리브레이션) + 바닥 도킹 마커 계측(파트 B: `dx`, `dy`, `dyaw` 계측).
+  4. **구동·기구 계층 (파트 A + 파트 B)**:
+     * **SO-101 (파트 A)**: 컨베이어 공급 베어링 **픽(Pick)** + **6구 포켓 트레이 / NG 구역 적재(Place)**.
+       * **하이브리드 역할 분리**: 고정 지그 적재(**Place**)는 **100% 결정론적 IK/FK**로 수행하며, **Physical AI**는 전체 공정 책임에서 제외한 **국소 실험/비교 트랙**으로서 컨베이어 위 베어링 **파지(Pick)** 구간에만 제한 적용한다. (1단계 필수: **정지형(Stop-and-Pick)**, 2단계 도전: **정속 이동(Constant-Speed Pick)**)
+     * **Dobot Magician (파트 A)**: 만재(6구) 트레이를 TurtleBot3 상단으로 상차(`LOAD_TO_AMR`) 및 복귀한 빈 트레이를 빈 슬롯으로 원위치 복귀(`RETURN_TO_SLOT`).
+     * **TurtleBot3 (파트 B)**: 만재 트레이 배치 이송(`Nav2`) 및 **4단계 도킹·정차 루프**(① Nav2 감속 접근 → ② 바닥 마커 상대 오차 2~3회 미세 보정 → ③ 물리 정렬 가이드/챔퍼 흡수 → ④ 허용 오차 내 `settle_ms` 유지 후 `DOCKED`).
 * **Blocking 방지 (2-Slot 교대 적재)**:
   * 작업대에 `SLOT_A`, `SLOT_B` 2개 슬롯을 두고, 한 슬롯이 6구 만재(`TRAY_FULL`)되면 SO-101은 대기 없이 즉시 반대편 슬롯에 적재를 이어간다.
   * 그 사이 Dobot이 만재 트레이를 AMR에 상차하고, 복귀한 빈 트레이를 빈 슬롯에 돌려놓는다.
@@ -53,6 +56,7 @@
 | :--- | :--- | :--- |
 | `bearing_ws/src/bearing_workcell/` | **임나경 (파트 A / Codex)** | 파트 A 작업 시 자유 수정. **파트 B 에이전트 수정 금지.** |
 | `bearing_ws/src/bearing_logistics/` | **강주호 (파트 B / Antigravity)** | 파트 B 작업 시 자유 수정. **파트 A 에이전트 수정 금지.** |
+| `mes_app/` | **강주호 (파트 B / Antigravity)** | 경량 MES(`FastAPI + PostgreSQL(Docker) + Vue.js`) 및 LLM 코파일럿. 파트 B 작업 시 자유 수정. **파트 A 에이전트 수정 금지.** |
 | `bearing_ws/src/bearing_interfaces/` | **공동 (12/11 동결)** | **사용자의 명시적 승인 없이 임의 수정 금지.** (읽고 따르는 것이 원칙) |
 | `bearing_ws/src/bearing_description/` | **공동** | URDF/STL/월드 수정 전 사용자 확인 필수. |
 | `AGENTS.md`, `docs/` | **공동** | 팀 합의된 결정사항 반영 시에만 수정. (단, `docs/logs/`는 Append-Only 기록 허용) |
@@ -73,8 +77,9 @@
 ### 5.2 Modbus TCP 상태 중계 (파트 B)
 * 대상 상태: `SLOT_A_FULL`, `SLOT_B_FULL`, `DOCKED`, `TRAY_LOADED`, `MOVING_NEXT`, `RETURN_DOCKED`, `ERROR`, `RECOVERING`
 
-### 5.3 로그 스키마 고정 (`runs.csv` & `events.jsonl`)
+### 5.3 로그 스키마 고정 (`runs.csv` & `events.jsonl` — 단일 원본 SSOT)
 * 로깅 파일 쓰기는 **파트 B 중앙 로거**가 전담한다. 파트 A 코드에 별도의 CSV/JSONL 파일 저장 로직을 중복 작성하지 마라.
+* 경량 MES(`mes_app/`)의 **PostgreSQL(Docker)**은 Edge 로컬 원본(`runs.csv`·`events.jsonl`)을 비동기 **Store-and-Forward + 멱등 적재(`ON CONFLICT DO NOTHING`)**로 동기화하는 **중앙 저장소(Read/Analytics Model)**로 운영하며, RPi 제어 루프에서 DB로 직접 `INSERT`하거나 중복 로깅 파이프라인을 만들지 마라.
 * **`runs.csv` 고정 15개 컬럼 (순서·이름 변경 금지)**:
   ```csv
   run_id,exp_tag,jig_ver,mode,record_type,part_type,verdict,total_ms,handover_wait_ms,recovery_ms,place_err_mm,dock_pos_err_mm,dock_yaw_err_deg,fail_code,timestamp
@@ -110,11 +115,15 @@
    * `<visual>`에는 Onshape `.stl`을 사용하고, `<collision>`은 `<box>`/`<cylinder>` 프리미티브로 단순화한다.
    * 고정 구조물(작업대 등)은 `<static>true</static>`, 베어링은 `<cylinder>`를 사용한다.
    * 소형 베어링(외경 17~22mm) 파지는 마찰 물리 집착을 피하고, 그리퍼 닫힘 시 **임시 Attach / 적재 시 Detach** 방식을 적용한다.
-6. **설정값 하드코딩 · 의존성 · 로그 오염 · `.gitignore` · 줄바꿈(`LF`) · PR 관리**
-   * IP, 포트, 슬롯 좌표 오프셋, 허용 오차(`dock_pos_err_mm`, `dock_yaw_err_deg`, `settle_ms`), 타임아웃 값은 공용 `config.yaml`에서 로드한다.
-   * 새 외부 라이브러리 추가 전 반드시 사용자에게 확인하고 `requirements.txt`에 반영한다.
+6. **경량 MES · LLM 코파일럿 비개입 및 보안 가드레일**
+   * **LLM 제어 개입 0%**: LLM 코파일럿은 실시간 로봇 제어·좌표 생성·`OK/NG` 판정에 절대 개입하지 않는다.
+   * **완전 비동기·비블로킹 분리**: MES 백엔드 또는 LLM API 장애·타임아웃 시에도 ROS 2 상태 머신과 로봇 셀은 100% 독립 동작해야 하며, LLM 호출 실패 시 Rule-based 요약으로 즉시 폴백한다.
+   * **비밀키·DB 데이터 보호**: LLM API 키 및 DB 접속 정보(`DATABASE_URL`)는 `.env`(환경변수)로만 주입하고 코드에 하드코딩하지 않는다. `.env`, `pgdata/`, `*.sql.gz`, `*.dump`, `*.sqlite*`, `node_modules/`, `dist/`는 `.gitignore`로 차단한다.
+7. **설정값 하드코딩 · 의존성 · 로그 오염 · `.gitignore` · 줄바꿈(`LF`) · PR 관리**
+   * IP, 포트, 슬롯 좌표 오프셋, 허용 오차(`dock_pos_err_mm`, `dock_yaw_err_deg`, `settle_ms`, `dock_max_retries`), 타임아웃 값은 공용 `config.yaml`에서 로드한다.
+   * 새 외부 라이브러리 추가 전 반드시 사용자에게 확인하고 `requirements.txt`(또는 `mes_app/frontend/package.json`)에 반영한다.
    * 개발·디버깅 실행 시 기본 `exp_tag`는 `dev_test`로, 저장 경로는 `logs/dev/`로 설정해 공식 `logs/exp/` 데이터를 오염시키지 마라.
-   * **`.gitignore` 및 `LF` 줄바꿈 철저 관리**: ROS 2 빌드 산출물(`build/`, `install/`, `log/`), Python 캐시(`__pycache__/`, `.venv/`), 임시 로그(`logs/dev/`), `노션 문서/` PDF, 로컬 OS/IDE 임시 파일이 Git에 추적되지 않도록 `.gitignore`를 유지·갱신한다. 외장 SSD(Windows ↔ Ubuntu) 왕복 작업 시 모든 텍스트 파일은 반드시 `LF` 줄바꿈(`.gitattributes` 준수)을 유지한다.
+   * **`.gitignore` 및 `LF` 줄바꿈 철저 관리**: ROS 2 빌드 산출물(`build/`, `install/`, `log/`), Python 캐시(`__pycache__/`, `.venv/`), MES 비밀키/DB 데이터/프론트 빌드(`.env`, `pgdata/`, `*.dump`, `*.sqlite*`, `node_modules/`, `dist/`), 임시 로그(`logs/dev/`), `노션 문서/` PDF, 로컬 OS/IDE 임시 파일이 Git에 추적되지 않도록 `.gitignore`를 유지·갱신한다. 외장 SSD(Windows ↔ Ubuntu) 왕복 작업 시 모든 텍스트 파일은 반드시 `LF` 줄바꿈(`.gitattributes` 준수)을 유지한다.
    * **PR 기반 머지 원칙**: `main` 브랜치에 직접 push하지 말고 본인 작업 브랜치(`feat/a-*`, `feat/b-*`)에서 작업 후 Pull Request(`.github/workflows/pr_guard.yml` 통과)로 통합한다.
 
 ---

@@ -19,22 +19,24 @@
 - [ ] **기준점 위치 확정**: 작업대 고정 캘리브레이션 마커 위치, AMR 바닥 정차 마커·정렬 가이드 위치 지정
 
 ### Gate 2 — 시뮬레이션 1차 Baseline 완주 (`12/15`)
-- [ ] **Gazebo Classic 11 구동**: 작업대·SO-101·Dobot·TurtleBot3 스폰 및 ROS 2 제어 연동 (`<collision>` 단순화, 임시 Attach/Detach 적용)
-- [ ] **End-to-End 1사이클 완주**: 비전(또는 Mock) → SO-101 6구 적재(2-Slot 교대) → `TRAY_FULL` → TurtleBot3 `DOCKED` → Dobot 상차(`TRAY_LOADED`) → `MOVING_NEXT` → 빈 트레이 복귀까지 끊김 없이 완주
+- [ ] **Gazebo Classic 11 구동**: 작업대(**정지형** 공급 벨트 기준)·SO-101·Dobot·TurtleBot3 스폰 및 ROS 2 제어 연동 (`<collision>` 단순화, 임시 Attach/Detach 적용)
+- [ ] **End-to-End 1사이클 완주**: 비전(또는 Mock) → SO-101 6구 적재(2-Slot 교대, IK/FK) → `TRAY_FULL` → **TurtleBot3 4단계 도킹(`DOCKED`)** → Dobot 상차(`TRAY_LOADED`) → `MOVING_NEXT` → 빈 트레이 복귀까지 끊김 없이 완주
 - [ ] **예외/복구 검증**: `ERROR` → `RECOVERING` → 정상 복귀(`recovery_ms`, `fail_code`) 동작 확인
 - [ ] **자동 로깅 검증**: `runs.csv`(15개 컬럼, `CYCLE`/`BATCH` 분리)와 `events.jsonl` 자동 생성 및 `exp_tag="baseline_sim"` 데이터 확보
-- [ ] **Feature Freeze**: 이 시점 이후 **시뮬레이션 전용 신규 기능 추가 금지** (실물 전환에 집중)
+- [ ] **Feature Freeze**: 이 시점 이후 **시뮬레이션 전용 신규 기능 추가 금지** (실물 전환 및 MES 연동에 집중)
 
-### Gate 3 — 실물 단품 동작 및 시스템 연동 준비 (`12/20`)
+### Gate 3 — 실물 단품 동작 및 경량 MES 연동 준비 (`12/20`)
 - [ ] **실물 검수**: `608ZZ`(10~15개), 소형 비교 규격(5~10개), NG 테스트 샘플(2~3개 분리 표기), 3D 출력 트레이·상단 가이드 검수 완료
-- [ ] **작업대 세팅 및 동결**: 상단 카메라, 조명(디퓨저), 고정 캘리브레이션 마커, AMR 바닥 마커·정렬 가이드 고정
+- [ ] **작업대 세팅 및 동결**: 상단 카메라, 조명(디퓨저), 고정 캘리브레이션 마커, 정지형 공급 벨트, AMR 바닥 마커·정렬 가이드 고정
 - [ ] **단품 동작 확인**:
-  - 파트 A: 상단 비전 규격/결함 판별, SO-101 6구 적재, Dobot 트레이 상차/복귀 실물 티칭 확인
-  - 파트 B: TurtleBot3 도킹 및 `DOCKED` 판정, RPi `Modbus TCP` 중계 및 중앙 로거 실물 전환 확인
+  - 파트 A: 상단 비전 규격/결함 판별, SO-101 정지형 픽 & 6구 IK/FK 적재, Dobot 트레이 상차/복귀 실물 티칭 확인
+  - 파트 B: TurtleBot3 **4단계 도킹 루프** 및 `DOCKED` 판정, RPi `Modbus TCP` 중계 및 중앙 로거 실물 전환 확인
+- [ ] **경량 MES & LLM 코파일럿 MVP 연동**: `FastAPI + PostgreSQL(Docker) + Vue.js`에서 `runs.csv`/`events.jsonl` Store-and-Forward 멱등 적재(DB 중단 후 재기동 복구 포함), Work Order 발행, 실시간 관제, `fail_code` 3줄 원인 요약(API 장애 시 비블로킹·폴백 확인) 검증
 
-### Gate 4 — 실물 통합 및 개선 전후 데이터 확정 (`12/23`)
-- [ ] **`baseline_real` 확보**: `mode="real"` 상태에서 1차 실물 기준선 측정 완료 (`logs/exp/`)
-- [ ] **개선 실험(`imp1` 등) 비교 확보**: 한 번에 한 변수(트레이/가이드 `jig_ver`, 조명/캘리브레이션, AMR 정차 가이드 등)만 변경해 전후 정량 지표(`total_ms`, `handover_wait_ms`, `place_err_mm`, `dock_pos_err_mm`, `dock_yaw_err_deg`, `recovery_ms`, `fail_code`) 비교 데이터 확보
+### Gate 4 — 실물 통합, 개선 전후 증명 및 국소 비교 확정 (`12/23`)
+- [ ] **`baseline_real` 확보**: `mode="real"` 상태에서 정지형 기준 1차 실물 기준선 측정 완료 (`logs/exp/`)
+- [ ] **개선 실험(`imp1` 등) 비교 확보**: 한 번에 한 변수(트레이/가이드 `jig_ver`, 조명/캘리브레이션, AMR 정차 가이드 등)만 변경해 전후 정량 지표(`total_ms`, `handover_wait_ms`, `place_err_mm`, `dock_pos_err_mm`, `dock_yaw_err_deg`, `recovery_ms`, `fail_code`) 비교 데이터 확보 및 **MES 전후 비교 리포트·LLM 배치 요약** 검증
+- [ ] **Physical AI 국소 비교 트랙 (3순위)**: 컨베이어 위 SO-101 Pick 구간 비교 데이터 확보 (1단계: `pai_pick_static` 정지형 픽 비교 → 여유 시 도전 2단계: `pai_pick_moving` 정속 이동 픽 & IK/FK Place 검증)
 - [ ] **코드·기구 수정 동결**: `12/24`은 일체의 코드·기구 수정을 금지하고 전후 비교 요약표, 로그 검증, `DECISION_LOG`/`EXPERIMENT_WORKLOG` 기반 발표·포트폴리오 정리만 수행
 
 ---
@@ -49,6 +51,8 @@
 | **실물 AMR 자율 도킹 정밀도가 기준 초과 반복** | 소프트웨어 마커 보정 튜닝에 과도하게 묶이지 않고, **물리 정렬 가이드**로 정차 오차를 흡수해 `DOCKED` → 핸드오버 흐름을 확보하고 전후(`baseline_real` vs `imp*`) 도킹 오차 개선을 정량 증명 | `dock_pos_err_mm`, `dock_yaw_err_deg`, `DOCK_TOL_EXCEED` |
 | **실물 2-Slot Dobot 핸드오버가 불안정할 때** | `ERROR` → `RECOVERING` 단계에서 수동 정렬/보조 개입 후 정상 복귀(`recovery_ms` 자동 기록) 흐름을 활용해 **전체 상태 머신과 `runs.csv`/`events.jsonl` 파이프라인 완결**을 최우선 사수 | `total_ms`, `handover_wait_ms`, `recovery_ms`, `fail_code` |
 | **시뮬레이션 STL/물리 접촉 문제로 Gate 2 지연** | 커스텀 STL 대신 단순 `<box>`/`<cylinder>` 프리미티브와 임시 Attach/Detach로 먼저 Gate 2를 통과하고, STL 시각 메쉬만 후속 교체 | 상태 전이 완결, `runs.csv` 스키마 검증 |
+| **경량 MES(Vue.js) / LLM 코파일럿 개발 지연** | 로봇 제어와 완전 분리되어 있으므로 **PostgreSQL(Docker) 멱등 적재 + FastAPI 전후 비교 표 API + 배치 후 CLI 요약 스크립트**만 우선 확보하고, LLM API 장애 시 Rule-based 요약으로 폴백 | `runs.csv`·`events.jsonl` SSOT 정합성, 전후 지표 비교표 |
+| **정속 이동 픽(도전 2단계) 또는 Physical AI 트랙 지연** | 도전 2단계(`pai_pick_moving`)를 과감히 축소·분리하고, **필수 1단계(정지형 공급 + 결정론적 IK/FK 메인 파이프라인)**의 `baseline_real` vs `imp*` 전후 증명을 최우선 완결. Physical AI는 정지형 단발 비교(`pai_pick_static`) 및 한계 분석 데이터로 보고 | `baseline_real` vs `imp*` 전후 비교, `JIG_GRASP_FAIL`·`step_ms` 비교 기록 |
 
 ---
 
