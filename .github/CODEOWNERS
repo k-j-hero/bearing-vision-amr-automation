@@ -1,18 +1,19 @@
 # ==============================================================================
 # GitHub CODEOWNERS — 영역별 자동 리뷰어 지정
-# ※ 레포 생성 후 아래 <github-id-*> 를 두 분의 실제 GitHub 아이디로 교체하세요!
-#    예: @juho-kang, @nakyung-lim
+# 파트 A (임나경): @YIM551 / 파트 B (강주호): @k-j-hero
 # ==============================================================================
 
 # 파트 A — 임나경 (공급·검사·적재 셀: 컨베이어 Modbus, D435i 비전, SO-101)
-# /bearing_ws/src/bearing_workcell/   @<github-id-nakyung>
+/bearing_ws/src/bearing_workcell/    @YIM551
 
-# 파트 B — 강주호 (중앙 제어·핸드오버·물류·MES: 별도 RPi, Dobot, TurtleBot3, Edge 로거, 경량 MES & AI 에이전트)
-# /bearing_ws/src/bearing_logistics/  @k-j-hero
-# /mes_app/                           @k-j-hero
+# 파트 B — 강주호 (중앙 제어·핸드오버·물류·MES: 별도 RPi, Dobot, Waffle Pi, Edge 로거, 경량 MES & AI 에이전트)
+/bearing_ws/src/bearing_logistics/   @k-j-hero
+/mes_app/                            @k-j-hero
 
 # 공용 영역 — 양쪽 확인 필요 (사전 합의 대상)
-# /bearing_ws/src/bearing_interfaces/ @k-j-hero @<github-id-nakyung>
-# /bearing_ws/src/bearing_description/ @k-j-hero @<github-id-nakyung>
-# /AGENTS.md                          @k-j-hero @<github-id-nakyung>
-# /docs/                              @k-j-hero @<github-id-nakyung>
+/bearing_ws/src/bearing_interfaces/  @k-j-hero @YIM551
+/bearing_ws/src/bearing_description/ @k-j-hero @YIM551
+/AGENTS.md                           @k-j-hero @YIM551
+/docs/                               @k-j-hero @YIM551
+/.github/                            @k-j-hero @YIM551
+/requirements.txt                    @k-j-hero @YIM551
