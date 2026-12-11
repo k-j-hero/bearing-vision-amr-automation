@@ -4,10 +4,10 @@
 #    예: @juho-kang, @nakyung-lim
 # ==============================================================================
 
-# 파트 A — 임나경 (작업 셀: 비전, SO-101, Dobot)
+# 파트 A — 임나경 (공급·검사·적재 셀: 컨베이어 Modbus, D435i 비전, SO-101)
 # /bearing_ws/src/bearing_workcell/   @<github-id-nakyung>
 
-# 파트 B — 강주호 (물류·시스템: RPi, TurtleBot3, 중앙 로거, 경량 MES & LLM 코파일럿)
+# 파트 B — 강주호 (중앙 제어·핸드오버·물류·MES: 별도 RPi, Dobot, TurtleBot3, Edge 로거, 경량 MES & AI 에이전트)
 # /bearing_ws/src/bearing_logistics/  @k-j-hero
 # /mes_app/                           @k-j-hero
 
