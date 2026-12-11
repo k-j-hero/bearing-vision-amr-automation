@@ -29,13 +29,13 @@
 - [ ] **실물 검수**: `608ZZ`(10~15개), 소형 비교 규격(5~10개), NG 테스트 샘플(2~3개 분리 표기), 3D 출력 트레이·상단 가이드 검수 완료
 - [ ] **작업대 세팅 및 동결**: 상단 카메라, 조명(디퓨저), 고정 캘리브레이션 마커, 정지형 공급 벨트, AMR 바닥 마커·정렬 가이드 고정
 - [ ] **단품 동작 확인**:
-  - 파트 A: 상단 비전 규격/결함 판별, SO-101 정지형 픽 & 6구 IK/FK 적재, Dobot 트레이 상차/복귀 실물 티칭 확인
-  - 파트 B: TurtleBot3 **4단계 도킹 루프** 및 `DOCKED` 판정, RPi `Modbus TCP` 중계 및 중앙 로거 실물 전환 확인
-- [ ] **경량 MES & LLM 코파일럿 MVP 연동**: `FastAPI + PostgreSQL(Docker) + Vue.js`에서 `runs.csv`/`events.jsonl` Store-and-Forward 멱등 적재(DB 중단 후 재기동 복구 포함), Work Order 발행, 실시간 관제, `fail_code` 3줄 원인 요약(API 장애 시 비블로킹·폴백 확인) 검증
+  - 파트 A (Jetson + 컨베이어 RPi): 컨베이어 `Modbus reg[0]` 정지 공급, `D435i`+YOLO 규격/결함 판별, SO-101 정지형 픽 & 6구 IK/FK 적재 실물 티칭 확인
+  - 파트 B (별도 RPi + TB3 RPi + 노트북): **Dobot** 트레이 상차/복귀, TurtleBot3 **4단계 도킹 루프** 및 `DOCKED` 판정, 별도 RPi 상태 머신·Edge 로거 실물 전환 확인
+- [ ] **경량 MES & 관제·진단 AI 에이전트 MVP 연동 (노트북 IT Level 3)**: `FastAPI(단일 서버) + PostgreSQL(Docker) + Vue.js`에서 `runs.csv`/`events.jsonl` Store-and-Forward 멱등 적재(노트북 DB 중단 후 재기동 복구 포함), Work Order 발행, 실시간 관제, AI 에이전트 3줄 원인 진단(API 장애 시 비블로킹·폴백 확인) 검증
 
 ### Gate 4 — 실물 통합, 개선 전후 증명 및 국소 비교 확정 (`12/23`)
 - [ ] **`baseline_real` 확보**: `mode="real"` 상태에서 정지형 기준 1차 실물 기준선 측정 완료 (`logs/exp/`)
-- [ ] **개선 실험(`imp1` 등) 비교 확보**: 한 번에 한 변수(트레이/가이드 `jig_ver`, 조명/캘리브레이션, AMR 정차 가이드 등)만 변경해 전후 정량 지표(`total_ms`, `handover_wait_ms`, `place_err_mm`, `dock_pos_err_mm`, `dock_yaw_err_deg`, `recovery_ms`, `fail_code`) 비교 데이터 확보 및 **MES 전후 비교 리포트·LLM 배치 요약** 검증
+- [ ] **개선 실험(`imp1` 등) 비교 확보**: 한 번에 한 변수(트레이/가이드 `jig_ver`, 조명/캘리브레이션, AMR 정차 가이드 등)만 변경해 전후 정량 지표(`total_ms`, `handover_wait_ms`, `place_err_mm`, `dock_pos_err_mm`, `dock_yaw_err_deg`, `recovery_ms`, `fail_code`) 비교 데이터 확보 및 **MES 전후 비교 리포트·AI 에이전트 배치 요약** 검증
 - [ ] **Physical AI 국소 비교 트랙 (3순위)**: 컨베이어 위 SO-101 Pick 구간 비교 데이터 확보 (1단계: `pai_pick_static` 정지형 픽 비교 → 여유 시 도전 2단계: `pai_pick_moving` 정속 이동 픽 & IK/FK Place 검증)
 - [ ] **코드·기구 수정 동결**: `12/24`은 일체의 코드·기구 수정을 금지하고 전후 비교 요약표, 로그 검증, `DECISION_LOG`/`EXPERIMENT_WORKLOG` 기반 발표·포트폴리오 정리만 수행
 
@@ -51,7 +51,8 @@
 | **실물 AMR 자율 도킹 정밀도가 기준 초과 반복** | 소프트웨어 마커 보정 튜닝에 과도하게 묶이지 않고, **물리 정렬 가이드**로 정차 오차를 흡수해 `DOCKED` → 핸드오버 흐름을 확보하고 전후(`baseline_real` vs `imp*`) 도킹 오차 개선을 정량 증명 | `dock_pos_err_mm`, `dock_yaw_err_deg`, `DOCK_TOL_EXCEED` |
 | **실물 2-Slot Dobot 핸드오버가 불안정할 때** | `ERROR` → `RECOVERING` 단계에서 수동 정렬/보조 개입 후 정상 복귀(`recovery_ms` 자동 기록) 흐름을 활용해 **전체 상태 머신과 `runs.csv`/`events.jsonl` 파이프라인 완결**을 최우선 사수 | `total_ms`, `handover_wait_ms`, `recovery_ms`, `fail_code` |
 | **시뮬레이션 STL/물리 접촉 문제로 Gate 2 지연** | 커스텀 STL 대신 단순 `<box>`/`<cylinder>` 프리미티브와 임시 Attach/Detach로 먼저 Gate 2를 통과하고, STL 시각 메쉬만 후속 교체 | 상태 전이 완결, `runs.csv` 스키마 검증 |
-| **경량 MES(Vue.js) / LLM 코파일럿 개발 지연** | 로봇 제어와 완전 분리되어 있으므로 **PostgreSQL(Docker) 멱등 적재 + FastAPI 전후 비교 표 API + 배치 후 CLI 요약 스크립트**만 우선 확보하고, LLM API 장애 시 Rule-based 요약으로 폴백 | `runs.csv`·`events.jsonl` SSOT 정합성, 전후 지표 비교표 |
+| **경량 MES(Vue.js) / AI 에이전트 개발 지연** | 현장 OT 제어와 물리 분리되어 있으므로 **PostgreSQL(Docker) 멱등 적재 + FastAPI 전후 비교 표 API + 배치 후 CLI 요약 스크립트**만 우선 확보하고, API 장애 시 Rule-based 요약으로 폴백 | `runs.csv`·`events.jsonl` SSOT 정합성, 전후 지표 비교표 |
+| **Jetson Orin Nano(ARM64) 환경 세팅 지연** | ROS 2 노드 네트워크 투명성을 활용해 코드 수정 없이 `bearing_workcell`(`D435i`/`YOLO`/`SO-101`)만 **노트북으로 즉시 폴백(4-노드 전환)**하여 Gate 3~4 일정 사수 | 정지형 검사·적재 파이프라인 및 `baseline_real` 확보 |
 | **정속 이동 픽(도전 2단계) 또는 Physical AI 트랙 지연** | 도전 2단계(`pai_pick_moving`)를 과감히 축소·분리하고, **필수 1단계(정지형 공급 + 결정론적 IK/FK 메인 파이프라인)**의 `baseline_real` vs `imp*` 전후 증명을 최우선 완결. Physical AI는 정지형 단발 비교(`pai_pick_static`) 및 한계 분석 데이터로 보고 | `baseline_real` vs `imp*` 전후 비교, `JIG_GRASP_FAIL`·`step_ms` 비교 기록 |
 
 ---

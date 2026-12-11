@@ -160,3 +160,23 @@
   - **대안 2 채택**. 제공된 물리 HW 5종(`Dobot`, `TurtleBot3`, `SO-101`, `Conveyor Belt`, `D435i`)을 모두 공정 핵심 기능에 자연스럽게 통합하면서, 다중 로봇·Nav2·상태 머신·로깅 통합 검증에 최적인 `Gazebo Classic 11` 단일 시뮬레이터와 `FastAPI REST/SSE` 단일 통로로 복잡도를 최소화함.
   - LLM 코파일럿은 **SSAFY GMS 프록시 기준 용도별(트랙 A: 3줄 원인 요약 / 트랙 B: 자연어 조회·리포트) 모델 선정 평가 방법론**을 도입해 정확도·속도·크레딧 근거를 확보함.
 - **영향 범위**: `AGENTS.md`, `README.md`, `docs/00~03`, `docs/06_기술스택_주요기능_및_통신프로토콜.md`, `docs/07_LLM모델선정_및_AI활용기록.md`
+
+
+---
+
+## DEC-010: R&R 재정렬 (Dobot→B · 컨베이어 Modbus→A · 기구 시뮬→공동), Read-Only AI 에이전트 격상 및 ISA-95 5-노드 IT/OT 물리 분리 확정
+- **일자 / 결정자**: 2026-12-11 / 임나경(A), 강주호(B)
+- **상태**: 확정 (`Accepted`)
+- **배경 / 문제**:
+  1. 기존 R&R에서는 파트 A가 Dobot 핸드오버를, 파트 B가 컨베이어 구동을 맡아 `컨베이어→비전→SO-101` 공급 셀과 `도킹→Dobot 상차→이송` 물류 핸드오버 간 소유권 경계가 교차하는 통합 마찰이 존재했음.
+  2. 보유 컴퓨팅 자원(노트북 1 · Jetson Orin Nano 1 · 별도 RPi 1 · 컨베이어 RPi 1 · TB3 내장 RPi 1)을 단일 RPi에 몰아넣으면 GPU·RAM 병목이 발생하며, 실제 제조 현장(ISA-95) 수준의 IT/OT 물리 분리와 장애 복구 실증 구조가 필요했음.
+  3. 단순 텍스트 요약(LLM 코파일럿)보다 읽기 전용 도구 호출(Tool-Calling)을 스스로 조합하는 **관제·진단 AI 에이전트**가 원인 분석과 수치 무환각 집계에 더 적합함.
+- **고려한 대안**:
+  1. 젯슨 제외 4-노드(노트북에 MES/DB + D435i/YOLO/SO-101 통합) → 세팅은 빠르나 노트북 다운 시 현장 비전·SO-101까지 함께 정지해 물리적 IT/OT 분리 불가.
+  2. **ISA-95 5-노드 물리 분리 (젯슨 포함 + 세팅 지연 시 노트북 폴백 Plan B)** + R&R 재정렬 + Read-Only AI 에이전트 격상.
+- **최종 결정 및 근거**:
+  - **대안 2 채택**.
+  - **R&R 재정렬**: 임나경(A)은 **공급·검사·적재 셀(`Conveyor Modbus TCP` + `D435i/YOLO` + `SO-101`)**, 강주호(B)는 **중앙 제어·핸드오버·물류·MES(`별도 RPi 마스터/Edge 로거` + `Dobot 핸드오버` + `TB3 도킹` + `노트북 MES/DB/AI 에이전트`)**, **기구 시뮬레이션(`Gazebo`/`Onshape`)은 공동(A/B)**으로 통합 마찰을 최소화함.
+  - **5-노드 IT/OT 물리 분리**: ①노트북(IT Level 3: MES·PostgreSQL·AI 에이전트)을 꺼도 ②Jetson(OT Edge AI) + ③별도 RPi(OT 마스터·Dobot) + ④컨베이어 RPi + ⑤TB3 RPi만으로 현장 생산이 100% 무중단 지속되며, 복구 시 `ON CONFLICT DO NOTHING`으로 유실·중복 `0건` 자동 복구를 물리 실증함.
+  - **AI 에이전트 격상**: `get_recent_events`·`query_metrics_compare`·`get_recovery_sop` 등 **Read-Only Tool만 허용(제어 개입 0%)**하는 관제·진단 AI 에이전트로 고도화함.
+- **영향 범위**: `AGENTS.md`, `README.md`, `docs/00~07`, `docs/프로젝트_아키텍처_및_기능명세_발표자료.pdf`
