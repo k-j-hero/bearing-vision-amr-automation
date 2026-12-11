@@ -186,7 +186,7 @@
 
 ## DEC-011: 3축 원점 감사 결과 일괄 반영 — Waffle Pi 3D Z-높이 정합, IT↔OT HTTP 분리, 6상태 Slot Mutex, Modbus 분리, DB 파티션 보정 및 MVP 컷라인 확정
 - **일자 / 결정자**: 2026-12-11 / 임나경(A), 강주호(B)
-- **상태**: 확정 (`Accepted`)
+- **상태**: 확정 (`Accepted` — 단, 2D 배치·`Z_cam`·Modbus 4-Phase·`TOOL-04`는 `DEC-012`로 보완)
 - **배경 / 문제**:
   1. 코드 동결(Gate 1) 직전 3축(SSOT 정합성 · 하드웨어/물리 타당성 · 일정/PR Guard) 원점 감사를 실시한 결과, ① `Nav2` 노트북 오프로드(IT/OT 모순), ② ③RPi→①노트북 로그 적재 API 누락 및 FastAPI `rclpy` 결합, ③ Modbus `:5020` SPOF/이중 쓰기, ④ SO-101↔Dobot 슬롯 Mutex·`WAIT_AVAILABLE_SLOT` 부재, ⑤ PostgreSQL `events` 자식/DEFAULT 파티션 누락, ⑥ Dobot ARM64(`DobotDll.so` 불가)·작업대-Waffle Pi Z-gap·측면 탭 탈락 위험·TB3 하향 카메라 부재, ⑦ `pr_guard.yml` 한글 경로 우회 버그, ⑧ 12일 잔여 일정 대비 과도한 스코프 등 치명 결함 10건을 포착함.
 - **고려한 대안**:
@@ -199,3 +199,25 @@
   - **Waffle Pi 3D Z-높이 & 기구 확정**: `Z_floor=0mm` / `Z_table=180mm` / `Z_amr_deck=200mm`(4개 `Ø6mm` 스탠드오프로 LiDAR 95%+ 비간섭) / `Z_slot_grip=210mm` / `Z_amr_grip=230mm` / `Z_cam=580mm(+400mm)`. 6구 트레이 **`90×125×18mm`** + **중앙 CoM T-브리지 핸들(`11mm` + 걸림 턱)** + **U자형 SO-101 포켓 홈** + **도킹 가이드 후면 수직/45° 마커(전면 카메라 인식)** + **Dobot 순수 Python 시리얼(`pyserial`)** 확정.
   - **MVP 컷라인 확정**: 상단 탑뷰 `D435i` 단독(`wrist_camera_enabled: false`, 손목 카메라는 후속 과제), `pai_pick_moving` Future Work 분리, `STT` 제외·브라우저 경량 `TTS` 선택, `docs/07` 벤치마크 3모델 축소, Jetson `12/16 18:00` 1일 타임박스, `bearing_interfaces` 실제 ROS 2 패키지 동결.
 - **영향 범위**: 전체 SSOT(`AGENTS.md`, `docs/00~07`), `.github/workflows/pr_guard.yml`, `.gitignore`, `.gitattributes`, `.env.example`, `requirements.txt`, `mes_app/backend/requirements.txt`, `bearing_ws/src/bearing_interfaces/`, 9장 발표 PDF
+
+
+---
+
+## DEC-012: WBS 기반 전체 인터페이스(87종)·기능(72종) 정의 및 2차 3축 심층 감사 결함 일괄 보완
+- **일자 / 결정자**: 2026-12-11 / 임나경(A), 강주호(B)
+- **상태**: 확정 (`Accepted`)
+- **배경 / 문제**:
+  1. WBS 분해와 보고서 작성을 위해 전 계층 인터페이스·기능 명세서(`docs/08`)를 작성한 뒤 3개 축(ICD/SSOT 교차 · ROS 2/하드웨어 장애모드 · MES/DB/WBS 준비도)으로 2차 심층 감사를 수행한 결과, 실물·시뮬레이션 착수 시 치명적 문제를 유발할 결함들이 추가 발견됨:
+     - **기하/광학 결함**: 기준 마커 원점이 Dobot 베이스 아래 중첩, `ng_zone`이 SO-101 수직 파지 도달 한계(`240mm`) 밖 `403mm`, `TB3_DOCK`에서 Waffle Pi가 `SLOT_B` 작업대와 충돌, `Z_cam=+400mm` RGB FOV(`69°×42°`) 세로 잘림 + 컨베이어 높이 시차 오차 `~26mm`.
+     - **ROS 2 / 제어 동시성 결함**: `DROP_OFF` 하역 완료 트리거 및 OT 운전 제어(`/cell/operator_cmd`) 부재, D435i USB 독점 경합(`/workcell/verify_place` 부재), Modbus `reg[0..1]` 폴링 누락·재기동 에지 교착, STD 4.2 복귀 도킹 실패 시 Dobot 오출동 경로, `/cmd_vel` Nav2↔도킹 경합, `map↔world` TF 단절, `SensorDataQoS` 불일치, 빈 컨베이어(`NO_PART`) 규약 부재, 예외 3단계 스코프 미분리.
+     - **MES / DB / AI 결함**: `API-11` SQL `CYCLE`/`BATCH` 혼합 및 `N=1`/`baseline=0` 크래시, `TOOL-01~03`만으로 `docs/07` Track B("최대 도킹 오차 run 추적" 등) 수행 불가, `log_shipper` 멀티파일 커서·헤더·Poison Line 미대응, 누락 API(`experiments`, `status/current`, `work-orders/{run_id}`, `runs/export`).
+- **고려한 대안**:
+  1. 동결된 `bearing_interfaces` `.srv`/`.action`을 재수정해 신규 필드를 추가 → Gate 1 동결 훼손 및 양측 코드 재동기화 부담.
+  2. **동결된 `bearing_interfaces` 4종(`.srv`/`.action`)은 100% 보존**하면서, 파트 내부 전용 인터페이스(`/workcell/verify_place`, `/cell/operator_cmd`, `/amr/precision_dock`)는 각 파트 내부 경량 `ament_cmake` 패키지로 분리하고, 3D/2D 좌표·타임아웃·Modbus 4-Phase·SQL·`TOOL-04`·`docs/00~08`을 일괄 정합.
+- **최종 결정 및 근거**:
+  - **대안 2 채택**.
+  - **3D/2D 기하 재정합**: 고정 마커를 비간섭 코너로 분리, Dobot `-X,+Y` L자 컷아웃 코너 배치, SO-101 대향 `ΔX=365mm`(전 포켓 `148~219.5mm`, 컨베이어 `-Y` `R=176mm`, `ng_zone` `+Y` `R=175mm` 비간섭), `TB3_DOCK` `R=246.8mm(+97°)`(+25.5mm/+9.5mm 이격), `Z_cam=+540mm`(`Z_abs=720mm`, RGB FOV `743×415mm`, `0.58 mm/px`) + **`solvePnP` 광선-평면 교차(시차 `0mm`)**, HIL 해상도 `640×360`(16:9).
+  - **통신·동시성·안전 보강**: Modbus 4-Phase Req/Ack(`reg[1]=3 DONE` + `conveyor_step: 5000ms`), `NO_PART` 규약(`UNKNOWN`+`NONE`+`NONE`), STD 4.2 복귀 경로 2분리(`RETURN_DOCK_ERROR → MOVING_NEXT` vs `RETURN_HANDOVER_ERROR → RETURN_DOCKED`), 3단계 예외 격리, `twist_mux` 우선순위 중재, `map→world` TF 연결, ③ RPi Fallback `chrony`(`local stratum 10`), Dobot `wait=False` 폴링 + `ClearAllAlarmsState` + `udev` 심링크.
+  - **MES·DB·AI·문서 완결**: `API-11` SQL 분리 집계·`NULL`/0나눗셈 방어, `handover_wait_ms` `CYCLE` 귀속 고정, `log_shipper` 멀티파일 원자 커서+DLQ, Read-Only **`TOOL-04(query_runs_summary)`** 신설, `docs/08_전체_인터페이스_및_기능정의서.md`(87 인터페이스 ↔ 72 기능 고아 0건) 영구 편입.
+- **영향 범위**: `bearing_ws/src/bearing_interfaces/config/config.yaml`, `AGENTS.md`, `docs/00~08`, `requirements.txt`, `.env.example`, 9장 발표 PDF
+

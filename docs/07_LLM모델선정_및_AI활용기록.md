@@ -8,7 +8,7 @@
 ## 1. 관제·진단 AI 에이전트 모델 선정 방법론 (SSAFY GMS 프록시 기준)
 
 ### 1.1 핵심 원칙 — Read-Only Tool-Calling & 용도별 최적 모델 분리 전략
-우리 **관제·진단 AI 에이전트**는 단순 텍스트 요약이 아니라 허용된 읽기 전용 도구(`get_recent_events`, `query_metrics_compare`, `get_recovery_sop`)를 자율 조합 호출하며, 호출 빈도와 요구 품질이 다른 **두 가지 워크로드**로 나뉜다. 모든 요청에 단일 고비용 모델을 쓰지 않고, 실제 `events.jsonl`·`runs.csv` 샘플 케이스로 후보 모델을 정량 비교해 용도별 최적 모델을 선정한다.
+우리 **관제·진단 AI 에이전트**는 단순 텍스트 요약이 아니라 허용된 읽기 전용 도구 4종(`get_recent_events`, `query_metrics_compare`, `get_recovery_sop`, `query_runs_summary`)을 자율 조합 호출하며, 호출 빈도와 요구 품질이 다른 **두 가지 워크로드**로 나뉜다. 모든 요청에 단일 고비용 모델을 쓰지 않고, 실제 `events.jsonl`·`runs.csv` 샘플 케이스로 후보 모델을 정량 비교해 용도별 최적 2개 모델(`.env` `LLM_MODEL_TRACK_A` / `LLM_MODEL_TRACK_B`)을 선정한다.
 
 * **제어 비개입 & 폴백 가드레일**: 어떤 모델이든 읽기 전용 도구만 허용되며 응답 타임아웃(`5000ms`) 또는 API 오류 발생 시 즉시 **Rule-based 템플릿 요약**으로 폴백해, 현장 OT(별도 RPi·Jetson·컨베이어·TB3)에는 `0%` 영향을 준다.
 
@@ -21,11 +21,11 @@
 
 ### 1.2 후보 모델 및 평가 설계 (SSAFY GMS 프록시)
 
-* **후보 모델군 (SSAFY GMS 제공 기준 — 16일 MVP 집중 3종)**:
-  * **트랙 A (경량/고속군)**: `gpt-4.1-nano`, `gpt-4o-mini`, `gemini-2.5-flash-lite`
-  * **트랙 B (정밀/분석군)**: `gpt-4o-mini`, `gpt-4.1-mini`, `gemini-2.5-flash` *(실제 GMS 가용 모델 리스트 확인 후 확정)*
-* **평가 데이터셋 (자동 벤치마크 스크립트 60줄 — Gate 2 `baseline_sim` 직후 구축)**:
-  * **트랙 A 테스트 케이스 (`6건` — `fail_code`별 1건 + 복합 장애 1건)**: 각 장애 직전 `events.jsonl` 10줄 타임라인 입력
+* **후보 모델군 (SSAFY GMS 제공 기준 — 트랙별 집중 3종, 최종 2개 모델 분리 채택)**:
+  * **트랙 A (경량/고속군 → `LLM_MODEL_TRACK_A`)**: `gpt-4.1-nano`, `gpt-4o-mini`, `gemini-2.5-flash-lite`
+  * **트랙 B (정밀/분석군 → `LLM_MODEL_TRACK_B`)**: `gpt-4o-mini`, `gpt-4.1-mini`, `gemini-2.5-flash` *(GMS 프로바이더별 Base URL `GMS_BASE_URL` / `GMS_GEMINI_BASE_URL` 가용성 사전 확인 후 확정)*
+* **평가 데이터셋 (자동 벤치마크 스크립트 — Gate 2 `baseline_sim` 직후 구축)**:
+  * **트랙 A 테스트 케이스 (`6건` — `fail_code`별 1건 + 복합 장애 1건)**: 각 장애 직전 `events.jsonl` `15줄` 타임라인 입력 (`window_events=15`)
   * **트랙 B 테스트 케이스 (`4건`)**: `exp_tag`별 평균 지표 비교, 최대 도킹 오차 run 추적, `Baseline` vs `imp1` 개선율(%) 계산 및 배치 요약 생성
 * **정량 평가 지표**:
   1. **정확도 / 수치 일치율 (%)**: 실제 `runs.csv`/`events.jsonl` 원본 수치와 `fail_code` 근본 원인을 환각 없이 정확히 지목한 비율
@@ -83,7 +83,19 @@
 - **Before → After (전후 비교)**:
   - **Before**: 바이너리 노션 PDF 5종에 흩어진 초안, 로봇 역할·그리퍼 충돌, DB 장애 복구/실공정 지속가능성 미고려, 에이전트별 임의 구현 위험 존재
   - **After**: 단일 텍스트 SSOT(`AGENTS.md` + `docs/00~07`)와 자동화된 `pr_guard` 경계 검사를 확보해 두 에이전트가 동일한 계약(`runs.csv` 15컬럼, `fail_code` 6종, `bearing_interfaces`)으로 병렬 구현 가능
-- **캡처/증빙 경로**: 커밋 `4c2ae36`, `f6f6cc5` 및 `docs/logs/DECISION_LOG.md`
+- **캡처/증빙 경로**: 커밋 `4c2ae36`, `f6f6cc5`, `3a9d029` 및 `docs/logs/DECISION_LOG.md`
+
+### [단계: 시작 전] [2026-12-11] [담당: 공동(A/B)] WBS 착수 전 87개 인터페이스·72개 기능 명세 수립 및 3축 원점 교차 감사 (`DEC-012`)
+- **사용 에이전트**: Antigravity (3개 병렬 Read-Only 감사 에이전트: ICD/SSOT · ROS 2/하드웨어 장애모드 · MES/DB/WBS 준비도)
+- **프롬프트 요약**:
+  - 모든 REST/SSE API, ROS 2 Service/Action/Topic/TF2, Modbus, DB, AI Tool, 하드웨어 인터페이스를 완전 정의하고 구현 기능을 전수 리스팅한 뒤, 실물/Gazebo 구동 및 보고서·WBS 전환 관점에서 원점 검증해 줘.
+- **결과 요약**:
+  - `docs/08_전체_인터페이스_및_기능정의서.md` 확정 (87개 인터페이스 ↔ 72개 기능 고아 0건 매핑)
+  - 3D/2D 좌표 재설계(마커 비간섭 코너 분리, SO-101 도달 `≤219.5mm`, Dobot `+Y` L자 컷아웃, `Z_cam=+540mm` + `solvePnP` 광선-평면 교차), Modbus 4-Phase(`reg[1]=3 DONE`), STD 4.2 복귀 도킹 실패 경로 분리, `twist_mux`, `/workcell/verify_place`, `/cell/operator_cmd`, `TOOL-04(query_runs_summary)`, `log_shipper` 멀티파일 커서·DLQ 반영
+- **Before → After (전후 비교)**:
+  - **Before**: ArUco 마커가 Dobot 베이스 아래 중첩, `ng_zone`이 SO-101 도달 한계(`240mm`) 밖 `403mm`, `Z_cam=400mm` RGB 시야 잘림·시차 오차 `~26mm`, 복귀 도킹 실패 시 Dobot 오출동 가능성, `TOOL-01~03`만으로 Track B 질의 환각 위험 존재
+  - **After**: 모든 물리 기하·동시성·통신·DB 집계·AI Tool 결함을 코딩 전 전량 제거하고 `config.yaml`과 `docs/00~08`을 100% 단일 진실로 동기화
+- **캡처/증빙 경로**: `docs/08_전체_인터페이스_및_기능정의서.md` 및 `docs/logs/DECISION_LOG.md` (`DEC-012`)
 
 ---
 

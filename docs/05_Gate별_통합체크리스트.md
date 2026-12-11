@@ -1,6 +1,6 @@
 # 05. Gate별 통합 체크리스트(DoD), Plan B 및 실물 안전 수칙
 
-> **확정 일자**: 2026-12-11 (`DEC-011` 감사 반영)  
+> **확정 일자**: 2026-12-11 (`DEC-011` · `DEC-012` 감사 반영)  
 > **목적**: 초단기 16일(12/9~12/24) 일정에서 단계별 완료 기준(DoD), 지연 시 비상 축소선(Plan B), 실물 안전 및 하드웨어 동결 수칙을 고정한다.
 
 ---
@@ -16,7 +16,7 @@
   - 6구 포켓형 트레이 (2~3개 출력 착수 — SO-101/Dobot 기본 그리퍼 치수에 맞춘 포켓 간격 및 트레이 파지부 반영, **커스텀 핑거 팁 미사용**)
   - TurtleBot3 상단 적재 가이드/데크 (1~2개 출력 착수)
   - 더미 베어링 (15~25개 순차 출력)
-- [ ] **기준점 위치 확정**: 작업대 고정 캘리브레이션 마커 위치, AMR 바닥 정차 마커·정렬 가이드 위치 지정
+- [ ] **기준점 위치 확정**: 작업대 고정 캘리브레이션 마커(비간섭 코너) 위치, AMR 도킹 가이드 후면 벽 수직/45° 마커·정렬 가이드 위치 지정
 
 ### Gate 2 — 시뮬레이션 1차 Baseline 완주 (`12/15`)
 - [ ] **Gazebo Classic 11 구동**: 작업대(**정지형** 공급 벨트 기준)·SO-101·Dobot·TurtleBot3 스폰 및 ROS 2 제어 연동 (`<collision>` 단순화, 임시 Attach/Detach 적용)
@@ -27,16 +27,16 @@
 
 ### Gate 3 — 실물 단품 동작 및 경량 MES 연동 준비 (`12/20`)
 - [ ] **실물 검수**: `608ZZ`(10~15개), 소형 비교 규격(5~10개), NG 테스트 샘플(2~3개 분리 표기), 3D 출력 트레이·상단 가이드 검수 완료
-- [ ] **작업대 세팅 및 동결**: 상단 카메라, 조명(디퓨저), 고정 캘리브레이션 마커, 정지형 공급 벨트, AMR 바닥 마커·정렬 가이드 고정
+- [ ] **작업대 세팅 및 동결**: 상단 카메라(`Z_cam=+540mm`), 조명(디퓨저), 고정 캘리브레이션 마커, 정지형 공급 벨트, 도킹 가이드 후면 수직/45° 마커·정렬 가이드 고정
 - [ ] **단품 동작 확인**:
-  - 파트 A (Jetson + 컨베이어 RPi): 컨베이어 `Modbus reg[0]` 정지 공급, `D435i`+YOLO 규격/결함 판별, SO-101 정지형 픽 & 6구 IK/FK 적재 실물 티칭 확인
-  - 파트 B (별도 RPi + TB3 RPi + 노트북): **Dobot** 트레이 상차/복귀, TurtleBot3 **4단계 도킹 루프** 및 `DOCKED` 판정, 별도 RPi 상태 머신·Edge 로거 실물 전환 확인
+  - 파트 A (Jetson + 컨베이어 RPi): 컨베이어 `Modbus :5020 reg[0..1]` 4-Phase 정지 공급, `D435i`+YOLO 규격/결함 판별, SO-101 정지형 픽 & 6구 IK/FK 적재 실물 티칭 확인
+  - 파트 B (별도 RPi + TB3 RPi + 노트북): **Dobot** 순수 Python 시리얼 상차/복귀, Waffle Pi **4단계 도킹 루프(`twist_mux`)** 및 `DOCKED` 판정, 별도 RPi 상태 머신·Edge 로거 실물 전환 확인
 - [ ] **경량 MES & 관제·진단 AI 에이전트 MVP 연동 (노트북 IT Level 3)**: `FastAPI(단일 서버) + PostgreSQL(Docker) + Vue.js`에서 `runs.csv`/`events.jsonl` Store-and-Forward 멱등 적재(노트북 DB 중단 후 재기동 복구 포함), Work Order 발행, 실시간 관제, AI 에이전트 3줄 원인 진단(API 장애 시 비블로킹·폴백 확인) 검증
 
 ### Gate 4 — 실물 통합, 개선 전후 증명 및 국소 비교 확정 (`12/23`)
 - [ ] **`baseline_real` 확보**: `mode="real"` 상태에서 정지형 기준 1차 실물 기준선 측정 완료 (`logs/exp/`)
 - [ ] **개선 실험(`imp1` 등) 비교 확보**: 한 번에 한 변수(트레이/가이드 `jig_ver`, 조명/캘리브레이션, AMR 정차 가이드 등)만 변경해 전후 정량 지표(`total_ms`, `handover_wait_ms`, `place_err_mm`, `dock_pos_err_mm`, `dock_yaw_err_deg`, `recovery_ms`, `fail_code`) 비교 데이터 확보 및 **MES 전후 비교 리포트·AI 에이전트 배치 요약** 검증
-- [ ] **Physical AI 국소 비교 트랙 (3순위)**: 컨베이어 위 SO-101 Pick 구간 비교 데이터 확보 (1단계: `pai_pick_static` 정지형 픽 비교 → 여유 시 도전 2단계: `pai_pick_moving` 정속 이동 픽 & IK/FK Place 검증)
+- [ ] **Physical AI 국소 비교 트랙 (3순위)**: `baseline_real` vs `imp1` 확보 후 여유 시 SO-101 정지형 Pick 구간 비교 데이터(`pai_pick_static`) 확보 *(정속 이동 픽 `pai_pick_moving`은 16일 범위 밖 Future Work 분리)*
 - [ ] **코드·기구 수정 동결**: `12/24`은 일체의 코드·기구 수정을 금지하고 전후 비교 요약표, 로그 검증, `DECISION_LOG`/`EXPERIMENT_WORKLOG` 기반 발표·포트폴리오 정리만 수행
 
 ---
@@ -66,15 +66,15 @@
    - **IT/OT 단절 복구 검증**: 배치 진행 중 ①노트북 PostgreSQL 컨테이너 `docker stop` → ③RPi OT 셀 무중단 지속 확인 → `docker start` 후 `log_shipper` 재동기화 시 `runs`/`events` 행 수 `runs.csv`/`events.jsonl`과 100% 일치(유실 0 · 중복 0) 확인.
    - **AI 에이전트 장애 폴백 검증**: `GMS_API_KEY=""` 상태에서 `/api/agent/diagnose` 호출 → `5000ms` 이내 Rule-based 3줄 요약 반환 및 OT 루프 지연 0ms 확인.
 3. **5-노드 네트워크 · DDS · 시간 동기화 체크**:
-   - 전 노드 고정 IP(`192.168.50.10/20/30/40/50`), `ROS_DOMAIN_ID=42`, `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp` 통일.
-   - ③·④·⑤ RPi에 `chrony`/NTP 시간 동기화 적용 및 노드 기동 시 `year >= 2026` 검증 (No-RTC 시간 초기화로 인한 파티션·해시 오류 방지).
+   - 전 노드 고정 IP(`192.168.50.10/20/30/40/50`), `ROS_DOMAIN_ID=42`, `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp` + `cyclonedds.xml` 유니캐스트 통일.
+   - ③ 별도 RPi를 OT 내부 Fallback `chrony` 서버(`local stratum 10` + `fake-hwclock` 또는 DS3231 RTC)로 구성해 ① 노트북 OFF 재부팅 시에도 ②·④·⑤ 시각 동기화(`year >= 2026`) 유지.
 
 ---
 
 ## 3. 실물 통합(`12/16~12/23`) 안전 및 하드웨어 동결 수칙
 
 1. **하드웨어 동결 구역 (Do-Not-Touch)**
-   * `12/16~12/20` 세팅 완료 후 **상단 카메라, 조명 디퓨저, 작업대 고정 캘리브레이션 마커, 바닥 도킹 마커**는 임의로 움직이지 않는다.
+   * `12/16~12/20` 세팅 완료 후 **상단 카메라, 조명 디퓨저, 작업대 고정 캘리브레이션 마커, 도킹 가이드 후면 수직/45° 마커**는 임의로 움직이지 않는다.
    * 불가피하게 위치가 틀어졌을 경우 즉시 상대방에게 알리고 재캘리브레이션 후 `EXPERIMENT_WORKLOG.md`에 기록한다.
 2. **이중 로봇 암(SO-101 · Dobot) 충돌 방지 및 안전 수칙**
    * 작업대에 SO-101 작업 반경과 Dobot 핸드오버 반경을 마스킹 테이프로 표시해 간섭 구역을 시각화한다.

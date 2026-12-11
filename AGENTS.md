@@ -27,6 +27,7 @@
 * `docs/05_Gate별_통합체크리스트.md`: Gate 1~4 통과 기준(DoD), 일정 지연 시 Plan B, 실물 안전·동결 수칙
 * `docs/06_기술스택_주요기능_및_통신프로토콜.md`: 5계층 기술 스택 점검표, 주요 기능 4대 요약, 4대 시나리오 동작 흐름, 통신 프로토콜 다이어그램, 시뮬레이터·치수 기준
 * `docs/07_LLM모델선정_및_AI활용기록.md`: SSAFY GMS 프록시 기반 관제·진단 AI 에이전트 모델 선정 평가 계획 및 AI 활용(프롬프트·결과) 누적 기록장
+* `docs/08_전체_인터페이스_및_기능정의서.md`: 87개 전 계층 인터페이스 명세(ICD) 및 72개 구현 기능 정의서(SRS · WBS 분해 기반)
 * `docs/logs/DECISION_LOG.md`: 설계·변경 의사결정 근거(ADR) 누적 기록
 * `docs/logs/EXPERIMENT_WORKLOG.md`: 작업·트러블슈팅·개선 전후 지표(Before→After) 누적 기록
 
@@ -85,8 +86,8 @@
 * `bearing_interfaces` 패키지에 실제 `.srv`/`.action` 파일이 생성된 이후에는 반드시 해당 파일의 필드명과 타입을 그대로 따른다.
 
 ### 5.2 Modbus TCP 분리 구조 (컨베이어 서버 A `:5020` / 선택적 셀 미러 B `:5021`)
-* **④ 컨베이어 RPi 서버 (파트 A, Port `5020`)**: 컨베이어 전용 — `reg[0]` 명령(`0`=정지, `1`=정지형 1스텝 공급, `2`=정속[예약], RPi B만 쓰기) · `reg[1]` 피드백(`0`=IDLE, `1`=MOVING, `2`=FAULT, 컨베이어 A만 쓰기).
-* **③ 별도 RPi ↔ ⑤ TB3 Waffle Pi**: **ROS 2 단일 제어**(이중 진실 방지). 산업 HMI 관측용 인터록 플래그(`SLOT_A_FULL`, `SLOT_B_FULL`, `DOCKED`, `TRAY_LOADED`, `MOVING_NEXT`, `RETURN_DOCKED`, `ERROR`, `RECOVERING`)는 필요 시 **③ 별도 RPi 읽기 전용 미러 서버(`:5021`)**로 분리한다.
+* **④ 컨베이어 RPi 서버 (파트 A, Port `5020`)**: 컨베이어 전용 **4-Phase Req/Ack** — `reg[0]` 명령(`0`=정지/해제, `1`=정지형 1스텝 공급 요청, `2`=정속[예약], RPi B만 쓰기) · `reg[1]` 피드백(`0`=IDLE, `1`=MOVING, `2`=FAULT, **`3`=DONE(완료 유지)**, 컨베이어 A만 쓰기).
+* **③ 별도 RPi ↔ ⑤ TB3 Waffle Pi**: **ROS 2 단일 제어**(이중 진실 방지, ⑤ 내부 `twist_mux` 중재). 산업 HMI 관측용 인터록 플래그(`SLOT_A_FULL`, `SLOT_B_FULL`, `DOCKED`, `TRAY_LOADED`, `MOVING_NEXT`, `RETURN_DOCKED`, `ERROR`, `RECOVERING`)는 필요 시 **③ 별도 RPi 읽기 전용 미러 서버(`:5021`)**로 분리한다.
 
 ### 5.3 로그 스키마 고정 (`runs.csv` & `events.jsonl` — 단일 원본 SSOT)
 * 로깅 파일 쓰기는 **파트 B 중앙 로거**가 전담한다. 파트 A 코드에 별도의 CSV/JSONL 파일 저장 로직을 중복 작성하지 마라.
@@ -131,8 +132,8 @@
    * **완전 비동기·비블로킹 분리 (IT/OT 격리)**: 노트북의 MES 백엔드·PostgreSQL 또는 AI 에이전트 API 장애·타임아웃 시에도 현장 OT(별도 RPi·Jetson·컨베이어·TB3)는 100% 독립 동작해야 하며, API 호출 실패 시 Rule-based 요약으로 즉시 폴백한다.
    * **비밀키·DB 데이터 보호**: LLM API 키 및 DB 접속 정보(`DATABASE_URL`)는 `.env`(환경변수)로만 주입하고 코드에 하드코딩하지 않는다. `.env`, `pgdata/`, `*.sql.gz`, `*.dump`, `*.sqlite*`, `node_modules/`, `dist/`는 `.gitignore`로 차단한다.
 7. **설정값 하드코딩 · 의존성 · 로그 오염 · `.gitignore` · 줄바꿈(`LF`) · PR 관리**
-   * IP, 포트, 슬롯 좌표 오프셋(`workspace_offsets`), 허용 오차(`dock_pos_tol_mm`, `dock_yaw_tol_deg`, `settle_ms`, `dock_max_retries`), 타임아웃 값은 공용 `config.yaml`에서 로드한다.
-   * 새 외부 라이브러리 추가 전 반드시 사용자에게 확인하고 `requirements.txt`(또는 `mes_app/frontend/package.json`)에 반영한다.
+   * IP, 포트, 슬롯 좌표 오프셋(`workspace_offsets_m`), 허용 오차(`dock_pos_tol_mm`, `dock_yaw_tol_deg`, `settle_ms`, `dock_max_retries`), 타임아웃 값은 공용 `config.yaml`에서 로드한다.
+   * 새 외부 라이브러리 추가 전 반드시 사용자에게 확인하고 `requirements.txt` / `mes_app/backend/requirements.txt`(또는 `mes_app/frontend/package.json`)에 반영한다.
    * 개발·디버깅 실행 시 기본 `exp_tag`는 `dev_test`로, 저장 경로는 `logs/dev/`로 설정해 공식 `logs/exp/` 데이터를 오염시키지 마라.
    * **`.gitignore` 및 `LF` 줄바꿈 철저 관리**: ROS 2 빌드 산출물(`build/`, `install/`, `log/`), Python 캐시(`__pycache__/`, `.venv/`), MES 비밀키/DB 데이터/프론트 빌드(`.env`, `pgdata/`, `*.dump`, `*.sqlite*`, `node_modules/`, `dist/`), 임시 로그(`logs/dev/`), `노션 문서/` PDF, 로컬 OS/IDE 임시 파일이 Git에 추적되지 않도록 `.gitignore`를 유지·갱신한다. 외장 SSD(Windows ↔ Ubuntu) 왕복 작업 시 모든 텍스트 파일은 반드시 `LF` 줄바꿈(`.gitattributes` 준수)을 유지한다.
    * **PR 기반 머지 원칙**: `main` 브랜치에 직접 push하지 말고 본인 작업 브랜치(`feat/a-*`, `feat/b-*`)에서 작업 후 Pull Request(`.github/workflows/pr_guard.yml` 통과)로 통합한다.

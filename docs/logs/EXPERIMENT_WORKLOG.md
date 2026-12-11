@@ -102,3 +102,15 @@
   - 실제 빌드 가능한 ROS 2 `bearing_ws/src/bearing_interfaces/` 패키지(`.srv`/`.action` 4종 + `config/config.yaml`) 및 `.env.example`, 노드별 `requirements` 파일 생성
 - **결과 / 지표 변화**: Gate 1 코드 인터페이스(`bearing_interfaces`)·3D 기구 치수·네트워크/DB/안전 가드레일 완전 동결 (12/12 Mock E2E 즉시 착수 가능)
 - **관련 증빙**: `DEC-011`, `bearing_ws/src/bearing_interfaces/`, `.github/workflows/pr_guard.yml`, `docs/프로젝트_아키텍처_및_기능명세_발표자료.pdf`
+
+
+### [2026-12-11] [담당: 공동(A/B)] WBS 기반 전체 인터페이스(87종)·기능(72종) 정의 및 2차 3축 심층 감사 결함 일괄 보완 (`DEC-012`)
+- **태그 / 환경**: `Phase=Gate 1 최종 무결성 검증 & docs/08 확정 (DEC-012)`
+- **대상 영역**: `docs/08_전체_인터페이스_및_기능정의서.md`, `bearing_ws/src/bearing_interfaces/config/config.yaml`, `AGENTS.md`, `docs/00~07`, `requirements.txt`, `.env.example`, 9장 발표 PDF
+- **현상 / 문제 (근거)**: WBS 작성 직전 전체 인터페이스·기능 명세에 대해 3개 독립 축(ICD/SSOT · ROS 2/하드웨어 장애모드 · MES/DB/WBS 준비도) 감사를 재실행한 결과, 마커-Dobot 중첩·SO-101 도달 불가(`403mm`)·Waffle Pi 작업대 충돌·`Z_cam=400mm` 시차 오차(`~26mm`)·Modbus 폴링 누락/교착·STD 4.2 복귀 도킹 충돌·`/cmd_vel` 경합·`TOOL-04` 부재·`API-11` SQL `NULL`/0나눗셈 크래시·`HW-05` 고아 인터페이스 등 중대 결함 포착.
+- **조치 / 변경 내용 (이유)**:
+  - 동결된 `.srv`/`.action` 4종은 100% 보존하면서 `config.yaml`과 `docs/00~08`, `AGENTS.md`, `requirements.txt`, `.env.example`을 `DEC-012` 기준으로 전수 동기화
+  - 3D/2D 좌표 재설계(`Z_cam=+540mm`, `solvePnP` Ray-Plane, SO-101 전 포켓/픽/NG `≤219.5mm`, Dobot `+Y` L자 컷아웃) 및 Modbus 4-Phase(`reg[1]=3 DONE`), `NO_PART`, `twist_mux`, `/workcell/verify_place`, `/cell/operator_cmd`, `TOOL-04(query_runs_summary)`, `log_shipper` 멀티파일 커서+DLQ 확정
+- **결과 / 지표 변화**: 총 87개 인터페이스 ↔ 72개 기능(`P0` 54 / `P1` 14 / `P2` 4) 고아 항목 `0건` 검증 완료, 물리 충돌·통신 교착·SQL 크래시 요인을 코딩 착수 전 전량 제거
+- **관련 증빙**: `DEC-012`, `docs/08_전체_인터페이스_및_기능정의서.md`, `bearing_ws/src/bearing_interfaces/config/config.yaml`
+
