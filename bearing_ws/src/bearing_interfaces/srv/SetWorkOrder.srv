@@ -1,0 +1,9 @@
+# /mes/set_work_order (Service: RPi mes_workorder_bridge B -> RPi Master B)
+string target_part_type    # Default "608ZZ"
+int32 tray_capacity        # Default 6 (TRAY_FULL threshold)
+string exp_tag             # "dev_test" | "baseline_sim" | "baseline_real" | "imp*" | "pai_*"
+string jig_ver             # "v0_raw" | "v1_tray" | ...
+string run_id              # "<YYYYMMDD>_<mode>_<seq>"
+---
+bool accepted
+string message

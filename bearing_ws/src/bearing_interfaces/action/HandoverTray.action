@@ -1,0 +1,13 @@
+# /cell/handover_tray (Action: RPi Master B -> Dobot B)
+# Goal
+string command             # "LOAD_TO_AMR" | "RETURN_TO_SLOT"
+string target_slot         # "SLOT_A" | "SLOT_B"
+---
+# Result
+bool success
+int32 step_ms              # Handover duration (ms)
+string fail_code           # NONE | VIS_GLARE_FAIL | JIG_GRASP_FAIL | CAL_MARKER_MISS | DOCK_TOL_EXCEED | COM_TIMEOUT
+---
+# Feedback
+string phase               # "APPROACH_TRAY" | "GRASP_TRAY" | "TRANSFER" | "RELEASE_TRAY"
+float32 progress_ratio     # 0.0 ~ 1.0

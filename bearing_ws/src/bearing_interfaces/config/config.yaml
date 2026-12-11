@@ -1,0 +1,65 @@
+# ==============================================================================
+# 공용 설정 파일 (Gate 1 동결 — DEC-011 반영)
+# 단위 표준: 위치/좌표 Meter(m), 각도 Radian(rad) (단, 로그/허용오차 키는 접미어 mm/deg/ms 명시)
+# ==============================================================================
+system:
+  mode: "sim"                      # "sim" | "real" | "mock"
+  exp_tag: "dev_test"              # 개발 시 dev_test, 공식 실험 시 baseline_sim / baseline_real / imp* / pai_*
+  jig_ver: "v0_raw"
+  log_dir: "logs/dev"              # 공식 실험 시 "logs/exp" (sim | real만 허용)
+  tray_capacity: 6                 # TRAY_FULL 기준 수량
+
+network:
+  ros_domain_id: 42
+  conveyor_modbus_host: "192.168.50.40"   # ④ 컨베이어 RPi (A) 전용 서버
+  conveyor_modbus_port: 5020
+  cell_modbus_enabled: false              # 선택적 ③ 별도 RPi 읽기 전용 HMI 미러
+  cell_modbus_host: "192.168.50.30"
+  cell_modbus_port: 5021
+  rpi_bridge_url: "http://192.168.50.30:8081"
+  mes_api_url: "http://192.168.50.10:8000"
+
+timeouts_ms:
+  inspect_service: 3000            # 초과 시 COM_TIMEOUT
+  work_order_service: 2000
+  pick_place_action: 15000
+  handover_action: 20000
+  docking_action: 30000
+  modbus_io: 1000
+  ingest_http: 2000                # 초과 시 로컬 버퍼 보존 후 백오프 재시도
+  llm_agent: 5000                  # 초과 시 Rule-based 폴백 (제어 비블로킹)
+
+safety_limits:
+  so101_max_vel_scale: 0.3         # 첫 실물 테스트 저속 상한 (0.0 ~ 1.0)
+  so101_max_acc_scale: 0.3
+  dobot_max_vel_scale: 0.3
+  dobot_max_acc_scale: 0.3
+  tb3_max_linear_vel: 0.15         # m/s (Waffle Pi 트레이 적재 안정 상한)
+  tb3_max_linear_acc: 0.10         # m/s^2
+  tb3_max_angular_vel: 0.5         # rad/s
+
+workspace_offsets_m:               # 작업대 고정 기준 마커 원점(0,0,0) 기준 [x, y, z] (Meter)
+  conveyor_pick_zone: [0.150, 0.000, 0.010]
+  slot_a_origin: [0.190, -0.110, 0.000]
+  slot_b_origin: [0.190,  0.110, 0.000]
+  ng_zone: [0.050, -0.160, 0.000]
+
+docking:
+  dock_approach_vel: 0.08          # m/s (1단계 Nav2 감속 접근 상한)
+  dock_max_retries: 3              # count (2단계 전면 카메라 수직/45도 마커 미세 보정 최대 횟수)
+  dock_pos_tol_mm: 10.0            # mm (4단계 정차 위치 허용 오차)
+  dock_yaw_tol_deg: 3.0            # deg (4단계 정차 각도 허용 오차)
+  settle_ms: 800                   # ms (4단계 허용 오차 유지 확인 시간 -> DOCKED)
+
+conveyor:
+  mode: "static"                   # "static" (정지형 확정; constant는 Future Work)
+  step_pulses: 800                 # 정지형 1회 공급 스텝 수 (실물 튜닝값)
+
+vision:
+  camera_model: "realsense_d435i"  # 상단 탑뷰 단일 카메라 (Z_cam=+400mm)
+  image_width: 1280                # 실물 온디맨드 1280x720 (0.43 mm/px); 가상 HIL 시 640x480
+  image_height: 720
+  image_encoding: "rgb8"
+  hil_use_compressed: true         # PC Gazebo <-> Jetson USB-C 가상 HIL 시 /compressed + BEST_EFFORT
+  wrist_camera_enabled: false      # 손목 카메라는 후속 Physical AI 과제용 제외 (탑뷰 D435i 단독)
+  glare_threshold: 0.18            # 초과 시 VIS_GLARE_FAIL

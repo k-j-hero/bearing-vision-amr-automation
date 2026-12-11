@@ -1,0 +1,11 @@
+# /cell/inspect (Service: RPi Master B -> Jetson Vision A)
+bool trigger
+---
+string part_type           # "608ZZ" | "606ZZ" | "607ZZ" | "DUMMY_608" | "UNKNOWN"
+string verdict             # "OK" | "NG"
+float32 glare_pixel_ratio  # 0.0 ~ 1.0
+float32 pick_x_m           # Worktable frame bearing center X (m)
+float32 pick_y_m           # Worktable frame bearing center Y (m)
+float32 pick_z_m           # Worktable frame bearing top surface Z (m)
+int32 step_ms              # Inspection latency (ms)
+string fail_code           # NONE | VIS_GLARE_FAIL | JIG_GRASP_FAIL | CAL_MARKER_MISS | DOCK_TOL_EXCEED | COM_TIMEOUT

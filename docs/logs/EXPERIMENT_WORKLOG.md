@@ -89,3 +89,16 @@
   - `LLM 코파일럿`을 **Read-Only Tool-Calling 관제·진단 AI 에이전트(제어 개입 0%, `/api/agent/*`)**로 격상 및 발표 PDF(9장) 전면 갱신
 - **결과 / 지표 변화**: 파트 A/B 물리 장비 1:1 분리 및 IT 서버 다운 시에도 현장 OT 100% 무중단·복구 0유실을 물리 실증할 수 있는 아키텍처 확정
 - **관련 증빙**: `DEC-010`, `docs/06_기술스택_주요기능_및_통신프로토콜.md`, `docs/프로젝트_아키텍처_및_기능명세_발표자료.pdf`
+
+
+### [2026-12-11] [담당: 공동(A/B)] 3축 원점 감사(SSOT · 하드웨어/물리 · 일정/PR Guard) 실시 및 치명 결함 10건 일괄 해결 + Gate 1 `bearing_interfaces` 동결
+- **태그 / 환경**: `Phase=Gate 1 원점 감사 & 인터페이스 코드 동결 (DEC-011)`
+- **대상 영역**: `AGENTS.md`, `docs/00~07`, `.github/workflows/pr_guard.yml`, `.gitignore`, `.env.example`, `requirements.txt`, `bearing_ws/src/bearing_interfaces/`, 9장 발표 PDF
+- **현상 / 문제 (근거)**: 코딩 착수 직전 3개 독립 감사 축 실행 결과 `Nav2` 노트북 오프로드(IT/OT 모순), ③RPi→①노트북 적재 API 부재, FastAPI `rclpy` 결합, Modbus `:5020` SPOF, 이중 암 슬롯 Mutex 부재, PostgreSQL `events` 파티션 누락, Waffle Pi Z-높이/Dobot ARM64/측면 탭 탈락/TB3 하향 카메라 부재, `pr_guard.yml` 한글 경로 우회 버그, 12일 잔여 일정 과부하 등 10대 치명 결함 발견.
+- **조치 / 변경 내용 (이유)**:
+  - `DEC-011` 수립 및 치명 결함 10건 + 문서 교차 정합성 18건 전면 수정
+  - Waffle Pi(`281×306mm`, LiDAR `185mm`) 기준 3D Z-높이(`Z_table=180mm`, `Z_amr_deck=200mm`, `Z_cam=+400mm`) 및 `90×125×18mm` 트레이(중앙 CoM T-핸들 `11mm` + U자형 포켓 홈) 수치 확정
+  - `.github/workflows/pr_guard.yml`에 `-c core.quotepath=false`, Rename 양쪽 경로, 브랜치명 검증, ML 가중치(`*.pt`/`*.onnx`)·10MB 차단, UTF-8 BOM/`*.sql`/`*.cpp` 검사 추가
+  - 실제 빌드 가능한 ROS 2 `bearing_ws/src/bearing_interfaces/` 패키지(`.srv`/`.action` 4종 + `config/config.yaml`) 및 `.env.example`, 노드별 `requirements` 파일 생성
+- **결과 / 지표 변화**: Gate 1 코드 인터페이스(`bearing_interfaces`)·3D 기구 치수·네트워크/DB/안전 가드레일 완전 동결 (12/12 Mock E2E 즉시 착수 가능)
+- **관련 증빙**: `DEC-011`, `bearing_ws/src/bearing_interfaces/`, `.github/workflows/pr_guard.yml`, `docs/프로젝트_아키텍처_및_기능명세_발표자료.pdf`

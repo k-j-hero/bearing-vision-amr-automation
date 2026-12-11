@@ -1,6 +1,6 @@
 # 05. Gate별 통합 체크리스트(DoD), Plan B 및 실물 안전 수칙
 
-> **확정 일자**: 2026-12-10  
+> **확정 일자**: 2026-12-11 (`DEC-011` 감사 반영)  
 > **목적**: 초단기 16일(12/9~12/24) 일정에서 단계별 완료 기준(DoD), 지연 시 비상 축소선(Plan B), 실물 안전 및 하드웨어 동결 수칙을 고정한다.
 
 ---
@@ -52,8 +52,22 @@
 | **실물 2-Slot Dobot 핸드오버가 불안정할 때** | `ERROR` → `RECOVERING` 단계에서 수동 정렬/보조 개입 후 정상 복귀(`recovery_ms` 자동 기록) 흐름을 활용해 **전체 상태 머신과 `runs.csv`/`events.jsonl` 파이프라인 완결**을 최우선 사수 | `total_ms`, `handover_wait_ms`, `recovery_ms`, `fail_code` |
 | **시뮬레이션 STL/물리 접촉 문제로 Gate 2 지연** | 커스텀 STL 대신 단순 `<box>`/`<cylinder>` 프리미티브와 임시 Attach/Detach로 먼저 Gate 2를 통과하고, STL 시각 메쉬만 후속 교체 | 상태 전이 완결, `runs.csv` 스키마 검증 |
 | **경량 MES(Vue.js) / AI 에이전트 개발 지연** | 현장 OT 제어와 물리 분리되어 있으므로 **PostgreSQL(Docker) 멱등 적재 + FastAPI 전후 비교 표 API + 배치 후 CLI 요약 스크립트**만 우선 확보하고, API 장애 시 Rule-based 요약으로 폴백 | `runs.csv`·`events.jsonl` SSOT 정합성, 전후 지표 비교표 |
-| **Jetson Orin Nano(ARM64) 환경 세팅 지연** | ROS 2 노드 네트워크 투명성을 활용해 코드 수정 없이 `bearing_workcell`(`D435i`/`YOLO`/`SO-101`)만 **노트북으로 즉시 폴백(4-노드 전환)**하여 Gate 3~4 일정 사수 | 정지형 검사·적재 파이프라인 및 `baseline_real` 확보 |
-| **정속 이동 픽(도전 2단계) 또는 Physical AI 트랙 지연** | 도전 2단계(`pai_pick_moving`)를 과감히 축소·분리하고, **필수 1단계(정지형 공급 + 결정론적 IK/FK 메인 파이프라인)**의 `baseline_real` vs `imp*` 전후 증명을 최우선 완결. Physical AI는 정지형 단발 비교(`pai_pick_static`) 및 한계 분석 데이터로 보고 | `baseline_real` vs `imp*` 전후 비교, `JIG_GRASP_FAIL`·`step_ms` 비교 기록 |
+| **Jetson Orin Nano(ARM64) 환경 세팅 지연** | **1일 하드 타임박스(`12/16 18:00`)** 적용. 기한 내 JetPack 6 + D435i RSUSB + CUDA YOLO 미통과 시 코드 수정 없이 `bearing_workcell`만 **노트북으로 즉시 폴백(4-노드 전환)** | 정지형 검사·적재 파이프라인 및 `baseline_real` 확보 |
+| **Physical AI (`pai_pick_static`) 트랙 지연** | `baseline_real` vs `imp1` 전후 증명을 최우선 완결한 뒤 `12/22~23` 여유 시에만 정지형 픽 비교(`pai_pick_static`) 수행 *(정속 이동 픽 `pai_pick_moving` 및 손목 카메라는 16일 범위 밖 Future Work로 확정 분리)* | `baseline_real` vs `imp*` 전후 비교, `JIG_GRASP_FAIL`·`step_ms` 비교 기록 |
+
+---
+
+## 2.5 필수 검증 체크리스트 (Mock E2E · 장애 주입 · 5-노드 네트워크)
+
+1. **Mock 모드 선행 검증 (`12/12` — Gazebo 전 로직 완결)**:
+   - `mode="mock"` 상태에서 6구 2-Slot 교대 + `WAIT_AVAILABLE_SLOT` + Dobot/TB3 핸드오버 + `runs.csv`(15컬럼)·`events.jsonl` 생성 통과.
+2. **장애 주입 테스트 (Gate 3 통과 필수)**:
+   - 5종 `fail_code`(`VIS_GLARE_FAIL`, `JIG_GRASP_FAIL`, `CAL_MARKER_MISS`, `DOCK_TOL_EXCEED`, `COM_TIMEOUT`) 각각 강제 주입 → `ERROR → RECOVERING` 정상 복귀 및 `recovery_ms` 기록 확인.
+   - **IT/OT 단절 복구 검증**: 배치 진행 중 ①노트북 PostgreSQL 컨테이너 `docker stop` → ③RPi OT 셀 무중단 지속 확인 → `docker start` 후 `log_shipper` 재동기화 시 `runs`/`events` 행 수 `runs.csv`/`events.jsonl`과 100% 일치(유실 0 · 중복 0) 확인.
+   - **AI 에이전트 장애 폴백 검증**: `GMS_API_KEY=""` 상태에서 `/api/agent/diagnose` 호출 → `5000ms` 이내 Rule-based 3줄 요약 반환 및 OT 루프 지연 0ms 확인.
+3. **5-노드 네트워크 · DDS · 시간 동기화 체크**:
+   - 전 노드 고정 IP(`192.168.50.10/20/30/40/50`), `ROS_DOMAIN_ID=42`, `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp` 통일.
+   - ③·④·⑤ RPi에 `chrony`/NTP 시간 동기화 적용 및 노드 기동 시 `year >= 2026` 검증 (No-RTC 시간 초기화로 인한 파티션·해시 오류 방지).
 
 ---
 

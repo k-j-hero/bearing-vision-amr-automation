@@ -8,12 +8,12 @@
 
 ## 1. 파트별 역할 분담 (R&R)
 
-병렬 개발과 의존성 최소화를 위해 **작업 셀(비전·로봇 암)**과 **물류·시스템(오케스트레이션·AMR·로깅)** 두 축으로 분리한다.
+병렬 개발과 의존성 최소화를 위해 **공급·검사·적재 작업 셀(컨베이어·D435i 비전·SO-101)**과 **중앙 제어·핸드오버·물류·MES(별도 RPi·Dobot·Waffle Pi·로깅·MES/AI 에이전트)** 두 축으로 분리하고, **기구 시뮬레이션(Onshape·Gazebo)**은 공동 수행한다.
 
 | 구분 | 임나경 (파트 A — 공급·검사·적재 작업 셀) | 강주호 (파트 B — 중앙 제어·핸드오버·물류·MES) |
 | :--- | :--- | :--- |
 | **핵심 책임** | 컨베이어(Modbus TCP) · 비전 검사(D435i) · 베어링 적재(SO-101 · Physical AI 픽 비교) | 중앙 RPi 오케스트레이션 · **Dobot 트레이 핸드오버** · AMR 4단계 도킹 · 중앙 로깅 · 경량 MES & AI 에이전트 |
-| **담당 물리 노드** | **② Jetson Orin Nano** (D435i·YOLO·SO-101)<br>**④ 컨베이어 RPi** (RP5 스텝모터·Modbus 서버) | **① 노트북** (MES·PostgreSQL·AI 에이전트)<br>**③ 별도 RPi** (중앙 상태 머신·Edge 로거·Dobot USB)<br>**⑤ TB3 내장 RPi** (TurtleBot3·바닥 마커) |
+| **담당 물리 노드** | **② Jetson Orin Nano** (`JetPack 6.x Ubuntu 22.04`: D435i·YOLO·SO-101)<br>**④ 컨베이어 RPi** (RP5 스텝모터·Modbus 서버 `:5020`) | **① 노트북** (IT MES·PostgreSQL·AI 에이전트, `Nav2` 미배치)<br>**③ 별도 RPi** (`Ubuntu 22.04 ARM64`: 상태 머신·로거·HTTP 브리지·Dobot 순수 Python 직결)<br>**⑤ TB3 Waffle Pi 내장 RPi** (`Ubuntu 22.04 ARM64`: `Nav2/AMCL`·전면 카메라 도킹) |
 | **ROS 2 / SW** | - **`Conveyor Belt` (`RP5 gpiod` + `Modbus TCP` 서버 `reg[0]`)**<br>- 상단 비전 **`Intel RealSense D435i` + `YOLO` + `OpenCV`** (`part_type`, `verdict`, `glare_pixel_ratio`)<br>- 작업대 캘리브레이션(고정 기준 마커)<br>- SO-101(`ros2_control` / LeRobot: 고정 좌표 **Place는 IK/FK**, 컨베이어 **Pick은 결정론적 픽 + Physical AI 국소 비교**) | - 별도 RPi 단일 노드(ROS 2 중앙 상태 머신 마스터 · `Modbus TCP` 마스터 · Edge 로거 `runs.csv`/`events.jsonl`)<br>- **`Dobot Magician` (`ros2_control` 트레이 상차/복귀 핸드오버)**<br>- TurtleBot3(`Nav2` + 4단계 마커 도킹 루프 + `DOCKED` 판정)<br>- 경량 MES(`FastAPI + PostgreSQL(Docker) + Vue.js`), **관제·진단 AI 에이전트(제어 개입 0%)**, Voice(TTS/STT — MES 2단계) |
 | **기구 (Onshape / 3D 출력)** | - 6구 포켓형 트레이 (2~3개, 기본 그리퍼 파지부 반영)<br>- *(커스텀 핑거 팁 미사용 — 기본 그리퍼 사용)*<br>- *(필요 시 더미 베어링 15~25개 출력)* | - TurtleBot3 상단 적재 가이드/데크 (1~2개)<br>- 바닥 정차 마커(ArUco/AprilTag) 및 물리 정렬 가이드 배치 |
 | **기구 시뮬레이션 (Gazebo)** | **공동 (A + B)** — 작업대·트레이·상단 가이드 Onshape STL 정합, Gazebo Classic 11 다중 로봇 스폰, 임시 Attach/Detach 및 `baseline_sim` End-to-End 통합 검증 | **공동 (A + B)** — Gazebo 월드 뼈대, Dobot·TB3 모션, 전체 상태 머신/핸드셰이크 및 자동 로깅 파이프라인 통합 검증 |

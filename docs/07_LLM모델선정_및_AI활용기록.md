@@ -21,12 +21,12 @@
 
 ### 1.2 후보 모델 및 평가 설계 (SSAFY GMS 프록시)
 
-* **후보 모델군 (SSAFY GMS 제공 기준)**:
-  * **경량/고속군 (트랙 A 중심)**: `gpt-4.1-nano`, `gpt-4o-mini`, `gpt-5-nano`, `gemini-2.5-flash-lite`
-  * **정밀/분석군 (트랙 B 중심)**: `gpt-4o-mini`, `gpt-4.1-mini`, `gemini-2.5-flash`, `claude-haiku` *(실제 GMS 가용 모델 리스트 확인 후 확정)*
-* **평가 데이터셋 (실제 로그 기반 고정 벤치마크 — Gate 2 `baseline_sim` 직후 구축)**:
-  * **트랙 A 테스트 케이스 (`6종 × 2케이스 = 12건`)**: `VIS_GLARE_FAIL`, `JIG_GRASP_FAIL`, `CAL_MARKER_MISS`, `DOCK_TOL_EXCEED`, `COM_TIMEOUT` 및 복합 연쇄 장애 직전 `events.jsonl` 10줄 타임라인 입력
-  * **트랙 B 테스트 케이스 (`8건`)**: `exp_tag`별 평균 `total_ms`·`handover_wait_ms` 비교, 최대 `dock_pos_err_mm` 원인 run 추적, `Baseline` vs `imp1` 개선율(%) 계산 및 1페이지 리포트 초안 생성
+* **후보 모델군 (SSAFY GMS 제공 기준 — 16일 MVP 집중 3종)**:
+  * **트랙 A (경량/고속군)**: `gpt-4.1-nano`, `gpt-4o-mini`, `gemini-2.5-flash-lite`
+  * **트랙 B (정밀/분석군)**: `gpt-4o-mini`, `gpt-4.1-mini`, `gemini-2.5-flash` *(실제 GMS 가용 모델 리스트 확인 후 확정)*
+* **평가 데이터셋 (자동 벤치마크 스크립트 60줄 — Gate 2 `baseline_sim` 직후 구축)**:
+  * **트랙 A 테스트 케이스 (`6건` — `fail_code`별 1건 + 복합 장애 1건)**: 각 장애 직전 `events.jsonl` 10줄 타임라인 입력
+  * **트랙 B 테스트 케이스 (`4건`)**: `exp_tag`별 평균 지표 비교, 최대 도킹 오차 run 추적, `Baseline` vs `imp1` 개선율(%) 계산 및 배치 요약 생성
 * **정량 평가 지표**:
   1. **정확도 / 수치 일치율 (%)**: 실제 `runs.csv`/`events.jsonl` 원본 수치와 `fail_code` 근본 원인을 환각 없이 정확히 지목한 비율
   2. **형식 준수율 (%)**: 트랙 A의 경우 3줄 이내(원인/근거/작업자 조치) JSON/텍스트 스키마 준수 여부
@@ -36,20 +36,18 @@
 ### 1.3 모델 비교 평가 결과표 (Gate 3 실측 후 기입)
 
 #### 트랙 A — 이상 원인 3줄 진단 (`POST /api/agent/diagnose`)
-| 후보 모델 | 원인·Tool 정확도 (%) | 3줄 형식 준수 (%) | 평균 응답시간 (s) | 크레딧 (C) | 비고 / 채택 여부 |
+| 후보 모델 | 원인·Tool 정확도 (%) | 3줄 형식 준수 (%) | 평균 응답시간 (ms) | 크레딧 (C) | 비고 / 채택 여부 |
 | :--- | :---: | :---: | :---: | :---: | :--- |
 | `gpt-4.1-nano` | *TBD* | *TBD* | *TBD* | *TBD* | |
 | `gpt-4o-mini` | *TBD* | *TBD* | *TBD* | *TBD* | |
 | `gemini-2.5-flash-lite` | *TBD* | *TBD* | *TBD* | *TBD* | |
-| `gpt-4.1-mini` | *TBD* | *TBD* | *TBD* | *TBD* | |
 
 #### 트랙 B — 자연어 로그 조회 & 배치 리포트 (`POST /api/agent/query`, `/report`)
-| 후보 모델 | 수치 무환각률 (%) | 인사이트/요약 품질 (5점) | 평균 응답시간 (s) | 크레딧 (C) | 비고 / 채택 여부 |
+| 후보 모델 | 수치 무환각률 (%) | 인사이트/요약 품질 (5점) | 평균 응답시간 (ms) | 크레딧 (C) | 비고 / 채택 여부 |
 | :--- | :---: | :---: | :---: | :---: | :--- |
 | `gpt-4o-mini` | *TBD* | *TBD* | *TBD* | *TBD* | |
 | `gpt-4.1-mini` | *TBD* | *TBD* | *TBD* | *TBD* | |
 | `gemini-2.5-flash` | *TBD* | *TBD* | *TBD* | *TBD* | |
-| `claude-haiku` | *TBD* | *TBD* | *TBD* | *TBD* | |
 
 * **최종 채택 결론 *(Gate 3 실측 완료 후 작성)***:
   * 트랙 A 채택 모델: `TBD` (사유: ...)
@@ -77,11 +75,11 @@
 - **사용 에이전트**: Antigravity (파트 B) · Codex (파트 A) 공용 헌법 수립
 - **프롬프트 요약**:
   1. 16일 초단기 2인 팀이 이기종 AI 에이전트(Antigravity·Codex)로 병렬 개발할 때 코드 충돌·인터페이스 드리프트·로그 오염을 막는 WBS, 아키텍처, 인터페이스, PR 가드레일을 수립해 줘.
-  2. 경량 MES(`FastAPI + PostgreSQL + Vue.js`), 제어 개입 `0%` LLM 코파일럿, SO-101 하이브리드 제어(Place IK/FK · Pick만 Physical AI 국소 비교), AMR 4단계 도킹, 실공정 지속가능성(Edge Store-and-Forward + PostgreSQL 멱등 복구)을 기존 스펙과 충돌 없이 반영하고 Gate 1 문서화를 완료해 줘.
+  2. 경량 MES(`FastAPI + PostgreSQL + Vue.js`), 관제·진단 AI 에이전트(제어 개입 `0%`), SO-101 하이브리드 제어, ISA-95 5-노드 IT/OT 분리, Waffle Pi Z-높이 기구 정합 및 3축 원점 감사를 실시해 치명 결함 10건을 코딩 전 전부 해소해 줘.
 - **결과 요약**:
   - 루트 `AGENTS.md` 및 `docs/00~07` 완전 통합(기존 노션 PDF 5종 이관, 충돌 제거)
-  - `DEC-001`~`DEC-009` 의사결정 근거 기록 및 `.github/workflows/pr_guard.yml`(소유권 경계·금지 파일·LF 줄바꿈·Gazebo Classic 11 호환성 자동 검사) 구축
-  - ROS 2 `.srv`/`.action` 4종, Modbus TCP 레지스터/코일 맵, PostgreSQL 파티셔닝·멱등 적재 DDL, FastAPI REST/SSE 계약, `config.yaml` 전체 키 선동결 완료
+  - `DEC-001`~`DEC-011` 의사결정 근거 기록 및 `.github/workflows/pr_guard.yml`(한글 경로·소유권·가중치·LF/BOM·Gazebo Classic 11 자동 검사) 구축
+  - ROS 2 `bearing_interfaces` 동결 패키지 생성, Modbus 분리 맵(`:5020`/`:5021`), PostgreSQL 파티션+`DEFAULT` DDL, HTTP `log_shipper`/`workorder_bridge`, Waffle Pi 3D Z-높이(`180/200mm`) 확정 완료
 - **Before → After (전후 비교)**:
   - **Before**: 바이너리 노션 PDF 5종에 흩어진 초안, 로봇 역할·그리퍼 충돌, DB 장애 복구/실공정 지속가능성 미고려, 에이전트별 임의 구현 위험 존재
   - **After**: 단일 텍스트 SSOT(`AGENTS.md` + `docs/00~07`)와 자동화된 `pr_guard` 경계 검사를 확보해 두 에이전트가 동일한 계약(`runs.csv` 15컬럼, `fail_code` 6종, `bearing_interfaces`)으로 병렬 구현 가능

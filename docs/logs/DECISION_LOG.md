@@ -24,7 +24,7 @@
 
 ## DEC-001: 2인 병렬 개발을 위한 파트 분리(작업 셀 A vs 물류·시스템 B) 및 중앙 집중 제어 채택
 - **일자 / 결정자**: 2026-12-10 / 임나경(A), 강주호(B)
-- **상태**: 확정 (`Accepted`)
+- **상태**: 부분 대체 (`Accepted` — 단, R&R 세부 배분은 `DEC-010`으로 갱신)
 - **배경 / 문제**: 16일(12/9~12/24) 초단기 일정에 2명이 다중 로봇(SO-101, Dobot, TurtleBot3)·비전·RPi·로깅을 동시에 구현해야 함. 기술 스택(ROS 2 vs 비전/기구)으로만 나누면 ROS 2 담당 1명에게 병목이 집중됨.
 - **고려한 대안**:
   1. `[ROS 2/제어]` vs `[비전/기구/데이터]` 분리 → ROS 2 담당자에게 3대 로봇+Gazebo+RPi가 몰려 통합 병목 발생.
@@ -39,7 +39,7 @@
 
 ## DEC-002: 로봇 역할 분담(SO-101 적재 / Dobot 핸드오버) 및 6구 2-Slot 교대 적재 방식 채택
 - **일자 / 결정자**: 2026-12-10 / 임나경(A), 강주호(B)
-- **상태**: 확정 (`Accepted`)
+- **상태**: 부분 대체 (`Accepted` — 단, 커스텀 핑거 팁 항목은 `DEC-005`로 대체됨)
 - **배경 / 문제**: TurtleBot3가 만재 트레이를 이송하는 동안 메인 작업 셀이 멈추는(Blocking) 현상을 방지하고, 두 로봇 암(SO-101, Dobot)의 작업 반경 충돌을 없애야 함.
 - **고려한 대안**:
   1. 임시 버퍼 존에 베어링을 쌓았다가 빈 트레이 복귀 후 재적재 → 중복 픽앤플레이스 모션 증가, 사이클 타임 및 상태 머신 복잡도 상승.
@@ -69,7 +69,7 @@
 
 ## DEC-004: 이기종 AI 에이전트(Antigravity · Codex) 협업 수렴을 위한 `AGENTS.md` SSOT 및 수정 경계 도입
 - **일자 / 결정자**: 2026-12-10 / 임나경(A), 강주호(B)
-- **상태**: 확정 (`Accepted`)
+- **상태**: 부분 대체 (`Accepted` — 단, `mes_app/` 경계 및 R&R은 `DEC-007`·`DEC-010`으로 확장)
 - **배경 / 문제**: 강주호는 Antigravity, 임나경은 Codex를 사용해 병렬 개발할 예정. 별도 규칙 없이는 에이전트가 타 파트/공용 파일을 임의 수정하거나 스키마를 다르게 해석할 위험이 높음.
 - **고려한 대안**:
   1. 각자 구두/프롬프트로만 지시 → 세션마다 컨텍스트 유실 및 인터페이스 드리프트 발생.
@@ -113,7 +113,7 @@
 
 ## DEC-007: 4계층 아키텍처 고도화 (경량 MES · 비개입 LLM 코파일럿 · Physical AI 국소 픽 비교 · AMR 4단계 도킹)
 - **일자 / 결정자**: 2026-12-11 / 임나경(A), 강주호(B)
-- **상태**: 부분 대체 (`Accepted` — 단, DBMS 항목은 `DEC-008`로 대체됨)
+- **상태**: 부분 대체 (`Accepted` — DBMS는 `DEC-008`, AI 에이전트·정속 컷라인은 `DEC-010`·`DEC-011`로 갱신)
 - **배경 / 문제**:
   1. 로그(`runs.csv`, `events.jsonl`)를 생성하는 것만으로는 현장 작업 지시·실시간 관제·전후 비교 증명이 수동 분석에 머무르고, `fail_code` 발생 시 원인 파악 및 복구 지연(`recovery_ms`)이 발생함.
   2. Physical AI를 전체 공정에 무리하게 투입하면 16일 일정 내 재현성과 오차 원인 분리가 붕괴될 위험이 있으나, 컨베이어 위 베어링 파지(Pick) 구간은 고정 좌표 적재(Place)와 달리 위치/자세 변동이 존재해 국소 비교 가치가 높음.
@@ -149,7 +149,7 @@
 
 ## DEC-009: SSAFY 로봇 트랙 기술 스택 정합 확정 (`D435i` · `YOLO` · `Conveyor reg[0]` · `Gazebo` 단일화 · `rosbridge` 미사용 · Voice 2단계)
 - **일자 / 결정자**: 2026-12-11 / 임나경(A), 강주호(B)
-- **상태**: 확정 (`Accepted`)
+- **상태**: 부분 대체 (`Accepted` — 단, AI 에이전트·Voice 컷라인은 `DEC-010`·`DEC-011`로 갱신)
 - **배경 / 문제**:
   1. SSAFY 로봇 트랙 기술 스택 점검표(5계층)와 필수 제공 HW/SW 목록(`Dobot`, `TurtleBot3`, `SO-ARM`, `Conveyor Belt`, `D435i`, `RoboDK`) 기준으로 상단 비전 카메라 모델, 컨베이어 구동 프로토콜, 시뮬레이터 범위, 프론트-로봇 통신 방식(`rosbridge` 여부), Voice(`TTS`/`STT`) 포함 시점을 명확히 확정할 필요가 있음.
   2. Gate 1(`12/11`) 인터페이스 동결을 위해 `.srv`/`.action` 자료형, Modbus 번지 맵, PostgreSQL DDL, FastAPI 엔드포인트, `config.yaml` 전체 키를 문서상 선확정해야 함.
@@ -180,3 +180,22 @@
   - **5-노드 IT/OT 물리 분리**: ①노트북(IT Level 3: MES·PostgreSQL·AI 에이전트)을 꺼도 ②Jetson(OT Edge AI) + ③별도 RPi(OT 마스터·Dobot) + ④컨베이어 RPi + ⑤TB3 RPi만으로 현장 생산이 100% 무중단 지속되며, 복구 시 `ON CONFLICT DO NOTHING`으로 유실·중복 `0건` 자동 복구를 물리 실증함.
   - **AI 에이전트 격상**: `get_recent_events`·`query_metrics_compare`·`get_recovery_sop` 등 **Read-Only Tool만 허용(제어 개입 0%)**하는 관제·진단 AI 에이전트로 고도화함.
 - **영향 범위**: `AGENTS.md`, `README.md`, `docs/00~07`, `docs/프로젝트_아키텍처_및_기능명세_발표자료.pdf`
+
+
+---
+
+## DEC-011: 3축 원점 감사 결과 일괄 반영 — Waffle Pi 3D Z-높이 정합, IT↔OT HTTP 분리, 6상태 Slot Mutex, Modbus 분리, DB 파티션 보정 및 MVP 컷라인 확정
+- **일자 / 결정자**: 2026-12-11 / 임나경(A), 강주호(B)
+- **상태**: 확정 (`Accepted`)
+- **배경 / 문제**:
+  1. 코드 동결(Gate 1) 직전 3축(SSOT 정합성 · 하드웨어/물리 타당성 · 일정/PR Guard) 원점 감사를 실시한 결과, ① `Nav2` 노트북 오프로드(IT/OT 모순), ② ③RPi→①노트북 로그 적재 API 누락 및 FastAPI `rclpy` 결합, ③ Modbus `:5020` SPOF/이중 쓰기, ④ SO-101↔Dobot 슬롯 Mutex·`WAIT_AVAILABLE_SLOT` 부재, ⑤ PostgreSQL `events` 자식/DEFAULT 파티션 누락, ⑥ Dobot ARM64(`DobotDll.so` 불가)·작업대-Waffle Pi Z-gap·측면 탭 탈락 위험·TB3 하향 카메라 부재, ⑦ `pr_guard.yml` 한글 경로 우회 버그, ⑧ 12일 잔여 일정 대비 과도한 스코프 등 치명 결함 10건을 포착함.
+- **고려한 대안**:
+  1. 기존 문서 그대로 코딩 착수 → Gate 2~3 통합 단계에서 DB INSERT 실패, Arm 충돌, Dobot 도달 불가, ARM64 크래시 및 일정 붕괴 확실.
+  2. 코딩·3D 출력 직전 **모든 치명 결함을 설계/계약 단계에서 일괄 수정**하고, 16일 생존선 사수를 위한 **MVP 컷라인**을 명시한 뒤 Gate 1 `bearing_interfaces` 패키지를 즉시 동결.
+- **최종 결정 및 근거**:
+  - **대안 2 채택**.
+  - **IT↔OT 완전 HTTP 분리 & OT 내 `Nav2` 유지**: `Nav2/AMCL`은 OT(`⑤ Waffle Pi`)에 유지해 노트북 다운 시 100% OT 무중단을 보장하고, ①노트북 FastAPI는 `rclpy` 없는 순수 Python으로 유지하며 ③별도 RPi에 `log_shipper`(HTTP `POST /api/ingest/*`) + `mes_workorder_bridge`를 배치함.
+  - **Modbus 분리 & 6상태 Slot Mutex**: ④컨베이어 RPi(`:5020` `reg[0..1]` 전용)와 ③별도 RPi 선택적 HMI 미러(`:5021`, `reg[2]` 비트마스크)로 분리, TB3는 ROS 2 단일 제어. 슬롯 6상태 FSM + `WAIT_AVAILABLE_SLOT` + 트레이 상공 Corridor Mutex + STD 4.2 `LOAD`/`RETURN` 복구 분리를 도입함.
+  - **Waffle Pi 3D Z-높이 & 기구 확정**: `Z_floor=0mm` / `Z_table=180mm` / `Z_amr_deck=200mm`(4개 `Ø6mm` 스탠드오프로 LiDAR 95%+ 비간섭) / `Z_slot_grip=210mm` / `Z_amr_grip=230mm` / `Z_cam=580mm(+400mm)`. 6구 트레이 **`90×125×18mm`** + **중앙 CoM T-브리지 핸들(`11mm` + 걸림 턱)** + **U자형 SO-101 포켓 홈** + **도킹 가이드 후면 수직/45° 마커(전면 카메라 인식)** + **Dobot 순수 Python 시리얼(`pyserial`)** 확정.
+  - **MVP 컷라인 확정**: 상단 탑뷰 `D435i` 단독(`wrist_camera_enabled: false`, 손목 카메라는 후속 과제), `pai_pick_moving` Future Work 분리, `STT` 제외·브라우저 경량 `TTS` 선택, `docs/07` 벤치마크 3모델 축소, Jetson `12/16 18:00` 1일 타임박스, `bearing_interfaces` 실제 ROS 2 패키지 동결.
+- **영향 범위**: 전체 SSOT(`AGENTS.md`, `docs/00~07`), `.github/workflows/pr_guard.yml`, `.gitignore`, `.gitattributes`, `.env.example`, `requirements.txt`, `mes_app/backend/requirements.txt`, `bearing_ws/src/bearing_interfaces/`, 9장 발표 PDF
