@@ -1,0 +1,74 @@
+# Local developer fixture only. Replace estimates after measuring the conveyor.
+belt_length_m: 0.260
+belt_width_m: 0.110
+body_length_m: 0.345
+body_width_m: 0.140
+pocket_pitch_m: 0.032
+camera_hfov_rad: 1.204277184
+camera_rate_hz: 15
+poll_ms: 50
+# Simulated reference acceleration, not a hardware calibration.
+joint_acc_rad_s2: 4.0
+joint_tolerance_rad: 0.001
+# Inner diameter, outer diameter, height (m), nominal kg. From pick_lab/assets.py.
+bearings:
+  606ZZ: [0.006, 0.017, 0.006, 0.00689]
+  607ZZ: [0.007, 0.019, 0.006, 0.00824]
+  608ZZ: [0.008, 0.022, 0.007, 0.01290]
+belt_end_margin_m: 0.024
+pick_tolerance_m: 0.003
+base_yaw_rad: 3.141592653589793
+park_rad: [-1.89, -0.72, 0.42, 0.99, -1.40, 0.31]
+# Restored pick_lab/arm.py vertical TCP at 80 mm over the table, open jaw.
+approach_rad: [-1.69634867, -0.14183101, 0.08315570, 1.62948119, -1.64767550, 0.31]
+# Vacuum prototype only. The team gripper fixture retains a 32 mm pitch on Y.
+tray:
+  width_m: 0.125
+  depth_m: 0.090
+  height_m: 0.018
+  floor_m: 0.0024
+  suction_row_pitch_m: 0.058
+  suction_col_pitch_m: 0.036
+  corner_m: 0.005
+  cup_diameter_m: 0.020
+  pad_diameter_m: 0.028
+  pocket_diameter_m: 0.023
+  slot_width_m: 0.014
+  collar_height_m: 0.010
+  wall_m: 0.0018
+  chamfer_m: 0.001
+# RGB optical centre is at the shared camera_d435i offset, facing down.
+camera_yaw_rad: 3.141592653589793
+marker_side_m: 0.050
+# Top of the thin black marker in the independent Gazebo fixture, relative to the table.
+marker_surface_z_m: 0.0002
+marker_id: 0
+mast_y_m: 0.428
+# Test-only inspection settings. No actuation or production decisions.
+inspection:
+  roi_m: 0.044
+  marker_max_rms_px: 1.0
+  saturated_value: 245
+  max_saturation: 45
+  diameter_tolerance_m: 0.00095
+  min_confidence: 0.55
+  model_pixels: 128
+handoff:
+  # Local fixtures only. Cup reference is its bottom centre.
+  dry_mass_kg: 0.052
+  cup_clearance_m: 0.080
+  lift_m: 0.055
+  transport_m: 0.065
+  pad_tolerance_m: 0.002
+  part_tolerance_m: 0.003
+  pre_place_m: 0.042
+  drop_clearance_m: 0.0015
+  open_rad: 0.12
+  hold_rad: 0.085
+  lift_pose_m: 0.079
+  tcp_m: [0.0031, -0.0002, -0.1040]
+# Optional simulated fixed camera beside the conveyor, in worktable_marker_frame.
+belt_camera:
+  lens_m: [0.330, -0.160, 0.350]
+  image_px: [1920, 1080]
+  foot_y_m: -0.218

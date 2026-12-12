@@ -1,0 +1,19 @@
+# A-only bounds, pending measurement of the kit variant. See README for sources.
+so101:
+  profile: STS3215-C001
+  voltage_v: 7.4
+  gear_reduction: 345
+  servos: 6
+  no_load_s_per_60_deg: 0.192
+  radial_window_m: [0.080, 0.240]   # team operating area
+magician:
+  reach_m: 0.320
+  payload_kg: 0.5
+  repeatability_m: 0.0002
+  cup_od_m: 0.020
+  joint_deg: [[-120, 120], [-5, 90], [-15, 90], [-140, 140]]
+  joint_max_deg_s: [320, 320, 320, 480]
+  # Nominal test orientation, not a calibration of Part B's robot.
+  assumed_base_yaw_deg: 0.0
+  fixture_speed_m_s: 0.25
+  fixture_acc_m_s2: 0.5

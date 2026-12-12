@@ -1,0 +1,96 @@
+"""Launch just the local Part A bench. No real endpoints."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction, RegisterEventHandler, Shutdown
+from launch.event_handlers import OnShutdown
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
+
+from bearing_workcell.fixture import gazebo_arm, robot, world
+from bearing_workcell.settings import BENCH, CFG, VISION, local_only, timeout
+
+
+def setup(context):
+    local_only()
+    mode = LaunchConfiguration('mode').perform(context)
+    gui = LaunchConfiguration('gui').perform(context) == 'true'
+    hil = LaunchConfiguration('hil').perform(context) == 'true'
+    native = LaunchConfiguration('native_inspection').perform(context) == 'true'
+    if native and (mode != 'sim' or not hil):
+        raise ValueError('Native inspection needs a simulated HIL bench')
+    part = LaunchConfiguration('part').perform(context)
+    count = int(LaunchConfiguration('trial_picks').perform(context))
+    route_fixture = LaunchConfiguration('route_fixture').perform(context) == 'true'
+    route_feed = LaunchConfiguration('route_feed').perform(context) == 'true'
+    if route_feed and not (route_fixture and native):
+        raise ValueError('Mixed conveyor requires route_fixture and native_inspection')
+    if route_fixture and (mode != 'sim' or count or not hil):
+        raise ValueError('Route fixture requires sim, hil:=true and trial_picks:=0')
+    if count and (mode != 'sim' or part != '608ZZ' or not hil or
+                  LaunchConfiguration('tray').perform(context) != 'suction'):
+        raise ValueError('Handoff trial needs sim, 608ZZ, hil:=true and a suction tray')
+    belt = LaunchConfiguration('belt_camera').perform(context) == 'true'
+    cell = Node(package='bearing_workcell', executable='cell', output='screen',
+                parameters=[{'use_sim_time': mode == 'sim', 'mode': mode, 'compressed': hil, 'part': part,
+                             'trial_picks': count, 'belt_camera': belt, 'route_feed': route_feed}],
+                on_exit=Shutdown(reason='Part A cell stopped'))
+    if mode == 'mock':
+        return [cell]
+    if mode != 'sim' or hil and not VISION['hil_use_compressed']:
+        raise ValueError('Unsupported mode or disabled compressed transport')
+    temp = TemporaryDirectory(prefix='bearing-bench-')
+    scene = Path(temp.name) / 'bench.world'
+    suction = LaunchConfiguration('tray').perform(context) == 'suction'
+    loaded = LaunchConfiguration('loaded').perform(context) == 'true'
+    closeup = LaunchConfiguration('closeup').perform(context) == 'true'
+    scene.write_text(world(hil and not native, Path(temp.name), part, suction, loaded, closeup,
+                           count, belt_camera=belt, route_fixture=route_fixture, route_feed=route_feed))
+    urdf = robot()
+    path = Path(temp.name) / 'so101.urdf'
+    path.write_text(urdf)
+    sdf = path.with_suffix(".sdf")
+    sdf.write_text(gazebo_arm(path))
+    wait = str(timeout('pick_place_action'))
+    actions = [
+        RegisterEventHandler(OnShutdown(on_shutdown=[
+            OpaqueFunction(function=lambda context: temp.cleanup())])),
+        ExecuteProcess(cmd=['gzserver', '-s', 'libgazebo_ros_init.so', '-s',
+                            'libgazebo_ros_factory.so', str(scene)], output='screen',
+                       additional_env={'GAZEBO_MODEL_DATABASE_URI': ''},
+                       on_exit=Shutdown(reason='Gazebo stopped')),
+        Node(package='robot_state_publisher', executable='robot_state_publisher',
+             namespace='so101', parameters=[{'use_sim_time': True,
+                 'robot_description': ParameterValue(urdf, value_type=str)}]),
+        Node(package='gazebo_ros', executable='spawn_entity.py', output='screen',
+             arguments=['-entity', 'so101', '-file', str(sdf), '-timeout', wait]),
+        Node(package='controller_manager', executable='spawner', output='screen',
+             arguments=['joint_state_broadcaster', 'joint_trajectory_controller',
+                        '-c', '/so101/controller_manager', '--controller-manager-timeout', wait,
+                        '--service-call-timeout', wait]),
+        cell,
+    ]
+    if gui:
+        actions.append(ExecuteProcess(cmd=['gzclient'], additional_env={'GAZEBO_MODEL_DATABASE_URI': ''},
+                                      on_exit=Shutdown(reason='GUI closed')))
+    return actions
+
+
+def generate_launch_description():
+    return LaunchDescription([
+        DeclareLaunchArgument('route_fixture', default_value='false', choices=['true','false']),
+        DeclareLaunchArgument('route_feed', default_value='false', choices=['true','false']),
+        DeclareLaunchArgument('trial_picks', default_value='0', choices=['0', '1', '6']),
+        DeclareLaunchArgument('mode', default_value=CFG['system']['mode'], choices=['sim', 'mock']),
+        DeclareLaunchArgument('tray', default_value='suction', choices=['suction', 'reference']),
+        DeclareLaunchArgument('loaded', default_value='false', choices=['true', 'false']),
+        DeclareLaunchArgument('belt_camera', default_value='false', choices=['true', 'false']),
+        DeclareLaunchArgument('closeup', default_value='false', choices=['true', 'false']),
+        DeclareLaunchArgument('gui', default_value='true', choices=['true', 'false']),
+        DeclareLaunchArgument('part', default_value='608ZZ', choices=list(BENCH['bearings'])),
+        DeclareLaunchArgument('native_inspection', default_value='false', choices=['true', 'false']),
+        DeclareLaunchArgument('hil', default_value='true', choices=['true', 'false']),
+        OpaqueFunction(function=setup),
+    ])
