@@ -1,0 +1,29 @@
+# F-B15c: laser_filters config masking the 4x M3x55mm standoffs of waffle_pi_tray_deck_m3_v2.stl
+# Standoff positions: (±0.060m, ±0.060m) = 120x120mm ROBOTIS 12mm grid -> exact ±45 deg (±0.785 rad) & ±135 deg (±2.356 rad)
+# Masking ±5.5 deg (±0.096 rad) around each post preserves >87% of 360-deg scan cleanly.
+scan_to_scan_filter_chain:
+  ros__parameters:
+    filter1:
+      name: standoff_front_left
+      type: laser_filters/LaserScanAngularBoundsFilterInPlace
+      params:
+        lower_angle: 0.689
+        upper_angle: 0.881
+    filter2:
+      name: standoff_front_right
+      type: laser_filters/LaserScanAngularBoundsFilterInPlace
+      params:
+        lower_angle: -0.881
+        upper_angle: -0.689
+    filter3:
+      name: standoff_rear_left
+      type: laser_filters/LaserScanAngularBoundsFilterInPlace
+      params:
+        lower_angle: 2.260
+        upper_angle: 2.452
+    filter4:
+      name: standoff_rear_right
+      type: laser_filters/LaserScanAngularBoundsFilterInPlace
+      params:
+        lower_angle: -2.452
+        upper_angle: -2.260

@@ -1,0 +1,178 @@
+<?xml version="1.0"?>
+<!--
+  F-C03b: Logistics Cell URDF/Xacro (Dobot Magician + Waffle Pi Z=200mm Deck + Docking Guide/Marker)
+  Simulator: Gazebo Classic 11.10.2 ONLY (gazebo_ros plugins).
+  Units: Meter (m), Radian (rad). Reference: DEC-012 verified 3D/2D geometry.
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="bearing_logistics_cell">
+
+  <!-- ========================================================================= -->
+  <!-- 1. Waffle Pi Z=200mm Tray Deck Attachment Macro (M3 v2 on 4x M3x55mm)     -->
+  <!--    Waffle Pi top plate z=0.141m + M3x55mm standoffs + 4mm floor = 0.200m  -->
+  <!-- ========================================================================= -->
+  <xacro:macro name="waffle_pi_tray_deck" params="parent:=base_link">
+    <link name="tray_deck_link">
+      <visual>
+        <origin xyz="0 0 0.055" rpy="0 0 0"/>
+        <geometry>
+          <mesh filename="package://bearing_description/meshes/waffle_pi_tray_deck_m3_v2.stl" scale="1 1 1"/>
+        </geometry>
+        <material name="deck_teal">
+          <color rgba="0.05 0.43 0.49 1.0"/>
+        </material>
+      </visual>
+      <!-- 4x M3x55mm metal/nylon standoffs at (±60mm, ±60mm) = 120x120mm ROBOTIS grid -->
+      <visual>
+        <origin xyz="0.060 0.060 0.0275" rpy="0 0 0"/>
+        <geometry><cylinder radius="0.003" length="0.055"/></geometry>
+        <material name="standoff_brass"><color rgba="0.80 0.65 0.20 1.0"/></material>
+      </visual>
+      <visual>
+        <origin xyz="0.060 -0.060 0.0275" rpy="0 0 0"/>
+        <geometry><cylinder radius="0.003" length="0.055"/></geometry>
+        <material name="standoff_brass"><color rgba="0.80 0.65 0.20 1.0"/></material>
+      </visual>
+      <visual>
+        <origin xyz="-0.060 0.060 0.0275" rpy="0 0 0"/>
+        <geometry><cylinder radius="0.003" length="0.055"/></geometry>
+        <material name="standoff_brass"><color rgba="0.80 0.65 0.20 1.0"/></material>
+      </visual>
+      <visual>
+        <origin xyz="-0.060 -0.060 0.0275" rpy="0 0 0"/>
+        <geometry><cylinder radius="0.003" length="0.055"/></geometry>
+        <material name="standoff_brass"><color rgba="0.80 0.65 0.20 1.0"/></material>
+      </visual>
+      <!-- Simplified primitive collision box per AGENTS.md 6.5 (no heavy mesh collision) -->
+      <collision>
+        <origin xyz="0 0 0.063" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.140 0.136 0.016"/>
+        </geometry>
+      </collision>
+      <inertial>
+        <origin xyz="0 0 0.045" rpy="0 0 0"/>
+        <mass value="0.110"/>
+        <inertia ixx="0.00018" ixy="0.0" ixz="0.0" iyy="0.00022" iyz="0.0" izz="0.00030"/>
+      </inertial>
+    </link>
+
+    <joint name="base_to_tray_deck_joint" type="fixed">
+      <parent link="${parent}"/>
+      <child link="tray_deck_link"/>
+      <origin xyz="0.0 0.0 0.141" rpy="0 0 0"/>
+    </joint>
+
+    <!-- Exact tray resting surface frame at Z_abs = 0.200m -->
+    <link name="tray_deck_surface_frame"/>
+    <joint name="tray_deck_to_surface_joint" type="fixed">
+      <parent link="tray_deck_link"/>
+      <child link="tray_deck_surface_frame"/>
+      <origin xyz="0.0 0.0 0.059" rpy="0 0 0"/>
+    </joint>
+  </xacro:macro>
+
+  <!-- ========================================================================= -->
+  <!-- 2. Dobot Magician Base + Pneumatic Gripper TCP Frame (TF-08)              -->
+  <!--    Mounted at [-0.150, +0.165, 0.000] relative to worktable_marker_frame  -->
+  <!-- ========================================================================= -->
+  <xacro:macro name="dobot_handover_standin" params="parent:=worktable_marker_frame">
+    <link name="dobot_base_link">
+      <visual>
+        <origin xyz="0 0 0.070" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.158 0.158 0.140"/>
+        </geometry>
+        <material name="dobot_white">
+          <color rgba="0.92 0.94 0.96 1.0"/>
+        </material>
+      </visual>
+      <collision>
+        <origin xyz="0 0 0.070" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.158 0.158 0.140"/>
+        </geometry>
+      </collision>
+      <inertial>
+        <origin xyz="0 0 0.070" rpy="0 0 0"/>
+        <mass value="3.4"/>
+        <inertia ixx="0.015" ixy="0.0" ixz="0.0" iyy="0.015" iyz="0.0" izz="0.015"/>
+      </inertial>
+    </link>
+
+    <joint name="marker_to_dobot_base_joint" type="fixed">
+      <parent link="${parent}"/>
+      <child link="dobot_base_link"/>
+      <origin xyz="-0.150 0.165 0.000" rpy="0 0 0"/>
+    </joint>
+
+    <!-- Pneumatic gripper TCP reference frame (+60mm H, -55mm Z from flange; calibrated via F-B14) -->
+    <link name="dobot_tcp"/>
+    <joint name="dobot_base_to_tcp_home_joint" type="fixed">
+      <parent link="dobot_base_link"/>
+      <child link="dobot_tcp"/>
+      <origin xyz="0.200 0.000 0.090" rpy="0 0 0"/>
+    </joint>
+  </xacro:macro>
+
+  <!-- ========================================================================= -->
+  <!-- 3. Physical Docking Alignment Guide + Vertical ArUco Marker Wall (TF-10)  -->
+  <!--    Placed at [-0.025, +0.410, -0.180] relative to worktable_marker_frame  -->
+  <!--    (floor Z_abs=0, facing -X for Waffle Pi +X approach)                   -->
+  <!-- ========================================================================= -->
+  <xacro:macro name="docking_station_guide" params="parent:=worktable_marker_frame">
+    <link name="dock_guide_link">
+      <visual>
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <geometry>
+          <mesh filename="package://bearing_description/meshes/docking_alignment_guide_v1.stl" scale="1 1 1"/>
+        </geometry>
+        <material name="guide_amber">
+          <color rgba="0.85 0.47 0.02 1.0"/>
+        </material>
+      </visual>
+      <!-- Simplified collision boxes for left/right funnel rails + rear stop wall -->
+      <collision>
+        <origin xyz="-0.0825 0 0.0025" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.195 0.350 0.005"/>
+        </geometry>
+      </collision>
+      <collision>
+        <origin xyz="0.0075 0 0.130" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.015 0.120 0.260"/>
+        </geometry>
+      </collision>
+      <inertial>
+        <origin xyz="-0.050 0 0.050" rpy="0 0 0"/>
+        <mass value="1.2"/>
+        <inertia ixx="0.02" ixy="0.0" ixz="0.0" iyy="0.02" iyz="0.0" izz="0.02"/>
+      </inertial>
+    </link>
+
+    <joint name="marker_to_dock_guide_joint" type="fixed">
+      <parent link="${parent}"/>
+      <child link="dock_guide_link"/>
+      <origin xyz="-0.025 0.410 -0.180" rpy="0 0 0"/>
+    </joint>
+
+    <!-- Optical center of vertical ArUco docking marker (Z_abs = 0.200m, facing -X) -->
+    <link name="dock_marker_frame"/>
+    <joint name="dock_guide_to_marker_joint" type="fixed">
+      <parent link="dock_guide_link"/>
+      <child link="dock_marker_frame"/>
+      <origin xyz="0.000 0.000 0.200" rpy="0 0 3.14159265"/>
+    </joint>
+
+    <gazebo reference="dock_guide_link">
+      <static>true</static>
+      <material>Gazebo/Orange</material>
+    </gazebo>
+  </xacro:macro>
+
+  <!-- Standalone preview instantiation (also reusable via xacro:include in integrated world) -->
+  <link name="worktable_marker_frame"/>
+  <xacro:dobot_handover_standin parent="worktable_marker_frame"/>
+  <xacro:docking_station_guide parent="worktable_marker_frame"/>
+
+</robot>
