@@ -34,12 +34,15 @@ const sec=n=>n==null?'—':(n/1000).toFixed(2)+' s', mm=n=>n==null?'—':n.toFix
 function tab(name,fn){btn(nav,name,()=>{main.replaceChildren();fn(el(main,'section'))})}
 function select(box,labels,fn){let s=el(box,'select');s.setAttribute('aria-label','기록 선택');labels.forEach(l=>el(s,'option',l));let d=el(box,'article');s.onchange=()=>{d.replaceChildren();fn(d,s.selectedIndex)};s.onchange()}
 if(data.trials.length)tab('공정별 소요 시간',box=>select(box,data.trials.map(t=>(t.passed?'통과':'중단')+' · '+t.label), (b,index)=>{
- const t=data.trials[index];stats(b,[['전체',sec(t.total)],['공급',sec(t.feed)],['SO-101 완료 구간',sec(t.arm)],['Jetson 검사',t.jetson?sec(t.jetson):'미사용'],['나머지',sec(t.total-t.feed-t.arm-t.jetson)]])
- el(b,'p','나머지 시간에는 준비, 통신, 검증, 모의 인수 및 중단된 동작이 포함됩니다.')
+ const t=data.trials[index], partial=t.feed_missing>0
+ const remaining=partial || t.feed==null ? '산출 불가' : sec(t.total-t.feed-t.arm-t.jetson)
+ stats(b,[['전체',sec(t.total)],[partial?'공급 (측정분 합계)':'공급',t.feed==null?'미측정':sec(t.feed)],['SO-101 완료 구간',sec(t.arm)],['Jetson 검사',t.jetson?sec(t.jetson):'미사용'],['나머지',remaining]])
+ if(partial)el(b,'p',`공급 ${t.feed_measured}회 측정, ${t.feed_missing}회 미측정. 전체 공급 시간을 알 수 없어 나머지 시간은 계산하지 않았습니다.`)
+ else if(t.feed!=null)el(b,'p','나머지 시간에는 준비, 통신, 검증, 모의 인수 및 중단된 동작이 포함됩니다.')
  el(b,'hr');const list=el(b,'div',null,'strip'), d=el(b,'div');d.setAttribute('aria-live','polite')
  t.samples.forEach(s=>btn(list,s.name+(s.error?' · 중단':''),()=>{d.replaceChildren()
  if(s.target)el(d,'h2',s.serial+'번째 공급 · 주문 '+s.target+' · 검사 '+(s.result?.part_type??'미확인')+' '+(s.result?.verdict??'')+' → '+(s.route??'보류'))
- stats(d,[['공급',sec(s.feed)],['검사',sec(s.result?.step_ms)],['팔 동작',sec(s.arm)],['적재 직후 영상 오차',mm(s.optical)],[s.retracted_mm==null?'해제 시 위치 오차':'퇴피 후 위치 오차',mm(s.retracted_mm??s.physical)]])
+ stats(d,[[s.recovered?'공급 (재접속 복구)':'공급',s.feed===null?'미측정':sec(s.feed)],['검사',sec(s.result?.step_ms)],['팔 동작',sec(s.arm)],['적재 직후 영상 오차',mm(s.optical)],[s.retracted_mm==null?'해제 시 위치 오차':'퇴피 후 위치 오차',mm(s.retracted_mm??s.physical)]])
  if(s.error){el(d,'h2',s.stage+' · '+s.error)
  if(s.joint)el(d,'p','마지막 요청 '+s.joint+' · 조인트 응답, /clock, Gazebo 로그 순으로 확인')
  if(!s.after)el(d,'p','실패 시점 사진이 없습니다. 직전 공급 사진과 카메라 송신 시각, /clock 및 서비스 응답 기록을 대조하세요.')}
@@ -79,11 +82,22 @@ if(data.pairs.length)tab('해상도 비교',box=>{
 if(data.inspections.length)tab('Jetson 검사 근거',box=>select(box,data.inspections.map((r,i)=>(i+1)+' · '+r.result.part_type+' / '+r.result.verdict+' / '+r.result.fail_code),(b,i)=>{
  const x=data.inspections[i], r=x.result
  stats(b,[['처리 시간',r.step_ms+' ms'],['프레임 대기',(x.timing[0]??'—')+' ms'],['기하와 추론',(x.timing[1]??'—')+' ms'],['포화 비율',(r.glare_pixel_ratio*100).toFixed(2)+'%']])
- el(b,'h2',x.advice);el(b,'p',x.scores.map(([c,v])=>(c?'표식':'링')+' '+v.toFixed(3)).join('　')||'판정 후보 없음')
+ const scores=items=>items.map(([c,v])=>(c?'표식':'링')+' '+v.toFixed(3)).join('　')||'판정 후보 없음'
+ el(b,'h2',x.advice);el(b,'p',scores(x.scores))
  if(x.method)el(b,'p','표면 검사 '+x.method+'　·　정지 중심 편차 '+mm(x.offset))
  let row=el(b,'div',null,'figure');photo(row,'보드가 받은 원본',x.before);photo(row,'검사 영역 · 확대',x.after,true)
  if(x.debug)photo(b,'같은 촬영 시각의 디버그 영상 · 표시용 JPEG',x.debug)
  el(b,'p','검사 기록 '+x.name+'　·　프레임 '+(x.camera?.stamp_ns??'없음')+' ns')
+ if(x.recapture){
+  const ok=x.recapture==='confirmed', a=x.alternate
+  el(b,'h2',ok?'재촬영 확인 · 위 영상으로 승인':'재촬영 미확정 · 집기 보류')
+  el(b,'p',x.recapture+' · 첫 영상 크기 보정 '+scores(x.confirm)+' · '+(x.confirm_ms??'—')+' ms')
+  if(a){
+   el(b,'p',(ok?'첫 영상':'재촬영 영상')+' · '+a.stamp+' ns · '+a.result.verdict+' · '+scores(a.scores))
+   el(b,'p','프레임 대기 '+a.wait+' ms · 기하와 추론 '+a.inference+' ms')
+   const other=el(b,'div',null,'figure');photo(other,'비교 원본',a.before);photo(other,'비교 검사 영역',a.after,true)
+  }
+ }
 }))
 if(data.incidents.length)tab('실패 전후 프레임',box=>select(box,data.incidents.map(r=>r.label),(b,i)=>{
  const c=data.incidents[i],a=c.samples,t=c.trigger?.t_ms??0

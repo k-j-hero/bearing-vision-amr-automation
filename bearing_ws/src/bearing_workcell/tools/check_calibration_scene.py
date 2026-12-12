@@ -15,7 +15,17 @@ import numpy as np
 from bearing_workcell.calibration import Calibration
 from bearing_workcell.fixture import world
 from bearing_workcell.geometry import shape, vec
-from bearing_workcell.settings import BENCH, OFFSETS
+from bearing_workcell.settings import BENCH, CFG, OFFSETS
+
+
+def development_folder(folder):
+    """Even a failed replay writes errors.json. Check its destination first."""
+    root = Path('logs/dev').resolve()
+    path = folder.resolve()
+    if (CFG['system']['log_dir'] != 'logs/dev' or CFG['system']['exp_tag'] != 'dev_test'
+            or root not in path.parents or (path/'errors.json').is_symlink()):
+        raise ValueError('Use a dedicated calibration directory under logs/dev')
+    return path
 
 
 def targets():
@@ -39,6 +49,7 @@ def camera_poses():
 
 
 def make_scene(folder):
+    folder = development_folder(folder)
     folder.mkdir(exist_ok=False, parents=True)
     xml = ET.fromstring(world(False, folder.resolve(), '608ZZ', suction=False))
     scene = xml.find('world')
@@ -127,16 +138,19 @@ def capture_view(node, folder, index):
         frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
 
     path = folder / f'view-{index}.png'
-    if path.exists() or not cv2.imwrite(str(path), frame):
+    meta = path.with_suffix('.json')
+    if (path.exists() or path.is_symlink() or meta.exists() or meta.is_symlink()
+            or not cv2.imwrite(str(path), frame)):
         raise RuntimeError(f'Cannot create {path}')
     info['sha256'] = sha256(path.read_bytes()).hexdigest()
-    path.with_suffix('.json').write_text(json.dumps(info, indent=2))
+    meta.write_text(json.dumps(info, indent=2))
     print('Captured', index, frame.shape, flush=True)
 
 
 def capture(folder):
     import rclpy
 
+    folder = development_folder(folder)
     rclpy.init()
     node = rclpy.create_node('calibration_target_recorder')
     try:
@@ -179,6 +193,7 @@ def measure_view(folder, index, reference_targets):
 
 
 def evaluate(folder):
+    folder = development_folder(folder)
     measurements = []
     report = {'passed': False, 'measurements': measurements}
     try:

@@ -32,7 +32,7 @@ def trial(folder):
         p = row['phase']
         if p == 'feed':
             i = row['idx']
-            steps = dict(name=f'포켓 {i}', before=picture(folder/f'inspect-{i}.png'),
+            steps = dict(name=f'포켓 {i}', feed=None, before=picture(folder/f'inspect-{i}.png'),
                          after=picture(folder/f'seated-{i}.png'))
             if 'batch' in row:
                 steps.update(name=f"{row['batch']+1}차 · 공급 {i+1}", target=row['target'],
@@ -45,7 +45,8 @@ def trial(folder):
         if p == 'route_verified':
             steps['retracted_mm'] = row['place_err_mm']
         if p == 'DONE':
-            steps['feed'] = row['step_ms']
+            # After reconnecting to a completed feed, the original start time is unknown.
+            steps.update(feed=row.get('step_ms'), recovered=row.get('recovered', False))
         if p == 'Jetson':
             steps['result'] = row['response']
         if p == 'RELEASE':
@@ -62,11 +63,15 @@ def trial(folder):
             steps['error'] = row['reason']
             steps['stage'] = row['during']
             steps['after'] = picture(folder/'failure.png')
+    feed_times = [s['feed'] for s in samples if s['feed'] is not None]
+    feed_missing = len(samples) - len(feed_times)
     if not samples:
         samples.append(dict(name='초기화', error=rows[-1].get('reason', '기록 부족')))
     total = rows[-1]['t_ms']
     return dict(label=folder.name, samples=samples, total=total, passed=rows[-1]['phase']=='PASS',
-                feed=sum(s.get('feed',0) for s in samples), arm=sum(s.get('arm',0) for s in samples),
+                feed=sum(feed_times) if feed_times else None,
+                feed_measured=len(feed_times), feed_missing=feed_missing,
+                arm=sum(s.get('arm',0) for s in samples),
                 jetson=sum(s.get('result',{}).get('step_ms',0) for s in samples),
                 transfer=picture(folder/'transferred.png'))
 
@@ -80,7 +85,20 @@ def inspection(file, debug_images=None):
     debug = None
     if debug_images and isinstance(stamp, int):
         debug = picture(debug_images/f'{stamp}.jpg')
+    other = data.get('alternate')
+    alternate = None
+    if other:
+        second = file.with_name('alternate.png')
+        if sha256(second.read_bytes()).hexdigest() != other['sha256']:
+            raise ValueError('Alternate source checksum mismatch')
+        alternate = dict(before=picture(second), after=picture(file.with_name('alternate-roi.png')),
+                         stamp=other['camera']['stamp_ns'], result=other['result'],
+                         scores=other.get('candidates', []), wait=other.get('frame_wait_ms'),
+                         inference=other.get('inference_and_geometry_ms'))
+    initial = other if data.get('recapture') == 'confirmed' else data
     return dict(name=file.parent.name, result=data['result'], before=picture(frame),
+                recapture=data.get('recapture'), alternate=alternate,
+                confirm=initial.get('confirm_candidates', []), confirm_ms=initial.get('confirm_ms'),
                 debug=debug, method=data.get('surface_method'), offset=data.get('pick_center_offset_mm'),
                 after=picture(file.with_name('roi.png')), advice=advice(data),
                 scores=data.get('candidates', []), timing=[data.get('frame_wait_ms'),

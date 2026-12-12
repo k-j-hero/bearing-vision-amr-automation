@@ -1,4 +1,6 @@
 """Independent pinhole scenes test camera intrinsics, both plane heights and failure modes."""
+from pathlib import Path
+from runpy import run_path
 from types import SimpleNamespace
 
 import cv2
@@ -8,6 +10,27 @@ import pytest
 from bearing_workcell.calibration import Calibration, CalibrationError
 from bearing_workcell.inspection import estimate
 from bearing_workcell.settings import BENCH
+
+
+def test_failed_replay_cannot_overwrite_unrelated_reports(tmp_path, monkeypatch):
+    evaluate = run_path(str(Path(__file__).resolve().parents[1] /
+                            'tools/check_calibration_scene.py'))['evaluate']
+    monkeypatch.chdir(tmp_path)
+    folder = Path('logs/dev/poses')
+    folder.mkdir(parents=True)
+    outside = Path('logs/exp')
+    outside.mkdir()
+    reference = outside/'errors.json'
+    reference.write_text('original')
+    (folder/'errors.json').symlink_to(reference.resolve())
+    for location in (folder, folder.parent, outside):
+        with pytest.raises(ValueError, match='logs/dev'):
+            evaluate(location)
+    assert reference.read_text() == 'original'
+    (folder/'errors.json').unlink()
+    with pytest.raises(FileNotFoundError):
+        evaluate(folder)
+    assert '"passed": false' in (folder/'errors.json').read_text()
 
 
 def synthetic_scene():

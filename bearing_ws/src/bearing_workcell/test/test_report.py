@@ -6,7 +6,32 @@ import cv2
 import numpy as np
 import pytest
 
-from bearing_workcell.report import inspection, trial
+from bearing_workcell.report import inspection, render, trial
+
+
+@pytest.mark.parametrize('durations,subtotal,measured,missing', [
+    ([None], None, 0, 1),
+    ([125, None, 75], 200, 2, 1),
+    ([0], 0, 1, 0),
+])
+def test_report_preserves_unmeasured_recovered_feed(tmp_path, durations, subtotal, measured, missing):
+    rows = []
+    for i, duration in enumerate(durations):
+        rows.append(dict(phase='feed', idx=i))
+        timing = dict(recovered=True) if duration is None else dict(step_ms=duration)
+        rows.append(dict(phase='DONE', idx=i, **timing))
+    rows.append(dict(phase='PASS', t_ms=1500))
+    (tmp_path/'telemetry.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in rows))
+    output = tmp_path/'report.html'
+    render([tmp_path], output)
+    payload = output.read_text().split('type="application/json">', 1)[1].split('</script>', 1)[0]
+    report, = json.loads(payload)['trials']
+    assert report['passed'] and report['total'] == 1500
+    assert [s['feed'] for s in report['samples']] == durations
+    assert [s['recovered'] for s in report['samples']] == [d is None for d in durations]
+    assert report['feed'] == subtotal
+    assert report['feed_measured'] == measured
+    assert report['feed_missing'] == missing
 
 
 @pytest.mark.parametrize('slot,pocket,label', [('NG_ZONE', -1, 'NG'), ('SLOT_B', 4, 'B5')])
@@ -39,3 +64,23 @@ def test_debug_pairing_requires_exact_gazebo_stamp(tmp_path):
     report = inspection(record, tmp_path)
     assert report['debug'].startswith('data:image/jpeg')
     assert report['before'].startswith('data:image/png')
+
+
+def test_recapture_report_preserves_original_and_checks_both_hashes(tmp_path):
+    for i, name in enumerate(('source.png', 'alternate.png')):
+        assert cv2.imwrite(str(tmp_path/name), np.full((10, 10, 3), i, np.uint8))
+    original = dict(camera=dict(stamp_ns=100), result=dict(verdict='NONE'),
+                    sha256=sha256((tmp_path/'alternate.png').read_bytes()).hexdigest(),
+                    confirm_candidates=[[0, .94]], confirm_ms=31)
+    data = dict(source_file='source.png', camera=dict(stamp_ns=200), recapture='confirmed',
+                sha256=sha256((tmp_path/'source.png').read_bytes()).hexdigest(),
+                result=dict(fail_code='NONE', verdict='OK'), alternate=original)
+    record = tmp_path/'inspection.json'
+    record.write_text(json.dumps(data))
+    sample = inspection(record)
+    assert sample['alternate']['stamp'] < sample['camera']['stamp_ns']
+    assert sample['alternate']['before'] != sample['before']
+    assert sample['confirm'] == [[0, .94]] and sample['confirm_ms'] == 31
+    (tmp_path/'alternate.png').write_bytes((tmp_path/'source.png').read_bytes())
+    with pytest.raises(ValueError, match='Alternate source checksum'):
+        inspection(record)
