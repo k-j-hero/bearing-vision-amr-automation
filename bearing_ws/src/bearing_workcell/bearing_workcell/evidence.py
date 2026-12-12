@@ -62,6 +62,17 @@ class Evidence:
                     raise OSError('Low disk space')
                 directory = self.root/str(details['received_ns'])
                 directory.mkdir()
+                alternate = details.pop('_alternate_pair', None)
+                if alternate is not None:
+                    frame, info = alternate
+                    payload = bytes(frame.data)
+                    (directory/'alternate.png').write_bytes(payload)
+                    other = details['alternate']
+                    other.update(camera=metadata(info), sha256=sha256(payload).hexdigest(),
+                                 source_file='alternate.png')
+                    crop = other.pop('roi', None)
+                    if crop is not None and not cv2.imwrite(str(directory/'alternate-roi.png'), crop):
+                        raise OSError('Could not write alternate ROI')
                 if pair is not None:
                     frame, info = pair
                     payload = bytes(frame.data)

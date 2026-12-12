@@ -17,7 +17,8 @@ from verify_mixed_hil import ORDERS, order_inputs
 from bearing_workcell.arm import joint_limits
 from bearing_workcell.hil_action import SERVER, part_height, stopped_belt_goal
 from bearing_workcell.hil_plan import urdf_digest, verify_solution
-from bearing_workcell.inspection import inspect
+from bearing_workcell.inspection import (INSPECT_TARGET_MS, confirm_weak_surface,
+                                         inspect, matching_exposures)
 from bearing_workcell.pick_action import PICK_PHASES
 from bearing_workcell.route_action import destination
 from bearing_workcell.settings import BENCH, CFG, OFFSETS, resolution
@@ -41,24 +42,55 @@ class RecordedScores:
         return {0: 'OK', 1: 'NG'}[kept[0]] if len(kept) == 1 else 'NONE'
 
 
-def inspect_original(path, obs, low, high, model):
-    data = json.loads(path.read_text())
-    check(data['mode'] == 'sim' and data['trigger'] is True and data['model_sha256'] == model
-          and str(data['received_ns']) == path.parent.name and 'error' not in data, 'Board provenance')
+def read_capture(path, data, low, high, filename):
     camera = SimpleNamespace(**data['camera'])
     check(low < camera.stamp_ns < high and camera.frame_id == 'camera_d435i_optical_frame'
           and (camera.width, camera.height) == resolution(False), 'Stale or wrong camera frame')
-    check(data['source_file'] == 'source.png', 'Expected native PNG')
-    raw = path.with_name('source.png').read_bytes()
+    check(data['source_file'] == filename, 'Expected native PNG')
+    raw = path.with_name(filename).read_bytes()
     check(raw.startswith(b'\x89PNG\r\n\x1a\n') and sha256(raw).hexdigest() == data['sha256'],
           'Board image format or checksum')
     image = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_UNCHANGED)
     check(image is not None and image.shape == (camera.height, camera.width, 3), 'Board image shape')
+    return image, camera
+
+
+def audit_recapture(path, data, low, final_trace):
+    original = data['alternate']
+    image, camera = read_capture(path, original, low, data['camera']['stamp_ns'], 'alternate.png')
+    check(all(v == data['camera'][k] for k, v in original['camera'].items() if k != 'stamp_ns')
+          and data['result']['verdict'] == 'OK', 'Recapture camera or verdict mismatch')
+    trace = {}
+    replay = RecordedScores(original)
+    first = inspect(image, camera, replay, trace)
+    replay.calls.append(original['confirm_candidates'])
+    check(first.fail_code == 'VIS_GLARE_FAIL' and first.verdict == 'NONE'
+          and first.part_type == original['result']['part_type']
+          and original['result']['fail_code'] == first.fail_code
+          and original['result']['verdict'] == first.verdict
+          and point(original['result']) == point(vars(first))
+          and confirm_weak_surface(trace, replay) and not replay.calls
+          and matching_exposures(trace, final_trace), 'Unconfirmed recapture')
+    check(np.array_equal(trace['roi'], cv2.imread(str(path.with_name('alternate-roi.png')),
+                                                  cv2.IMREAD_UNCHANGED)), 'Initial ROI mismatch')
+    for key in ('surface_method', 'hold_reason', 'surface_contrast', 'candidates',
+                'confirm_candidates', 'confirm_border_px'):
+        check(original[key] == trace[key], 'Initial surface replay mismatch: '+key)
+
+
+def inspect_original(path, obs, low, high, model):
+    data = json.loads(path.read_text())
+    check(data['mode'] == 'sim' and data['trigger'] is True and data['model_sha256'] == model
+          and str(data['received_ns']) == path.parent.name and 'error' not in data, 'Board provenance')
+    image, camera = read_capture(path, data, low, high, 'source.png')
     result = data['result']
     check(signature(result) == signature(obs) and 0 < obs['step_ms'] < TIME['inspect_service']
           and obs['fail_code'] == 'NONE', 'Board response or timeout')
     trace = {}
     measured = inspect(image, camera, RecordedScores(data), trace)
+    if 'recapture' in data or 'alternate' in data or path.with_name('alternate.png').exists():
+        check(data.get('recapture') == 'confirmed', 'Unexpected recapture state')
+        audit_recapture(path, data, low, trace)
     crop = trace['roi']
     geometry = data['geometry']
     check(data['calibration']['method'] == 'aruco_solvepnp'
@@ -164,6 +196,14 @@ def export_stops(directory, paths, cycles):
             prefix.with_suffix('.json').write_text(json.dumps(meta, indent=2)+'\n')
 
 
+def inspection_times(empty, cycles):
+    timings = [empty['step_ms']] + [r['response']['step_ms'] for r in cycles]
+    over = sum(t >= INSPECT_TARGET_MS for t in timings)
+    return dict(passed=over == 0, inspections_ge_500_ms=over,
+                median_inspect_ms=float(np.median(timings)),
+                p95_inspect_ms=float(np.percentile(timings, 95)), max_inspect_ms=max(timings))
+
+
 def audit(trial, board, weights, export=None):
     for folder in (trial, board):
         for name, installed in [('config.yaml', CFG), ('bench.yaml', BENCH)]:
@@ -237,12 +277,10 @@ def audit(trial, board, weights, export=None):
     check(next(events, None) is None and len(hosts) == 1 and all(hosts), 'Extra events or changed board')
     if export is not None:
         export_stops(export, paths[1:], cycles)
-    timings = [r['response']['step_ms'] for r in cycles]
-    return dict(passed=True, board=hosts.pop(), batches=n, inspections=len(paths), actions=len(seen),
+    return dict(**inspection_times(empty, cycles), board=hosts.pop(), batches=n,
+                inspections=len(paths), actions=len(seen),
                 loaded=6*n, rejects=n, marked=sum(r['marked'] for r in cycles),
-                total_ms=finish['t_ms'], median_inspect_ms=float(np.median(timings)),
-                p95_inspect_ms=float(np.percentile(timings, 95)), max_inspect_ms=max(timings),
-                inspections_ge_500_ms=sum(t >= 500 for t in timings),
+                total_ms=finish['t_ms'],
                 max_action_ms=max(r['action']['step_ms'] for r in cycles), max_fk_error_mm=max(errors),
                 placement_source='gazebo_ground_truth',
                 max_retention_error_mm=max(max(r['retention_mm'].values()) for r in cycles),
@@ -257,7 +295,9 @@ if __name__ == '__main__':
     parser.add_argument('--weights', type=Path, default=Path('logs/dev/models/sim-mark-v1.pt'))
     args = parser.parse_args()
     try:
-        print(json.dumps(audit(args.trial, args.board, args.weights, args.export_stops),
-                         indent=2, allow_nan=False))
+        report = audit(args.trial, args.board, args.weights, args.export_stops)
+        print(json.dumps(report, indent=2, allow_nan=False))
+        if not report['passed']:
+            raise SystemExit(1)
     except (KeyError, ValueError, TypeError, OSError, IndexError, cv2.error, yaml.YAMLError) as exc:
         parser.error(str(exc))

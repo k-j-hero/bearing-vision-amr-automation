@@ -58,3 +58,18 @@ def test_hil_profiles_reject_mislabeled_or_unsynchronized_frames():
     info.header = Header(frame_id='different')
     with pytest.raises(ValueError):
         hil_encoding(frame,info)
+    frame.header = info.header
+    with pytest.raises(ValueError):
+        hil_encoding(frame,info)
+
+
+@pytest.mark.parametrize('first,last', [(Image, CameraInfo), (CameraInfo, Image)])
+def test_fresh_capture_skips_a_pair_started_before_trigger(monkeypatch, first, last):
+    camera = Camera(Mock())
+    header = Header(stamp=Time(sec=1))
+    camera.receive(first(header=header))
+    next_header = Header(stamp=Time(sec=2))
+    arrivals = iter([last(header=header), Image(header=next_header), CameraInfo(header=next_header)])
+    monkeypatch.setattr(camera.condition, 'wait', lambda seconds: camera.receive(next(arrivals)))
+    image, info = camera.pair(fresh=True)
+    assert image.header == info.header == next_header

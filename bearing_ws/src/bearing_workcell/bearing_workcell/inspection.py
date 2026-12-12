@@ -10,6 +10,8 @@ from .overhead import marker_dictionary
 from .settings import BENCH, CFG, OFFSETS, VISION
 
 P = BENCH['inspection']
+# F-A09 performance target. The configured service timeout remains the hard limit.
+INSPECT_TARGET_MS = 500
 
 
 @dataclass
@@ -106,6 +108,22 @@ def surface_contrast(gray, band, outer_px, dummy, *, native=False, trace=None):
     return 'NONE' if anomalies.any() else 'OK'
 
 
+def _ring_mask(gray, glare):
+    # A bright sector can make Otsu separate white from steel instead of
+    # steel from the belt. Exclude highlights from the histogram only.
+    samples = gray[~glare] if glare.any() else gray
+    if not samples.size or samples.min() == samples.max():
+        return glare.astype(np.uint8)
+    threshold, _ = cv2.threshold(samples, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    return ((gray > threshold) | glare).astype(np.uint8)
+
+
+def _geometry_hold(ratio, trace):
+    if trace is not None:
+        trace['hold_reason'] = 'glare' if ratio > VISION['glare_threshold'] else 'geometry_uncertain'
+    return Inspection(glare_pixel_ratio=ratio, fail_code='VIS_GLARE_FAIL'), None
+
+
 def measure_ring(bgr, camera, trace=None):
     x, y, z = OFFSETS['conveyor_pick_zone']
     # A side silhouette spans both faces. Recover its centre on the midplane,
@@ -120,16 +138,9 @@ def measure_ring(bgr, camera, trace=None):
     roi = bgr[v-half:v+half, u-half:u+half]
     gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
     yy, xx = np.indices(gray.shape)
-    radius = np.hypot(xx-half, yy-half)/scale
-    region = radius <= max(d[1] for d in BENCH['bearings'].values())/2
     hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
     glare = (hsv[..., 2] >= P['saturated_value']) & (hsv[..., 1] <= P['max_saturation'])
-    ratio = float(glare[region].mean())
-    if ratio > VISION['glare_threshold']:
-        if trace is not None:
-            trace['hold_reason'] = 'glare'
-        return Inspection(glare_pixel_ratio=ratio, fail_code='VIS_GLARE_FAIL'), None
-    mask = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]
+    mask = _ring_mask(gray, glare)
     edges, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     for contour in sorted(edges, key=cv2.contourArea, reverse=True):
         if len(contour) < 5:
@@ -138,14 +149,22 @@ def measure_ring(bgr, camera, trace=None):
         if min(axes) < max(axes)*0.70:
             continue
         row, col = round(b), round(a)
-        if not (0 <= row < mask.shape[0] and 0 <= col < mask.shape[1]) or mask[row, col]:
+        if not (0 <= row < mask.shape[0] and 0 <= col < mask.shape[1]):
             continue
         od = min(axes)/scale
         spec = min(BENCH['bearings'], key=lambda k: abs(BENCH['bearings'][k][1]-od))
         inner, expected_od, height, _ = BENCH['bearings'][spec]
         if abs(od-expected_od) > P['diameter_tolerance_m']:
             continue
-        band = surface_band(np.hypot(xx-a, yy-b) / scale, inner, expected_od)
+        # The denominator is the whole OD disk at the fitted centre, even
+        # if glare covers the bore. Never use the launch-time part label.
+        radius = np.hypot(xx-a, yy-b) / scale
+        ratio = float(glare[radius <= expected_od/2].mean())
+        if trace is not None:
+            trace['glare_roi_diameter_mm'] = round(expected_od * 1000, 3)
+        if ratio > VISION['glare_threshold'] or mask[row, col]:
+            return _geometry_hold(ratio, trace)
+        band = surface_band(radius, inner, expected_od)
         if (spec == '608ZZ' and CFG['system']['mode'] in ('sim', 'mock')
                 and dummy_material(hsv, band, trace)):
             spec = 'DUMMY_608'
@@ -166,6 +185,14 @@ def measure_ring(bgr, camera, trace=None):
         # Align the classifier crop to the subpixel centre, never the nominal belt stop.
         centred = cv2.getRectSubPix(bgr, (half*2, half*2), tuple(map(float, px)))
         return Inspection(spec, 'NONE', ratio, float(px_m), float(py_m), z+height), centred
+    # Without a usable contour there is no reliable diameter. A coherent
+    # foreground patch in the stop zone is not evidence of an empty belt.
+    diameter_px = max(d[1] for d in BENCH['bearings'].values()) * scale
+    region = np.hypot(xx-half, yy-half) <= diameter_px/2
+    ratio = float(glare[region].mean())
+    if (ratio > VISION['glare_threshold']
+            or mark_component(region & (mask != 0), diameter_px, region.sum())):
+        return _geometry_hold(ratio, trace)
     return Inspection(glare_pixel_ratio=ratio), None
 
 
@@ -191,6 +218,41 @@ class SimulationModel:
         return 'NG' if accepted[0] == 1 else 'OK'
 
 
+def scaled_surface(part, roi):
+    scale = BENCH['bearings'][part][1] / BENCH['bearings']['608ZZ'][1]
+    border = round((1 - scale) * roi.shape[0] / 2)
+    crop = roi[border:-border, border:-border] if border else roi
+    return cv2.GaussianBlur(crop, (3, 3), 0.8), border
+
+
+def confirm_weak_surface(trace, classifier):
+    """Permit one new exposure, never a pick, on conflicting weak small-ring scores."""
+    scores = trace.get('candidates', [])
+    if (trace.get('hold_reason') != 'surface_uncertain'
+            or trace.get('surface_method') != 'sim_yolo'
+            or trace.get('surface_contrast') != 'OK'
+            or [label for label, _ in scores] != [1, 0]
+            or not 0 <= scores[1][1] < scores[0][1] < P['min_confidence']):
+        return False
+    crop, border = scaled_surface(trace['geometry']['part_type'], trace['roi'])
+    if not border:
+        return False
+    verdict = classifier.classify(crop)
+    trace.update(confirm_candidates=classifier.scores, confirm_border_px=border)
+    return verdict == 'OK'
+
+
+def matching_exposures(first, second):
+    """Compare native captures at the same stop within one pixel on the part plane."""
+    a, b = first['geometry'], second['geometry']
+    roi, other = first['roi'], second['roi']
+    if (other is None or roi.shape != other.shape or np.array_equal(roi, other)
+            or a['part_type'] != b['part_type'] or second.get('surface_contrast') != 'OK'):
+        return False
+    delta = np.array([a[k] - b[k] for k in ('pick_x_m', 'pick_y_m', 'pick_z_m')])
+    return bool(np.linalg.norm(delta) <= min(P['roi_m']/len(roi), BENCH['pick_tolerance_m']))
+
+
 def classify_surface(part, roi, classifier, native, trace):
     if part == 'DUMMY_608':
         # The steel-only model was never trained on flat yellow plastic.
@@ -211,10 +273,8 @@ def classify_surface(part, roi, classifier, native, trace):
         return 'NONE'
     # Give small rings the same sampling scale as the 608. Suppress jagged
     # simulation edges only after checking for a mark on the unfiltered image.
-    scale = BENCH['bearings'][part][1] / BENCH['bearings']['608ZZ'][1]
-    border = round((1 - scale) * roi.shape[0] / 2)
-    retry = roi[border:-border, border:-border] if border else roi
-    verdict = classifier.classify(cv2.GaussianBlur(retry, (3, 3), 0.8))
+    retry, border = scaled_surface(part, roi)
+    verdict = classifier.classify(retry)
     trace.update(surface_method='sim_yolo_resampled', initial_candidates=candidates,
                  candidates=classifier.scores, retry_border_px=border)
     return verdict

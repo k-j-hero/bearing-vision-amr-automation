@@ -12,7 +12,8 @@ from .settings import VISION, resolution, timeout
 
 def hil_encoding(frame, info):
     """Allow only the two measured HIL profiles. Check the bitstream as well as its ROS label."""
-    if frame.header != info.header or min(info.k[0], info.k[4]) <= 0:
+    if (frame.header != info.header or info.header.frame_id != 'camera_d435i_optical_frame'
+            or min(info.k[0], info.k[4]) <= 0):
         raise ValueError('HIL expects a synchronized frame and camera intrinsics')
     size = (info.width, info.height)
     prefix = bytes(frame.data[:8])
@@ -65,12 +66,15 @@ class Camera:
                 self.received += 1
                 self.condition.notify_all()
 
-    def pair(self, fresh=False):
+    def pair(self, fresh=False, *, deadline=None):
         """Read from a worker thread while the executor services subscriptions."""
-        deadline = monotonic() + self.timeout
+        started = monotonic()
+        limit = started + self.timeout
+        deadline = limit if deadline is None else min(deadline, limit)
         with self.condition:
             first = self.received + int(fresh)
             while (self.latest is None or self.received < first or
+                   (fresh and self.latest['first'] < started) or
                    monotonic() - self.latest['first'] > self.timeout):
                 remaining = deadline - monotonic()
                 if remaining <= 0:

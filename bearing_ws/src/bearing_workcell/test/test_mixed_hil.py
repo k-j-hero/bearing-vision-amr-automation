@@ -25,6 +25,15 @@ def measured(part='607ZZ', verdict='OK', error='NONE'):
                 pick_x_m=x+.0005, pick_y_m=y-.0004, pick_z_m=z+part_height(part))
 
 
+@pytest.mark.parametrize('empty,part,over', [(499, 499, 0), (500, 200, 1), (80, 500, 1), (700, 501, 2)])
+def test_inspection_audit_includes_empty_and_exact_limit(master, empty, part, over):
+    from audit_mixed_hil import inspection_times
+    result = inspection_times(dict(step_ms=empty), [dict(response=dict(step_ms=part))])
+    assert result['max_inspect_ms'] == max(empty, part)
+    assert result['inspections_ge_500_ms'] == over
+    assert result['passed'] is (over == 0)
+
+
 def test_feed_rejects_missing_stale_and_ambiguous_models():
     names = ['belt', 'ut_607ZZ_1', 'ut_606ZZ_0', 'ut_UNKNOWN_2']
     assert staged_part(names, 1) == ('ut_607ZZ_1', '607ZZ')

@@ -18,9 +18,10 @@ from sensor_msgs.msg import CompressedImage
 from bearing_interfaces.srv import InspectPart
 
 from .camera import Camera
-from .evidence import Evidence
+from .evidence import Evidence, metadata
 from .hil import spinning, usb_environment
-from .inspection import Inspection, SimulationModel, estimate, inspect
+from .inspection import (INSPECT_TARGET_MS, Inspection, SimulationModel, confirm_weak_surface, estimate,
+                         inspect, matching_exposures)
 from .settings import timeout
 
 
@@ -65,9 +66,48 @@ class InspectionWorker:
             details['frame_wait_ms'] = round((monotonic() - start) * 1000, 2)
             result = inspect(bgr, info, self.classifier, details)
             details['inference_and_geometry_ms'] = result.step_ms
+            limit = start + min((INSPECT_TARGET_MS - 1)/1000, timeout('inspect_service'))
+            began = monotonic()
+            if (result.fail_code == 'VIS_GLARE_FAIL' and camera.native_png
+                    and began < limit and confirm_weak_surface(details, self.classifier)):
+                details['confirm_ms'] = round((monotonic() - began)*1000, 2)
+                return self.recapture(camera, limit, result, pair, details)
         except Exception as exc:
             details['error'] = str(exc)
             result = Inspection(fail_code='COM_TIMEOUT')
+        return result, pair, details
+
+    def recapture(self, camera, limit, result, pair, details):
+        """A held part stays blocked unless a distinct fresh exposure also agrees."""
+        original = metadata(pair[1])
+        began = monotonic()
+        # Reserve the measured cost of the first inspection before waiting on USB.
+        frame_deadline = limit - details['inference_and_geometry_ms']/1000
+        if began >= frame_deadline:
+            details['recapture'] = 'insufficient_budget'
+            return result, pair, details
+        try:
+            new_pair = camera.pair(fresh=True, deadline=frame_deadline)
+            image, info = camera.decode(new_pair, frame_deadline)
+            wait = round((monotonic() - began)*1000, 2)
+            current = metadata(info)
+            newer = current.pop('stamp_ns') > original.pop('stamp_ns')
+            if not newer or current != original:
+                details['recapture'] = 'camera_mismatch'
+                return result, pair, details
+            fresh = dict(frame_wait_ms=wait)
+            candidate = inspect(image, info, self.classifier, fresh)
+            fresh['inference_and_geometry_ms'] = candidate.step_ms
+        except (TimeoutError, ValueError) as exc:
+            details.update(recapture='unavailable', recapture_error=str(exc))
+            return result, pair, details
+        if (candidate.verdict == 'OK' and candidate.fail_code == 'NONE'
+                and matching_exposures(details, fresh) and monotonic() < limit):
+            details.update(result=asdict(result))
+            fresh.update(recapture='confirmed', alternate=details, _alternate_pair=pair)
+            return candidate, new_pair, fresh
+        fresh.update(result=asdict(candidate))
+        details.update(recapture='unconfirmed', alternate=fresh, _alternate_pair=new_pair)
         return result, pair, details
 
     def run(self, camera, start):
