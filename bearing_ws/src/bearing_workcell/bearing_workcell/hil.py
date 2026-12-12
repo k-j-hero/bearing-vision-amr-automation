@@ -13,7 +13,7 @@ import cv2
 
 import rclpy
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor, SingleThreadedExecutor
-from rclpy.qos import QoSProfile, qos_profile_sensor_data
+from rclpy.qos import qos_profile_sensor_data
 from rclpy.serialization import deserialize_message, serialize_message
 from sensor_msgs.msg import CameraInfo, CompressedImage
 
@@ -118,7 +118,7 @@ def relay(native=False):
     receiver.close()
     rclpy.init()
     node = rclpy.create_node('part_a_camera_tap')
-    camera = Camera(node, image_qos=QoSProfile(depth=2)) if native else Camera(node, compressed=True)
+    camera = Camera(node, compressed=not native)
     encoding = 'png' if native else 'jpeg'
     try:
         with spinning(node):

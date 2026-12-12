@@ -9,7 +9,6 @@ import numpy as np
 from pymodbus.client import ModbusTcpClient
 from pymodbus.exceptions import ModbusException
 import rclpy
-from rclpy.qos import QoSProfile, qos_profile_sensor_data
 from rclpy.executors import MultiThreadedExecutor
 
 from .overhead import marker_dictionary, project
@@ -113,8 +112,7 @@ def measure_ring(bgr, info, part):
 
 def check(node, args):
     arm = SO101(node)
-    qos = QoSProfile(depth=2) if args.diagnostic_reliable else qos_profile_sensor_data
-    camera = Camera(node, compressed=not args.raw, image_qos=qos)
+    camera = Camera(node, compressed=not args.raw)
     executor = MultiThreadedExecutor(num_threads=3)
     executor.add_node(node)
     thread = Thread(target=spin, args=(executor,), daemon=True)
@@ -167,13 +165,10 @@ def main():
     local_only()
     parser = argparse.ArgumentParser()
     parser.add_argument('--raw', action='store_true', help='match hil:=false')
-    parser.add_argument("--diagnostic-reliable", action="store_true", help="local raw diagnostics only")
     parser.add_argument('--part', choices=list(BENCH['bearings']), default='608ZZ')
     parser.add_argument('--cycles', type=int, default=1)
     parser.add_argument('--save', action='store_true')
     args = parser.parse_args()
-    if args.diagnostic_reliable and not args.raw:
-        parser.error("use --diagnostic-reliable only with --raw")
     if args.cycles < 1:
         parser.error('--cycles must be positive')
     rclpy.init()

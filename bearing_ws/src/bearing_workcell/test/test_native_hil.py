@@ -73,3 +73,19 @@ def test_fresh_capture_skips_a_pair_started_before_trigger(monkeypatch, first, l
     monkeypatch.setattr(camera.condition, 'wait', lambda seconds: camera.receive(next(arrivals)))
     image, info = camera.pair(fresh=True)
     assert image.header == info.header == next_header
+
+
+@pytest.mark.parametrize('compressed,native', [(False, False), (True, False), (True, True)])
+def test_image_and_intrinsics_use_team_sensor_qos(compressed, native):
+    from rclpy.qos import DurabilityPolicy, ReliabilityPolicy, qos_profile_sensor_data
+
+    node = Mock()
+    Camera(node, compressed=compressed, native_png=native)
+    image, info = node.create_subscription.call_args_list
+    assert image.args[0] is (CompressedImage if compressed else Image)
+    assert info.args[0] is CameraInfo
+    for subscription in (image, info):
+        qos = subscription.args[3]
+        assert qos.reliability == ReliabilityPolicy.BEST_EFFORT
+        assert qos.durability == DurabilityPolicy.VOLATILE
+        assert qos.depth == qos_profile_sensor_data.depth

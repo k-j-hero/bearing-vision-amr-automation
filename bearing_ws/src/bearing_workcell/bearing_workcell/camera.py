@@ -25,7 +25,7 @@ def hil_encoding(frame, info):
 
 
 class Camera:
-    def __init__(self, node, compressed=False, *, image_qos=qos_profile_sensor_data, native_png=False):
+    def __init__(self, node, compressed=False, *, native_png=False):
         if native_png and not compressed:
             raise ValueError("Native PNG requires the compressed image topic")
         self.native_png = native_png
@@ -42,9 +42,9 @@ class Camera:
         if compressed:
             topic += '/compressed'
         node.create_subscription(CompressedImage if compressed else Image, topic,
-                                 self.receive, image_qos)
+                                 self.receive, qos_profile_sensor_data)
         node.create_subscription(CameraInfo, '/camera/color/camera_info',
-                                 self.receive, image_qos)
+                                 self.receive, qos_profile_sensor_data)
 
     def receive(self, msg):
         stamp = msg.header.stamp

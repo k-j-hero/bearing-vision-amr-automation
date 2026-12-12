@@ -16,7 +16,6 @@ from gazebo_model_attachment_plugin_msgs.srv import Attach, Detach
 from pymodbus.client import ModbusTcpClient
 import rclpy
 from rclpy.callback_groups import ReentrantCallbackGroup
-from rclpy.qos import QoSProfile
 
 from .arm import SO101
 from .evidence import new_run, metadata, dump
@@ -55,7 +54,7 @@ class Trial:
         self.stage = 'startup'
         print('Trial evidence', self.trace, flush=True)
         self.arm = self.arm_adapter(node)
-        self.camera = Camera(node, image_qos=QoSProfile(depth=2)) if native else Camera(node, compressed=True)
+        self.camera = Camera(node, compressed=not native)
         group = ReentrantCallbackGroup()
         self.calls = {srv: node.create_client(srv, '/gazebo/'+key, callback_group=group)
                       for srv, key in [(GetEntityState, 'get_entity_state'), (SetEntityState, 'set_entity_state'),
