@@ -1,0 +1,263 @@
+"""Audit recorded HIL scores and geometry. Optionally copy inputs for fresh GPU replay."""
+import argparse
+from hashlib import sha256
+import json
+from math import dist, isclose
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import UUID
+
+import cv2
+import numpy as np
+import yaml
+
+from audit_jetson_trial import point, signature
+from audit_trial import check
+from verify_mixed_hil import ORDERS, order_inputs
+from bearing_workcell.arm import joint_limits
+from bearing_workcell.hil_action import SERVER, part_height, stopped_belt_goal
+from bearing_workcell.hil_plan import urdf_digest, verify_solution
+from bearing_workcell.inspection import inspect
+from bearing_workcell.pick_action import PICK_PHASES
+from bearing_workcell.route_action import destination
+from bearing_workcell.settings import BENCH, CFG, OFFSETS, resolution
+
+
+H = BENCH['handoff']
+TOL_MM = H['part_tolerance_m'] * 1000
+TIME = CFG['timeouts_ms']
+
+
+class RecordedScores:
+    """Feed recorded YOLO outputs to the same contrast, threshold and retry logic."""
+    def __init__(self, data):
+        self.calls = [data[k] for k in ('initial_candidates', 'candidates') if k in data]
+
+    def classify(self, roi):
+        check(self.calls, 'Missing model output')
+        self.scores = self.calls.pop(0)
+        check(all(c in (0, 1) and 0 <= s <= 1 for c, s in self.scores), 'Invalid model output')
+        kept = [c for c, s in self.scores if s >= BENCH['inspection']['min_confidence']]
+        return {0: 'OK', 1: 'NG'}[kept[0]] if len(kept) == 1 else 'NONE'
+
+
+def inspect_original(path, obs, low, high, model):
+    data = json.loads(path.read_text())
+    check(data['mode'] == 'sim' and data['trigger'] is True and data['model_sha256'] == model
+          and str(data['received_ns']) == path.parent.name and 'error' not in data, 'Board provenance')
+    camera = SimpleNamespace(**data['camera'])
+    check(low < camera.stamp_ns < high and camera.frame_id == 'camera_d435i_optical_frame'
+          and (camera.width, camera.height) == resolution(False), 'Stale or wrong camera frame')
+    check(data['source_file'] == 'source.png', 'Expected native PNG')
+    raw = path.with_name('source.png').read_bytes()
+    check(raw.startswith(b'\x89PNG\r\n\x1a\n') and sha256(raw).hexdigest() == data['sha256'],
+          'Board image format or checksum')
+    image = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_UNCHANGED)
+    check(image is not None and image.shape == (camera.height, camera.width, 3), 'Board image shape')
+    result = data['result']
+    check(signature(result) == signature(obs) and 0 < obs['step_ms'] < TIME['inspect_service']
+          and obs['fail_code'] == 'NONE', 'Board response or timeout')
+    trace = {}
+    measured = inspect(image, camera, RecordedScores(data), trace)
+    crop = trace['roi']
+    geometry = data['geometry']
+    check(data['calibration']['method'] == 'aruco_solvepnp'
+          and measured.fail_code == geometry['fail_code'] == 'NONE'
+          and measured.part_type == geometry['part_type'] == obs['part_type']
+          and measured.verdict == obs['verdict']
+          and all(dist(point(vars(measured)), point(row)) < 1e-7
+                  and abs(measured.glare_pixel_ratio-row['glare_pixel_ratio']) < 1e-7
+                  for row in (geometry, result)), 'Source measurement mismatch')
+    roi_path = path.with_name('roi.png')
+    if obs['part_type'] == 'UNKNOWN':
+        check(crop is None and not roi_path.exists() and not data.get('candidates')
+              and obs['verdict'] == 'NONE', 'Expected empty belt')
+        return
+    check(crop is not None and np.array_equal(crop, cv2.imread(str(roi_path), cv2.IMREAD_UNCHANGED)),
+          'Board colour ROI differs from replay')
+    for key in ('surface_method', 'surface_contrast', 'candidates', 'initial_candidates',
+                'retry_border_px', 'local_contrast_mark'):
+        check(data.get(key) == trace.get(key), 'Surface replay mismatch: '+key)
+
+
+def verify_plan(plan, goal, dst, urdf, limits):
+    check(plan['arch'] == 'aarch64' and 'Jetson' in plan['device'] and plan['urdf_sha256'] == urdf
+          and 0 < plan['solve_ms'] <= plan['roundtrip_ms'] < TIME['pick_place_action'], 'Jetson planner')
+    x, y, top = point(vars(goal))
+    z = top - part_height(goal.part_type)/2
+    u, v, floor = dst
+    low, high, safe = floor + H['drop_clearance_m'], H['lift_pose_m'], H['pre_place_m']
+    opened, grip = H['open_rad'], H['hold_rad']
+    targets = [(x, y, high, opened), (x, y, z, opened), (x, y, z, grip), (x, y, high, grip),
+               (u, v, safe, grip), (u, v, low, grip), (u, v, low, opened), (u, v, safe, opened)]
+    check(np.shape(plan['targets_m_rad']) == (8, 4)
+          and np.allclose(plan['targets_m_rad'], targets, atol=1e-7, rtol=0), 'Wrong plan targets')
+    worst = verify_solution(targets, plan['commands_rad'], limits)
+    check(isclose(worst, plan['max_fk_error_mm'], abs_tol=1e-6), 'FK residual mismatch')
+    return worst
+
+
+def verify_action(take, row, body, seen, urdf, limits):
+    idx, slot, obs = row['pocket'], row['slot'], row['response']
+    start = take('JetsonActionGoal', idx=idx, server=SERVER)
+    token, goal = start['goal_uuid'], SimpleNamespace(**start['goal'])
+    check(isinstance(token, str) and UUID(hex=token).hex == token and token not in seen,
+          'Invalid or duplicate goal UUID')
+    seen.add(token)
+    check(stopped_belt_goal(goal) and goal.part_type == obs['part_type'] and goal.verdict == obs['verdict']
+          and goal.target_slot == slot and goal.pocket_idx == idx and point(vars(goal)) == point(obs),
+          'Unexpected Jetson action goal')
+    dst = destination(goal)
+    take('route', part=body, part_type=goal.part_type, slot=slot, idx=idx, verdict=goal.verdict)
+    plan = take('JetsonPlan', idx=idx, host=start['host'])
+    error = verify_plan(plan, goal, dst, urdf, limits)
+    approach = take('APPROACH_PICK', idx=idx, detected_m=point(obs))
+    check(dist(dst, approach['target_m']) < 1e-7, 'Wrong placement target')
+    take('joint_request', joint='pick_joint', service='Attach')
+    take('joint_complete', joint='pick_joint')
+    table = OFFSETS['table_height_abs']
+    lifted = take('GRASP', idx=idx)['lifted_world_m']
+    moved = take('MOVE_PLACE', idx=idx)['actual_world_m']
+    check(lifted[2] >= table + goal.pick_z_m - part_height(goal.part_type)/2 + .008
+          and dist(moved[:2], dst[:2])*1000 <= TOL_MM, 'Lift or transfer mismatch')
+    take('joint_request', joint='pick_joint', service='Detach')
+    take('joint_complete', joint='pick_joint')
+    release = take('RELEASE', idx=idx)
+    clear = take('RETRACT_CLEAR', idx=idx)
+    # RELEASE reads the centre and then samples the model again while it settles.
+    settled, = release['parts_world_m']
+    check(dist(settled, dst + [0, 0, table])*1000 <= TOL_MM
+          and 0 <= release['centre_err_mm'] <= TOL_MM and len(clear['joints_rad']) == 6
+          and np.allclose(clear['joints_rad'], BENCH['park_rad'], atol=BENCH['joint_tolerance_rad'], rtol=0),
+          'Release or parking error')
+    measured = take('route_verified', source='gazebo_ground_truth', part=body)
+    offset = dist(dst, measured['measured_m'])*1000
+    check(dist(dst, measured['target_m']) < 1e-7 and offset <= TOL_MM
+          and isclose(offset, measured['place_err_mm'], abs_tol=1e-6), 'Gazebo placement mismatch')
+    result = take('PickPlace', idx=idx, goal_uuid=token, host=plan['host'], server=SERVER,
+                  feedback=list(PICK_PHASES), status=4, fail_code='NONE')
+    check(result['success'] is True and result['place_err_mm'] == float(np.float32(measured['place_err_mm']))
+          and 0 < release['step_ms'] <= result['step_ms'] < TIME['pick_place_action']
+          and {k: v for k, v in result.items() if k not in ('phase', 't_ms', 'joints_rad')} == row['action'],
+          'Action did not match recorded result or timeout')
+    return error, plan['host']
+
+
+def export_stops(directory, paths, cycles):
+    """Choose the first three accepted feeds per size in time order, without score filtering."""
+    check(directory.resolve().is_relative_to(Path('logs/dev').resolve()), 'Use a new logs/dev folder')
+    chosen = {part: [] for part in ORDERS}
+    for path, row in zip(paths, cycles, strict=True):
+        if row['pocket'] >= 0 and len(chosen[row['part']]) < 3:
+            chosen[row['part']].append(path)
+    check(all(len(group) == 3 for group in chosen.values()), 'Need complete batches for all four sizes')
+    directory.mkdir(parents=True, exist_ok=False)
+    for i, part in enumerate(ORDERS):
+        for j, path in enumerate(chosen[part]):
+            record = json.loads(path.read_text())
+            raw = path.with_name('source.png').read_bytes()
+            check(sha256(raw).hexdigest() == record['sha256'], 'Source changed during copy')
+            prefix = directory / f'stop-{3*i+j}'
+            prefix.with_suffix('.png').write_bytes(raw)
+            meta = dict(record['camera'], spec=part, mark=False, sha256=record['sha256'],
+                        source_received_ns=record['received_ns'])
+            prefix.with_suffix('.json').write_text(json.dumps(meta, indent=2)+'\n')
+
+
+def audit(trial, board, weights, export=None):
+    for folder in (trial, board):
+        for name, installed in [('config.yaml', CFG), ('bench.yaml', BENCH)]:
+            check(yaml.safe_load((folder/name).read_text()) == installed, f'Config mismatch: {folder/name}')
+    model = sha256(weights.read_bytes()).hexdigest()
+    manifest = weights.with_name('SHA256SUMS').read_text().splitlines()
+    check(any(line.split() == [model, weights.name] for line in manifest), 'Unknown model hash')
+    report = json.loads((trial/'mixed.json').read_text())
+    n, cycles = report['batches'], report['cycles']
+    check(CFG['system']['mode'] == 'sim' and CFG['system']['tray_capacity'] == 6
+          and report['passed'] is True and n > 0 and len(cycles) == 7*n, 'Incomplete mixed trial')
+    paths = sorted(board.glob('*/inspection.json'), key=lambda p: int(p.parent.name))
+    check(len(paths) == len(cycles)+1, 'Expected one board inspection per cycle and one empty check')
+    rows = [json.loads(line) for line in (trial/'telemetry.jsonl').read_text().splitlines()]
+    check(all(a['t_ms'] <= b['t_ms'] for a, b in zip(rows, rows[1:])), 'Non-monotonic telemetry')
+    events = iter(rows)
+
+    def take(phase, **fields):
+        event = next(events, {})
+        check(event.get('phase') == phase and all(event[k] == v for k, v in fields.items()),
+              f'Expected {phase} {fields} at {event.get("t_ms")} ms')
+        return event
+
+    def capture(phase):
+        camera = take(phase)['camera']
+        image = cv2.imread(str(trial/(phase+'.png')), cv2.IMREAD_UNCHANGED)
+        check(image is not None and image.shape == (camera['height'], camera['width'], 3)
+              and (camera['width'], camera['height']) == resolution(False)
+              and camera['frame_id'] == 'camera_d435i_optical_frame', 'Local capture '+phase)
+        return camera['stamp_ns']
+
+    urdf, limits = urdf_digest(), joint_limits()
+    seen, hosts, errors = set(), set(), []
+    previous = capture('empty')
+    empty = take('Jetson', idx=-1)['response']
+    check(empty['part_type'] == 'UNKNOWN', 'Expected empty belt before starting')
+    loaded = []
+    for i, row in enumerate(cycles):
+        batch, position = divmod(i, 7)
+        target, slot, idx, part, marked = list(order_inputs(batch))[position]
+        route = 'NG_ZONE' if idx == -1 else slot
+        obs = row['response']
+        check((row['serial'], row['batch'], row['target'], row['part'], row['slot'], row['pocket'])
+              == (i, batch, target, part, route, idx) and row['marked'] is marked
+              and obs['part_type'] == part and obs['verdict'] == ('NG' if marked else 'OK'),
+              f'Wrong input, verdict or routing at cycle {i}')
+        take('feed', idx=i, batch=batch, part=part, target=target, marked=marked)
+        take('DONE', idx=i, step_ms=row['feed_ms'])
+        check(0 < row['feed_ms'] < TIME['conveyor_step'], 'Conveyor timeout')
+        low = capture(f'inspect-{i}')
+        check(previous < low, 'Stale local camera frame')
+        if i == 0:
+            inspect_original(paths[0], empty, previous, low, model)
+        take('Jetson', idx=i, response=obs)
+        body = f'ut_{part}_{i}'
+        error, host = verify_action(take, row, body, seen, urdf, limits)
+        errors.append(error)
+        hosts.add(host)
+        previous = capture(f'seated-{i}')
+        inspect_original(paths[i+1], obs, low, previous, model)
+        loaded.append(body)
+        offsets = row['retention_mm']
+        check(set(offsets) == set(loaded) and all(0 <= v <= TOL_MM for v in offsets.values()),
+              f'Missing or displaced part at cycle {i}')
+        if idx == 5:
+            take('fixture_full', batch=batch, slot=slot, parts=loaded)
+        if idx == -1 or (idx == 5 and batch+1 < n):
+            take('fixture_unload', removed=loaded)
+            loaded = []
+    finish = take('PASS')
+    check(next(events, None) is None and len(hosts) == 1 and all(hosts), 'Extra events or changed board')
+    if export is not None:
+        export_stops(export, paths[1:], cycles)
+    timings = [r['response']['step_ms'] for r in cycles]
+    return dict(passed=True, board=hosts.pop(), batches=n, inspections=len(paths), actions=len(seen),
+                loaded=6*n, rejects=n, marked=sum(r['marked'] for r in cycles),
+                total_ms=finish['t_ms'], median_inspect_ms=float(np.median(timings)),
+                p95_inspect_ms=float(np.percentile(timings, 95)), max_inspect_ms=max(timings),
+                inspections_ge_500_ms=sum(t >= 500 for t in timings),
+                max_action_ms=max(r['action']['step_ms'] for r in cycles), max_fk_error_mm=max(errors),
+                placement_source='gazebo_ground_truth',
+                max_retention_error_mm=max(max(r['retention_mm'].values()) for r in cycles),
+                model_sha256=model, urdf_sha256=urdf)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('trial', type=Path)
+    parser.add_argument('board', type=Path, help='One copied Jetson inspect-* directory')
+    parser.add_argument('--export-stops', type=Path, help='Optional new logs/dev folder for --thin-marks')
+    parser.add_argument('--weights', type=Path, default=Path('logs/dev/models/sim-mark-v1.pt'))
+    args = parser.parse_args()
+    try:
+        print(json.dumps(audit(args.trial, args.board, args.weights, args.export_stops),
+                         indent=2, allow_nan=False))
+    except (KeyError, ValueError, TypeError, OSError, IndexError, cv2.error, yaml.YAMLError) as exc:
+        parser.error(str(exc))
