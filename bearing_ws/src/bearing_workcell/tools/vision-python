@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Training uses the laptop's GPU Python, isolated from ROS Python packages.
+set -e
+root="$(cd -- "$(dirname -- "$0")/../../../.." && pwd -P)"
+source "$root/bearing_ws/src/bearing_workcell/tools/gpu.bash"
+unset PYTHONNOUSERSITE VIRTUAL_ENV
+export PYTHONPATH="$root/.vscode/part-a-training"
+export YOLO_OFFLINE=true YOLO_AUTOINSTALL=false YOLO_CONFIG_DIR="$root/logs/dev/ultra"
+exec /usr/bin/python3 "$@"

@@ -1,0 +1,239 @@
+"""Inspection of the simulated stop station only. Real acceptance is deliberately disabled."""
+from dataclasses import dataclass
+from time import monotonic
+
+import cv2
+import numpy as np
+
+from .calibration import Calibration, CalibrationError
+from .overhead import marker_dictionary
+from .settings import BENCH, CFG, OFFSETS, VISION
+
+P = BENCH['inspection']
+
+
+@dataclass
+class Inspection:
+    part_type: str = 'UNKNOWN'
+    verdict: str = 'NONE'
+    glare_pixel_ratio: float = 0.
+    pick_x_m: float = 0.
+    pick_y_m: float = 0.
+    pick_z_m: float = 0.
+    step_ms: int = 0
+    fail_code: str = 'NONE'
+
+
+def marker_center(bgr):
+    dictionary = marker_dictionary()
+    if hasattr(cv2.aruco, 'ArucoDetector'):
+        corners, ids, _ = cv2.aruco.ArucoDetector(dictionary).detectMarkers(bgr)
+    else:
+        corners, ids, _ = cv2.aruco.detectMarkers(bgr, dictionary)
+    selected = [] if ids is None else np.flatnonzero(ids.flatten() == BENCH['marker_id'])
+    return None if len(selected) != 1 else corners[selected[0]][0].mean(axis=0)
+
+
+def estimate(bgr, info, trace=None):
+    """Measure the visible ring independently of the part selected in the launch file."""
+    try:
+        camera = Calibration.from_frame(bgr, info)
+        if trace is not None:
+            trace['calibration'] = dict(method='aruco_solvepnp', marker_rms_px=camera.rms_px,
+                                        camera_xyz_m=camera.origin.tolist())
+        return measure_ring(bgr, camera, trace)
+    except CalibrationError as error:
+        if trace is not None:
+            trace['calibration_error'] = str(error)
+        return Inspection(fail_code='CAL_MARKER_MISS'), None
+
+
+def surface_band(radius_m, inner, outer):
+    """Use the middle half of the material, clear of the bore and outer rim."""
+    margin = (outer - inner) / 8
+    return (radius_m >= inner / 2 + margin) & (radius_m <= outer / 2 - margin)
+
+
+def dummy_material(hsv, band, trace):
+    """Recognise the simulated printed ring, whose diameter equals the steel 608."""
+    pixels = hsv[band]
+    if len(pixels) == 0:
+        return False
+    # geometry.add_bearing renders the dummy as warm yellow and steel as cool grey.
+    hue, saturation, value = pixels.T
+    yellow = (hue >= 18) & (hue <= 38) & (saturation >= 40) & (value >= 30)
+    coverage = float(yellow.mean())
+    if trace is not None:
+        trace['dummy_colour_fraction'] = coverage
+    return coverage >= 0.6
+
+
+def mark_component(mask, outer_px, pixels):
+    """Reject isolated pixels and tiny flecks even when their contrast is high."""
+    if not mask.any():
+        return False
+    count, _, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8))
+    for i in range(1, count):
+        width, height, area = stats[i, 2:5]
+        if max(width, height) >= outer_px * 0.2 and area >= pixels * 0.01:
+            return True
+    return False
+
+
+def surface_contrast(gray, band, outer_px, dummy, *, native=False, trace=None):
+    """Look for connected, high-contrast marks before subpixel centring or resizing."""
+    values = gray[band]
+    if not len(values):
+        return 'NONE'
+    if dummy:
+        low = high = float(np.median(values))
+    else:
+        # The steel rim and shield have different normal intensities.
+        low, high = np.percentile(values, [10, 90])
+    anomalies = band & ((gray < 0.8*low) | (gray > 1.2*high))
+    if mark_component(anomalies, outer_px, len(values)):
+        return 'NG'
+    if native and CFG['system']['mode'] in ('sim', 'mock'):
+        # A narrow mark must stand out against both the material's bright
+        # surfaces and its neighbours. A uniformly bright rim alone is normal.
+        local = cv2.medianBlur(gray, 3)
+        thin = band & (gray > 1.1*high) & (gray > 1.1*local)
+        if mark_component(thin, outer_px, len(values)):
+            if trace is not None:
+                trace['local_contrast_mark'] = True
+            return 'NG'
+    # Isolated anomalous pixels are insufficient to approve an uncertain surface.
+    return 'NONE' if anomalies.any() else 'OK'
+
+
+def measure_ring(bgr, camera, trace=None):
+    x, y, z = OFFSETS['conveyor_pick_zone']
+    # A side silhouette spans both faces. Recover its centre on the midplane,
+    # then translate vertically to return the top-face pick datum.
+    estimate_z = z + VISION['bearing_height_m']/2
+    scale = camera.scale_at((x, y, estimate_z))
+    origin = camera.project((x, y, estimate_z))
+    u, v = np.rint(origin).astype(int)
+    half = round(P['roi_m'] * scale / 2)
+    if min(u, v, bgr.shape[1]-u, bgr.shape[0]-v) < half:
+        return Inspection(fail_code='CAL_MARKER_MISS'), None
+    roi = bgr[v-half:v+half, u-half:u+half]
+    gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+    yy, xx = np.indices(gray.shape)
+    radius = np.hypot(xx-half, yy-half)/scale
+    region = radius <= max(d[1] for d in BENCH['bearings'].values())/2
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+    glare = (hsv[..., 2] >= P['saturated_value']) & (hsv[..., 1] <= P['max_saturation'])
+    ratio = float(glare[region].mean())
+    if ratio > VISION['glare_threshold']:
+        if trace is not None:
+            trace['hold_reason'] = 'glare'
+        return Inspection(glare_pixel_ratio=ratio, fail_code='VIS_GLARE_FAIL'), None
+    mask = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]
+    edges, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    for contour in sorted(edges, key=cv2.contourArea, reverse=True):
+        if len(contour) < 5:
+            continue
+        (a, b), axes, _ = cv2.fitEllipse(contour)
+        if min(axes) < max(axes)*0.70:
+            continue
+        row, col = round(b), round(a)
+        if not (0 <= row < mask.shape[0] and 0 <= col < mask.shape[1]) or mask[row, col]:
+            continue
+        od = min(axes)/scale
+        spec = min(BENCH['bearings'], key=lambda k: abs(BENCH['bearings'][k][1]-od))
+        inner, expected_od, height, _ = BENCH['bearings'][spec]
+        if abs(od-expected_od) > P['diameter_tolerance_m']:
+            continue
+        band = surface_band(np.hypot(xx-a, yy-b) / scale, inner, expected_od)
+        if (spec == '608ZZ' and CFG['system']['mode'] in ('sim', 'mock')
+                and dummy_material(hsv, band, trace)):
+            spec = 'DUMMY_608'
+        px = np.array([a+u-half, b+v-half])
+        measured_xyz = camera.intersect(px, z+height/2)
+        px_m, py_m = measured_xyz[:2]
+        center_error = float(np.hypot(px_m-x, py_m-y))
+        if trace is not None:
+            trace['pick_center_offset_mm'] = round(1000 * center_error, 3)
+        if center_error > BENCH['pick_tolerance_m']:
+            if trace is not None:
+                trace['hold_reason'] = 'pick_center_outside_tolerance'
+            return Inspection(part_type=spec, glare_pixel_ratio=ratio, fail_code='VIS_GLARE_FAIL'), None
+        if trace is not None:
+            native = bgr.shape[:2] == (VISION['image_height'], VISION['image_width'])
+            trace['surface_contrast'] = surface_contrast(
+                gray, band, expected_od*scale, spec == 'DUMMY_608', native=native, trace=trace)
+        # Align the classifier crop to the subpixel centre, never the nominal belt stop.
+        centred = cv2.getRectSubPix(bgr, (half*2, half*2), tuple(map(float, px)))
+        return Inspection(spec, 'NONE', ratio, float(px_m), float(py_m), z+height), centred
+    return Inspection(glare_pixel_ratio=ratio), None
+
+
+class SimulationModel:
+    """Only a known, locally trained synthetic model may issue bench verdicts."""
+    def __init__(self, path):
+        from ultralytics import YOLO
+        self.model = YOLO(str(path), task='detect')
+        if self.model.names != {0: 'sim_ring', 1: 'sim_visible_mark'}:
+            raise ValueError('Wrong model labels for the simulated inspection')
+        self.scores = []
+        self.classify(np.zeros((44, 44, 3), dtype=np.uint8))
+
+    def classify(self, roi):
+        size = P['model_pixels']
+        image = cv2.resize(roi, (size, size))
+        pred = self.model.predict(image, imgsz=size, device=0, verbose=False,
+                                  conf=min(0.05, P['min_confidence']))[0]
+        self.scores = [(int(box.cls.item()), float(box.conf.item())) for box in pred.boxes]
+        accepted = [c for c, score in self.scores if score >= P['min_confidence']]
+        if len(accepted) != 1:
+            return 'NONE'
+        return 'NG' if accepted[0] == 1 else 'OK'
+
+
+def classify_surface(part, roi, classifier, native, trace):
+    if part == 'DUMMY_608':
+        # The steel-only model was never trained on flat yellow plastic.
+        trace.update(surface_method='sim_dummy_contrast', candidates=[])
+        return trace['surface_contrast']
+    verdict = classifier.classify(roi)
+    trace.update(surface_method='sim_yolo', candidates=classifier.scores)
+    if not native or verdict == 'NG':
+        return verdict
+    if trace['surface_contrast'] == 'NG':
+        trace['surface_method'] = 'sim_yolo_and_contrast'
+        return 'NG'
+    if verdict != 'NONE' or trace['surface_contrast'] != 'OK':
+        return verdict
+    candidates = classifier.scores
+    if (not candidates or candidates[0][0] != 0
+            or any(score >= P['min_confidence'] for _, score in candidates)):
+        return 'NONE'
+    # Give small rings the same sampling scale as the 608. Suppress jagged
+    # simulation edges only after checking for a mark on the unfiltered image.
+    scale = BENCH['bearings'][part][1] / BENCH['bearings']['608ZZ'][1]
+    border = round((1 - scale) * roi.shape[0] / 2)
+    retry = roi[border:-border, border:-border] if border else roi
+    verdict = classifier.classify(cv2.GaussianBlur(retry, (3, 3), 0.8))
+    trace.update(surface_method='sim_yolo_resampled', initial_candidates=candidates,
+                 candidates=classifier.scores, retry_border_px=border)
+    return verdict
+
+
+def inspect(bgr, info, classifier, trace=None):
+    started = monotonic()
+    if CFG['system']['mode'] not in ('sim', 'mock'):
+        raise RuntimeError('This inspection model only accepts the simulated workcell')
+    if trace is None:
+        trace = {}
+    result, roi = estimate(bgr, info, trace)
+    trace.update(geometry=vars(result).copy(), roi=roi)
+    if roi is not None:
+        native = (info.width, info.height) == (VISION['image_width'], VISION['image_height'])
+        result.verdict = classify_surface(result.part_type, roi, classifier, native, trace)
+        if result.verdict == 'NONE':
+            trace['hold_reason'] = 'surface_uncertain'
+            result = Inspection(part_type=result.part_type, glare_pixel_ratio=result.glare_pixel_ratio,
+                                fail_code='VIS_GLARE_FAIL')
+    result.step_ms = round((monotonic()-started)*1000)
+    return result

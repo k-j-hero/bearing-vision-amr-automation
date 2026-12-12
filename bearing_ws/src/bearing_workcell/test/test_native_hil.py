@@ -1,0 +1,60 @@
+"""The HIL adapter must preserve camera pixels and capture metadata at native resolution."""
+from io import BytesIO
+from time import monotonic
+from unittest.mock import Mock
+
+import cv2
+import numpy as np
+import pytest
+from sensor_msgs.msg import CameraInfo, CompressedImage, Image
+from std_msgs.msg import Header
+from builtin_interfaces.msg import Time
+
+from bearing_workcell.camera import Camera, hil_encoding
+from bearing_workcell.hil import encode_native, read_pairs, send_pair
+from bearing_workcell.settings import resolution
+
+
+def intrinsic(width, height):
+    header = Header(stamp=Time(sec=12, nanosec=7), frame_id='camera_d435i_optical_frame')
+    return CameraInfo(width=width, height=height, header=header,
+                      k=[920., 0., width/2, 0., 920., height/2, 0., 0., 1.])
+
+
+def test_native_hil_roundtrip_preserves_rgb_and_calibration():
+    width, height = resolution(False)
+    source = np.random.default_rng(12).integers(0, 256, (height, width, 3), dtype=np.uint8)
+    info = intrinsic(width, height)
+    image = Image(header=info.header, width=width, height=height, encoding='rgb8',
+                  step=width*3, data=source.tobytes())
+    bgr, _ = Camera(Mock()).decode((image,info), monotonic()+1.)
+    frame = encode_native(bgr, info.header)
+    assert len(frame.data) > 1024*1024
+    wire = Mock()
+    send_pair(wire, frame, info)
+    raw, = wire.sendall.call_args.args
+    (copy, copy_info), = read_pairs(BytesIO(raw))
+    assert copy_info == info and hil_encoding(copy, copy_info) == 'png'
+    camera = Camera(Mock(), compressed=True, native_png=True)
+    pixels, _ = camera.decode((copy,copy_info), monotonic()+1.)
+    assert np.array_equal(pixels, source[:, :, ::-1])
+    with pytest.raises(ConnectionError):
+        list(read_pairs(BytesIO(raw[:-1])))
+
+
+def test_hil_profiles_reject_mislabeled_or_unsynchronized_frames():
+    w,h = resolution(True)
+    info = intrinsic(w,h)
+    _, jpeg = cv2.imencode('.jpg', np.zeros((h, w, 3), np.uint8))
+    frame = CompressedImage(header=info.header, format='jpeg', data=jpeg.tobytes())
+    assert hil_encoding(frame,info) == 'jpeg'
+    with pytest.raises(ValueError):
+        Camera(Mock(), compressed=True, native_png=True).decode((frame,info), monotonic()+1.)
+    native_info = intrinsic(*resolution(False))
+    frame.format = 'png'
+    with pytest.raises(ValueError):
+        hil_encoding(frame,native_info)
+    frame.format = 'jpeg'
+    info.header = Header(frame_id='different')
+    with pytest.raises(ValueError):
+        hil_encoding(frame,info)
