@@ -11,6 +11,9 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from .settings import BENCH, CFG, bearing_position, timeout
 
 
+SERVICE_POLL_S = 0.002
+
+
 class State(IntEnum):
     IDLE = 0
     MOVING = 1
@@ -75,7 +78,7 @@ async def call(client, request, budget):
                 if not result.success:
                     raise RuntimeError('Gazebo rejected entity request')
                 return result
-            await asyncio.sleep(0.002)
+            await asyncio.sleep(SERVICE_POLL_S)
         raise TimeoutError('COM_TIMEOUT')
     finally:
         if future is not None and not future.done():
@@ -145,14 +148,29 @@ class GazeboBelt:
         if not active():
             return
         y = y0
-        try:
+
+        async def drive():
+            nonlocal y
+            if not active():
+                return
             await self.set_body('tread', (x, y, self.surface_z), speed, deadline)
             while active():
                 _, y, _ = await self.position('tread', deadline)
                 if y >= y1 - speed*poll/4:
                     break
                 await asyncio.sleep(poll/4)
+
+        # Modbus and emergency callbacks run on this loop. Do not wait for a
+        # slow Gazebo response to issue zero speed for an interrupted step.
+        motion = asyncio.create_task(drive())
+        try:
+            while active() and not motion.done():
+                await asyncio.wait((motion,), timeout=SERVICE_POLL_S)
+            if motion.done():
+                motion.result()
         finally:
+            motion.cancel()
+            await asyncio.gather(motion, return_exceptions=True)
             await self.set_body('tread', (x, y, self.surface_z), 0., monotonic()+timeout('modbus_io'))
         if not active():
             return

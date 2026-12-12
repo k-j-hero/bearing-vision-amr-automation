@@ -14,7 +14,7 @@ import numpy as np
 from action_msgs.msg import GoalStatus
 from gazebo_msgs.srv import SpawnEntity
 from sensor_msgs.msg import JointState
-from rclpy.action import ActionClient, ActionServer, GoalResponse
+from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 
 from bearing_interfaces.action import HandoverTray
@@ -125,6 +125,8 @@ def solve(xyz):
 
 
 class DobotHIL:
+    _cancel_pending = False
+
     def __init__(self, trial):
         if not trial.guarded:
             raise RuntimeError('Independent Gazebo bench required')
@@ -153,7 +155,8 @@ class DobotHIL:
         if ACTION+'/_action/send_goal' in dict(self.node.get_service_names_and_types()):
             raise RuntimeError('A handover action already exists on this loopback bench')
         self.server = ActionServer(self.node, HandoverTray, ACTION, self.execute,
-                                   goal_callback=self.accept, callback_group=self.group)
+                                   goal_callback=self.accept, cancel_callback=self.cancel,
+                                   callback_group=self.group)
         self.client = ActionClient(self.node, HandoverTray, ACTION, callback_group=self.group)
 
     def accept(self, request):
@@ -166,15 +169,30 @@ class DobotHIL:
             self._tray_claimed = True
             return GoalResponse.ACCEPT
 
-    def command(self, target):
+    def cancel(self, goal):
+        # This plugin replays individual positions, not a queued trajectory.
+        # Keep the last position and any attached tray until the bench is reset.
+        with self.trial.arm.condition:
+            if not goal.is_active:
+                return CancelResponse.REJECT
+            self._cancel_pending = True
+            self.trial.arm.interrupt()
+            return CancelResponse.ACCEPT
+
+    def check_motion(self):
         if self.trial.arm.estop or self.trial.arm.interrupted:
             raise RuntimeError('Bench stopped')
         if monotonic() >= self.deadline:
             raise TimeoutError('COM_TIMEOUT')
+
+    def command(self, target):
+        self.check_motion()
         motors, angles = solve(target)
         msg = JointState(name=JOINTS, position=angles)
         msg.header.stamp = self.node.get_clock().now().to_msg()
-        self.sender.publish(msg)
+        with self.trial.arm.condition:
+            self.check_motion()
+            self.sender.publish(msg)
         self.commands.append(dict(t_s=monotonic()-self.trial.started, target_m=target.tolist(),
                                   motor_deg=motors.tolist(), relative_joint_rad=angles))
 
@@ -209,8 +227,12 @@ class DobotHIL:
 
     def execute(self, goal):
         began = monotonic()
-        self.deadline = began+timeout('handover_action')
+        # The serial fixture shares Trial's joint services with the pick arm.
+        previous_deadline = self.trial.arm.deadline
+        self.deadline = min(previous_deadline, began+timeout('handover_action'))
+        self.trial.arm.deadline = self.deadline
         def feedback(k,progress):
+            self.check_motion()
             goal.publish_feedback(HandoverTray.Feedback(phase=PHASES[k], progress_ratio=progress))
         try:
             from .trial import name
@@ -239,17 +261,27 @@ class DobotHIL:
             if np.linalg.norm(self.after-DECK)>H['pad_tolerance_m']:
                 raise RuntimeError('Released tray missed the deck: '+str(self.after))
             self.part_errors=self.measure_parts(self.after)
-            elapsed=monotonic()-began
-            if elapsed>timeout('handover_action'):
-                raise TimeoutError('COM_TIMEOUT')
-            goal.succeed()
+            with self.trial.arm.condition:
+                self.check_motion()
+                elapsed=monotonic()-began
+                goal.succeed()
             return HandoverTray.Result(success=True, step_ms=round(elapsed*1000),fail_code='NONE')
         except Exception as exc:
             self.trial.record('DobotFailed',reason=str(exc))
             self.node.get_logger().error(str(exc))
-            goal.abort()
+            with self.trial.arm.condition:
+                # Humble changes the goal state only after cancel() returns.
+                until = monotonic() + timeout('modbus_io')
+                while self._cancel_pending and not goal.is_cancel_requested and monotonic() < until:
+                    self.trial.arm.condition.wait(.002)
+                if self._cancel_pending and goal.is_cancel_requested:
+                    goal.canceled()
+                else:
+                    goal.abort()
             return HandoverTray.Result(success=False, step_ms=round((monotonic()-began)*1000),
                           fail_code='COM_TIMEOUT' if isinstance(exc,TimeoutError) else 'JIG_GRASP_FAIL')
+        finally:
+            self.trial.arm.deadline = previous_deadline
 
     def measure_parts(self, tray):
         from .trial import HEIGHT, name

@@ -78,9 +78,9 @@ class SO101:
         with self.condition:
             self.estop = msg.data
             if self.estop:
-                # A rapid True -> False must never resume a pick between two waypoints.
-                if self.moving or isfinite(self.deadline):
-                    self.interrupted = True
+                # A True -> False pulse must also stop bench-only joint changes
+                # between moves, even when there is no active ROS action.
+                self.interrupted = True
                 self.stop()
 
     def interrupt(self):

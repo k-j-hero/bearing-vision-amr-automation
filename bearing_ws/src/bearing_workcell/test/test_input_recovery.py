@@ -1,5 +1,6 @@
 """Part A bench recovery at the ROS callback and Modbus client boundaries."""
 import asyncio
+from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -8,7 +9,64 @@ from sensor_msgs.msg import CameraInfo, Image
 
 from bearing_workcell.camera import Camera
 from bearing_workcell import check
-from bearing_workcell.conveyor import GazeboBelt, State
+from bearing_workcell.conveyor import GazeboBelt, Registers, State
+
+
+@pytest.mark.parametrize('stop', ['reg0', 'estop', 'rapid_restart'])
+@pytest.mark.parametrize('inflight', ['speed', 'position'])
+def test_stop_preempts_slow_gazebo_io_without_consuming_part(stop, inflight):
+    registers = Registers()
+    registers.setValues(6, 0, [0])
+    registers.setValues(6, 0, [1])
+    step = registers.sequence
+    belt = GazeboBelt(Mock(), '608ZZ', trial=2)
+    stopped, zeroed, staged = [], [], []
+
+    async def delay_reply():
+        stopped.append(monotonic())
+        if stop == 'estop':
+            registers.emergency(True)
+        else:
+            registers.setValues(6, 0, [0])
+        assert registers.state == State.FAULT
+        if stop == 'rapid_restart':
+            registers.setValues(6, 0, [0])
+            registers.setValues(6, 0, [1])
+        await asyncio.sleep(.120)
+        pytest.fail('Motion stayed blocked on the delayed reply')
+
+    async def set_body(name, xyz, speed, deadline):
+        if name != 'tread':
+            staged.append(name)
+        elif speed and not stopped and inflight == 'speed':
+            await delay_reply()
+        elif not speed and stopped:
+            zeroed.append(monotonic())
+
+    async def position(name, deadline):
+        if not stopped and inflight == 'position':
+            await delay_reply()
+        return belt.goal
+
+    belt.set_body, belt.position = set_body, position
+
+    async def run():
+        def active(sequence):
+            return registers.state == State.MOVING and registers.sequence == sequence
+
+        await belt.feed(lambda: active(step), 1., 0., monotonic()+4.)
+        assert len(zeroed) == 1 and 0 <= zeroed[0] - stopped[0] < .050
+        assert belt.index == 0
+        if stop != 'rapid_restart':
+            registers.emergency(False)
+            assert registers.state == State.FAULT
+            registers.setValues(6, 0, [0])
+            registers.setValues(6, 0, [1])
+        assert active(step+1)
+        await belt.feed(lambda: active(step+1), 1., 0., monotonic()+4.)
+        assert belt.index == 1 and staged == ['bearing', 'bearing']
+
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize('condition', ['stop', 'invalid', 'done'])

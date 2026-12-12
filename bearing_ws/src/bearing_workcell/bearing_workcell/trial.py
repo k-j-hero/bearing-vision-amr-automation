@@ -78,15 +78,25 @@ class Trial:
         self.record(label, camera=metadata(info))
 
     def call(self, srv, request):
-        began = monotonic()
         client = self.calls[srv]
-        limit = timeout('modbus_io')
-        if not client.wait_for_service(timeout_sec=limit):
+        joint = srv in (Attach, Detach)
+        deadline = monotonic() + timeout('modbus_io')
+        if joint:
+            deadline = min(deadline, self.arm.deadline)
+        remaining = deadline - monotonic()
+        if remaining <= 0 or not client.wait_for_service(timeout_sec=remaining):
             raise TimeoutError('COM_TIMEOUT')
         done = Event()
-        future = client.call_async(request)
+        # Serialize the last check and dispatch with SO101.interrupt/emergency.
+        # Neither service discovery nor waiting for a response holds this lock.
+        with self.arm.condition if joint else nullcontext():
+            if joint:
+                self.check_joint_allowed()
+            if monotonic() >= deadline:
+                raise TimeoutError('COM_TIMEOUT')
+            future = client.call_async(request)
         future.add_done_callback(lambda _: done.set())
-        if not done.wait(max(0., limit-(monotonic()-began))):
+        if not done.wait(max(0., deadline-monotonic())):
             future.cancel()
             raise TimeoutError('COM_TIMEOUT')
         response = future.result()
@@ -102,9 +112,13 @@ class Trial:
             raise PickFailure('JIG_GRASP_FAIL', f'Invalid simulated position for {body}')
         return point
 
-    def join(self, parent, link, child, member, joint):
+    def check_joint_allowed(self):
         if self.arm.estop or self.arm.interrupted:
             raise RuntimeError('E-stop')
+        if monotonic() >= self.arm.deadline:
+            raise TimeoutError('COM_TIMEOUT')
+
+    def join(self, parent, link, child, member, joint):
         msg = Attach.Request(joint_name=joint, model_name_1=parent, link_name_1=link,
                              model_name_2=child, link_name_2=member)
         self.fixture_joint(Attach, msg)
@@ -114,12 +128,15 @@ class Trial:
 
     def fixture_joint(self, srv, request):
         # Avoid modifying Classic's joint graph during an ODE update. Serial bench only.
+        self.check_joint_allowed()
         start = monotonic()
         self.record('joint_request', service=srv.__name__, joint=request.joint_name)
-        self.call('pause_physics', Empty.Request())
         try:
+            self.call('pause_physics', Empty.Request())
+            self.check_joint_allowed()
             self.call(srv, request)
         finally:
+            # A timed-out pause may have taken effect even if its reply was lost.
             self.call('unpause_physics', Empty.Request())
         self.record('joint_complete', joint=request.joint_name, step_ms=round((monotonic()-start)*1000))
 

@@ -1,4 +1,5 @@
 """End-to-end fail codes at the HIL actuator boundary with a simulated board action handle."""
+from concurrent.futures import Future
 from io import BytesIO
 import json
 from threading import Lock
@@ -7,11 +8,116 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from gazebo_model_attachment_plugin_msgs.srv import Attach, Detach
+from std_msgs.msg import Bool
 
+from bearing_workcell import dobot_hil
+from bearing_workcell.arm import SO101
 from bearing_workcell.hil_action import BoardFixture
 from bearing_workcell.hil_plan import SeatVerifier
 from bearing_workcell.pick_action import PickFailure, PickServer, failure_code, test_goal as make_goal
 from bearing_workcell.trial import Trial
+
+
+@pytest.fixture
+def joint_trial():
+    trial = Trial.__new__(Trial)
+    trial.arm = SO101(Mock())
+    trial.record = Mock()
+    trial.calls = {key: Mock() for key in ('pause_physics', Attach, Detach, 'unpause_physics')}
+    for client in trial.calls.values():
+        client.wait_for_service.return_value = True
+        reply = Future()
+        reply.set_result(SimpleNamespace(success=True))
+        client.call_async.return_value = reply
+    return trial
+
+
+def request_joint(trial, service):
+    if service is Attach:
+        trial.join('so101', 'trial_tcp', 'bearing', 'body', 'pick_joint')
+    else:
+        trial.release('so101', 'bearing', 'pick_joint')
+
+
+@pytest.mark.parametrize('service', [Attach, Detach])
+@pytest.mark.parametrize('phase', ['before', 'pausing', 'discovery'])
+@pytest.mark.parametrize('signal', ['cancel', 'estop', 'estop_pulse', 'timeout'])
+def test_no_joint_sent_after_interruption(joint_trial, service, phase, signal):
+    arm, calls = joint_trial.arm, joint_trial.calls
+
+    def interrupt():
+        if signal == 'timeout':
+            arm.deadline = monotonic()-1
+        elif signal == 'cancel':
+            arm.interrupt()
+        else:
+            arm.emergency(Bool(data=True))
+            if signal == 'estop_pulse':
+                arm.emergency(Bool(data=False))
+
+    if phase == 'before':
+        interrupt()
+    elif phase == 'pausing':
+        def pause(_request):
+            interrupt()
+            return calls['pause_physics'].call_async.return_value
+        calls['pause_physics'].call_async.side_effect = pause
+    else:
+        def discover(timeout_sec):
+            interrupt()
+            return True
+        calls[service].wait_for_service.side_effect = discover
+
+    error = TimeoutError if signal == 'timeout' else RuntimeError
+    with pytest.raises(error, match='COM_TIMEOUT' if signal == 'timeout' else 'E-stop'):
+        request_joint(joint_trial, service)
+    calls[service].call_async.assert_not_called()
+    assert calls['pause_physics'].call_async.call_count == int(phase != 'before')
+    assert calls['unpause_physics'].call_async.call_count == int(phase != 'before')
+    assert all(c.args[0] != 'joint_complete' for c in joint_trial.record.call_args_list)
+
+
+def test_lost_pause_response_still_resumes_physics(joint_trial):
+    calls = joint_trial.calls
+    calls['pause_physics'].call_async.return_value = Future()
+    calls['pause_physics'].call_async.return_value.set_exception(TimeoutError('COM_TIMEOUT'))
+    with pytest.raises(TimeoutError, match='COM_TIMEOUT'):
+        request_joint(joint_trial, Attach)
+    calls[Attach].call_async.assert_not_called()
+    calls['unpause_physics'].call_async.assert_called_once()
+
+
+@pytest.mark.parametrize('service', [Attach, Detach])
+def test_live_joint_request_sent_once_and_completed(joint_trial, service):
+    request_joint(joint_trial, service)
+    for key in ('pause_physics', service, 'unpause_physics'):
+        joint_trial.calls[key].call_async.assert_called_once()
+    assert [c.args[0] for c in joint_trial.record.call_args_list] == ['joint_request', 'joint_complete']
+
+
+def test_handover_deadline_blocks_attachment_and_restores_arm_budget(joint_trial, monkeypatch):
+    handover = dobot_hil.DobotHIL.__new__(dobot_hil.DobotHIL)
+    handover.trial = joint_trial
+    handover.before = dobot_hil.SLOT.copy()
+    handover.node, handover.segment = Mock(), Mock()
+    handover.high, handover.park = .3, dobot_hil.MOUNT.copy()
+    goal = Mock()
+    clock = SimpleNamespace(now=monotonic())
+    monkeypatch.setattr(dobot_hil, 'monotonic', lambda: clock.now)
+    monkeypatch.setattr('bearing_workcell.trial.monotonic', lambda: clock.now)
+
+    def pause(_request):
+        clock.now = handover.deadline
+        return joint_trial.calls['pause_physics'].call_async.return_value
+
+    joint_trial.calls['pause_physics'].call_async.side_effect = pause
+    result = handover.execute(goal)
+    assert not result.success and result.fail_code == 'COM_TIMEOUT'
+    goal.abort.assert_called_once()
+    joint_trial.calls[Attach].call_async.assert_not_called()
+    joint_trial.calls['unpause_physics'].call_async.assert_called_once()
+    assert joint_trial.arm.deadline == float('inf')
 
 
 @pytest.mark.parametrize('bad', [float('nan'), float('inf'), -float('inf')])
