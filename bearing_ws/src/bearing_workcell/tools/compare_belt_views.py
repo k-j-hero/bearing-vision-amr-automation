@@ -4,11 +4,17 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import sys
 
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 import yaml
+
+if __name__ == '__main__':
+    # Read the source checkout directly in the standalone image-analysis environment.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from bearing_workcell.evidence import dev_path, dump
 
 
 def load_capture(path):
@@ -91,7 +97,7 @@ def make_figure(rows, views, destination):
     label(24, 65, 'Gazebo   ·   1920 × 1080   ·   같은 144 × 144픽셀 영역을 각각 3배로 표시', 19)
     for (x, name), r, crop in zip([(24,'상단 고정'), (504,'벨트 옆 사선')], rows, views):
         label(x, 110, name, 25, True)
-        fig.paste(crop.resize((432,432), resample=Image.Resampling.NEAREST), (x,154))
+        fig.paste(crop.resize((432,432), resample=getattr(Image, 'Resampling', Image).NEAREST), (x,154))
         lo, hi = r['projected_top_face_axes_px']
         label(x, 605, f'윗면 예상 지름   {lo:.1f} × {hi:.1f} px', 19, True)
         lo, hi = r['sampling_px_for_mark']['0.2']
@@ -109,6 +115,9 @@ def main():
     args = parser.parse_args()
     package = Path(__file__).resolve().parent.parent
     common = yaml.safe_load((package.parent/'bearing_interfaces/config/config.yaml').read_text())
+    system = common['system']
+    figures = dev_path(args.folder/'belt-view-comparison.png', system=system)
+    report = dev_path(args.folder/'belt-view-comparison.json', system=system)
     bench = yaml.safe_load((package/'config/bench.yaml').read_text())
     side = json.loads((args.folder / args.side).read_text())
     native = json.loads((args.folder / args.overhead).read_text())
@@ -125,7 +134,6 @@ def main():
     oblique = analyse(args.folder / args.side, np.asarray(side["camera_center_m"]),
                       np.asarray(side["rotation_world_from_forward_left_up"]), top, 144)
     rows, views = zip(overhead, oblique)
-    figures = args.folder/'belt-view-comparison.png'
     make_figure(rows, views, figures)
     results = dict(overhead=rows[0], oblique=rows[1],
                    relative_sampling_gain=(np.array(rows[1]['principal_px_per_mm'])
@@ -134,7 +142,7 @@ def main():
                    limitations=['Principal sampling is geometric, not measured spatial resolving power.',
                                 'Oblique silhouette includes part thickness; use the projected top face for marks.',
                                 'Separate Gazebo feeds, no real optical blur, defect test or lens focus measurement.'])
-    (args.folder/'belt-view-comparison.json').write_text(json.dumps(results, indent=2)+'\n')
+    dump(report, results, system=system)
     print(figures, json.dumps({key:results[key] for key in ('relative_sampling_gain',)}))
 
 

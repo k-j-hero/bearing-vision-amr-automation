@@ -2,10 +2,16 @@
 from pathlib import Path
 import argparse
 import os
+import sys
 
 import cv2
 import numpy as np
 import yaml
+
+if __name__ == '__main__':
+    # The isolated training interpreter has no ROS package index.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from bearing_workcell.evidence import dev_path
 
 
 def sample(rng, mark, pixels):
@@ -40,9 +46,9 @@ def main():
     parser.add_argument('--device', default='cpu')
     parser.add_argument('base', type=Path)
     args = parser.parse_args()
-    dest = args.output.resolve()
-    if not dest.is_relative_to((Path.cwd()/'logs/dev').resolve()):
-        parser.error('Use a new logs/dev run directory')
+    config_path = Path(__file__).resolve().parents[2]/'bearing_interfaces/config/config.yaml'
+    system = yaml.safe_load(config_path.read_text())['system']
+    dest = dev_path(args.output, system=system).resolve()
     dest.mkdir(parents=True, exist_ok=False)
     os.environ.update(YOLO_OFFLINE='true', YOLO_AUTOINSTALL='false', YOLO_CONFIG_DIR=str(dest/'config'))
     from ultralytics import YOLO
