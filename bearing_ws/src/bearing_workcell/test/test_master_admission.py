@@ -149,3 +149,24 @@ def test_late_abort_after_stop_keeps_result_available_and_rejects_unknown_ticket
         fixture.receive(dict(event='abort', ticket=uuid4().hex))
     with pytest.raises(ValueError):
         fixture.receive(dict(event='arm', ticket=uuid4().hex, goal=wire_goal(goal())))
+
+
+@pytest.mark.parametrize('same_goal', [True, False])
+def test_late_confirmation_after_timeout_cannot_restart_actuator(same_goal):
+    trial = Mock()
+    actions = JetsonActions(trial, routes=True, ros_master=True)
+    actions.send = Mock()
+    actions.wait_event = Mock(side_effect=TimeoutError('COM_TIMEOUT'))
+    ticket = uuid4().hex
+    actions.events.put(dict(event='execute', ticket=ticket, goal=wire_goal(goal())))
+    actions.events.put(dict(event='confirmed', ticket=ticket if same_goal else uuid4().hex,
+                            remaining_s=timeout('pick_place_action')))
+    actions.events.put(dict(event='interrupt', ticket=ticket))
+    actions.events.put(dict(event='disconnect'))
+    # Keep the ROS server alive to answer get_result, but still reject other tickets.
+    with pytest.raises(ConnectionError, match='disconnect' if same_goal else 'confirmed'):
+        actions.serve()
+    trial.arm.interrupt.assert_called_once()
+    trial.place_goal.assert_not_called()
+    assert [c.args[0] for c in actions.send.call_args_list] == ['confirm', 'abort']
+    assert actions.send.call_args.kwargs['fail_code'] == 'COM_TIMEOUT'

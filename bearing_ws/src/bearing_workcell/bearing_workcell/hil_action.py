@@ -388,6 +388,7 @@ class JetsonActions:
         """Serve an independent USB ROS client, without per-goal SSH registration."""
         if not self.ros_master:
             raise RuntimeError('Use the ROS master profile')
+        aborted_ticket = None
         try:
             while True:
                 try:
@@ -396,6 +397,11 @@ class JetsonActions:
                     continue  # Idle server. No action in progress.
                 if msg['event'] == 'interrupt':
                     # Keep ROS alive for get_result. Both sides latch a stop until restart.
+                    continue
+                if (msg['event'] == 'confirmed' and aborted_ticket is not None
+                        and msg.get('ticket') == aborted_ticket):
+                    # The board may have replied while the local confirmation wait expired.
+                    # Never execute a late acknowledgement or close ROS before get_result.
                     continue
                 if msg['event'] != 'execute':
                     raise ConnectionError('Unexpected Jetson message: '+msg['event'])
@@ -408,6 +414,7 @@ class JetsonActions:
                     self.actuate(request, msg)
                 except (TimeoutError, RuntimeError) as exc:
                     self.trial.arm.interrupt()
+                    aborted_ticket = self.ticket
                     self.send('abort', fail_code=failure_code(exc), reason=str(exc))
                 self.active = False
                 self.trial.arm.deadline = float('inf')
