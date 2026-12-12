@@ -40,6 +40,7 @@
 ```bash
 sudo apt update
 sudo apt install build-essential cmake python3-colcon-common-extensions python3-pip \
+  python3-venv python3-pytest ros-humble-ament-cmake-pytest \
   python3-opencv ros-humble-desktop ros-humble-gazebo-msgs \
   ros-humble-rosidl-default-generators ros-humble-rmw-cyclonedds-cpp
 ```
@@ -55,7 +56,7 @@ source .venv/bin/activate
 python -m pip install -c requirements.txt numpy pyyaml pymodbus opencv-contrib-python
 cd bearing_ws
 colcon build --packages-up-to bearing_workcell --cmake-args \
-  -DAMENT_CMAKE_SYMLINK_INSTALL=OFF -DPython3_EXECUTABLE=/usr/bin/python3
+  -DAMENT_CMAKE_SYMLINK_INSTALL=OFF -DPython3_EXECUTABLE="$VIRTUAL_ENV/bin/python3"
 source install/local_setup.bash
 ros2 interface show bearing_interfaces/srv/InspectPart
 ros2 interface show bearing_interfaces/action/PickPlace
@@ -105,6 +106,8 @@ done
 
 로컬 임시 결합 플러그인은 파트 A 독립 시험에만 쓴다. 팀 통합 전에는 공동 모델과 서비스 어댑터를 별도로 확인한다.
 
+전체 회귀 시험은 위 플러그인과 메시지를 준비하고 가상환경을 활성화한 뒤 실행한다. 시험 수는 `colcon test-result --all`에서 `workcell_pytest.xunit.xml` 항목으로 확인한다. 총계에는 pytest를 호출하는 CTest 한 건도 들어간다. 기존 빌드가 시스템 Python을 사용했다면 아래처럼 경로를 다시 지정한다.
+
 ### 복원한 노트북의 새 터미널 준비
 
 ```bash
@@ -126,7 +129,10 @@ source .vscode/part-a.bash
 cd bearing_ws
 colcon build --packages-select bearing_interfaces --cmake-args -DAMENT_CMAKE_SYMLINK_INSTALL=OFF
 source install/local_setup.bash
-colcon build --symlink-install --packages-select bearing_workcell
+colcon build --symlink-install --packages-select bearing_workcell \
+  --cmake-args -DPython3_EXECUTABLE="$VIRTUAL_ENV/bin/python3"
+colcon test --packages-select bearing_workcell --return-code-on-test-failure
+colcon test-result --all
 cd ..
 source .vscode/part-a.bash
 ros2 interface show bearing_interfaces/srv/InspectPart
@@ -252,7 +258,7 @@ python bearing_ws/src/bearing_workcell/tools/audit_trial.py logs/dev/trial-20261
 
 - **트레이 기준** · 현행 팀 포켓 간격은 32 × 32 mm, 파지 높이는 바닥 기준 210 mm다. 시험용 흡착판은 36 × 58 mm, **198 mm**다. 높이 차가 12 mm다. 슬롯 원점은 그대로 유지했다. 두 사양을 섞지 않는다. `tray:=reference`는 기존 간격을 보기 위한 단순 모형이다.
 - **인터페이스** · 팀은 `/sim/attach_link`와 `/sim/detach_link`를 정의한다. 여기서는 설치된 `/gazebo/attach`와 `/gazebo/detach`를 쓴다. 통합 시 `Trial.fixture_joint`를 지정 플러그인 어댑터로 교체한다. 세계 전체를 일시 정지하는 현재 방식은 독립 시험 전용이다.
-- **상태 소유권** · 별도 제어기가 `target_slot`과 `pocket_idx`를 정한다. `PickServer`는 독립 시험의 608ZZ, OK, SLOT_A, 0~5, DETERMINISTIC만 받는다. 잘못된 목표는 거절한다. `SLOT_B`는 계산 가능성만 확인했다. 불량 구역 이동과 다른 규격의 적재는 구현 범위 밖이다.
+- **상태 소유권** · 별도 제어기가 `target_slot`과 `pocket_idx`를 정한다. 이동식 흡착 트레이의 `PickServer`는 608ZZ, OK, SLOT_A, 0~5, DETERMINISTIC만 받는다. 고정 지그의 [혼합 시험](UT01.md)은 두 슬롯과 불량 구역 이동을 별도로 검증한다. 독립 시험의 Jetson 액션은 시험기가 미리 등록한 목표와 UUID를 확인한다. 팀 마스터와 직접 연결하려면 별도의 통합 검증이 필요하다.
 - **인수** · 실제 통합에는 파트 B의 슬롯 잠금, 팔 회피, 재확인, 도킹 완료가 필요하다. `/cell/handover_tray`와 `LOAD_TO_AMR`, `RETURN_TO_SLOT`은 파트 B에서 실행한다. A의 시험 클라이언트와 시험용 컵을 함께 띄우지 않는다. `trial_picks:=0`은 독립 도구를 끄는 설정이고 공동 월드 통합은 별도다.
 - **공동 파일** · `bearing_interfaces`, `bearing_description`, `bearing_logistics`, `mes_app`은 수정하지 않았다. 팀 합의 전 공용 값을 바꾸지 않는다.
 

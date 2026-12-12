@@ -6,4 +6,8 @@ ament_python_install_package(${PROJECT_NAME})
 install(DIRECTORY config launch models DESTINATION share/${PROJECT_NAME}
         PATTERN "__pycache__" EXCLUDE)
 install(PROGRAMS scripts/cell scripts/check_cell DESTINATION lib/${PROJECT_NAME})
+if(BUILD_TESTING)
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(workcell_pytest test)
+endif()
 ament_package()
