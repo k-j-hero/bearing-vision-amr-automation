@@ -18,7 +18,7 @@ from verify_seating import file_frame
 from bearing_workcell.arm import joint_limits
 from bearing_workcell.hil_plan import urdf_digest, verify_solution
 from bearing_workcell.inspection import INSPECT_TARGET_MS, estimate, marker_center, measure_ring
-from bearing_workcell.evidence import source_filename
+from bearing_workcell.evidence import read_records, source_filename
 from bearing_workcell.settings import BENCH, OFFSETS
 from bearing_workcell.tray import pockets
 
@@ -166,7 +166,7 @@ def verify_trial(trial, board, weights):
     if 'marker_surface_z_m' in fixture:
         check(fixture['marker_surface_z_m'] == BENCH['marker_surface_z_m'], 'Marker plane differs')
     check(config['workspace_offsets_m']==OFFSETS, 'Installed offsets differ from recorded fixture')
-    records = [json.loads(line) for line in (trial/'telemetry.jsonl').read_text().splitlines()]
+    records = read_records(trial, 'telemetry')
     stages = defaultdict(list)
     for row in records:
         stages[row['phase']].append(row)

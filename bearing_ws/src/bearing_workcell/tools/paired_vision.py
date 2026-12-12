@@ -1,15 +1,21 @@
 """Same scene, three encodings. Generate in ROS Python and score in isolated GPU Python."""
 import argparse
 from collections import Counter
-import csv
 import hashlib
 import json
 from math import tan
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 
 import cv2
 import numpy as np
+import yaml
+
+if __name__ == '__main__':
+    # The separate GPU Python runs directly from source without ROS modules.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from bearing_workcell.evidence import dev_path, dump
 
 
 def prepare(folder, source):
@@ -18,7 +24,7 @@ def prepare(folder, source):
     paths = [Path(line) for line in source.read_text().splitlines() if line.startswith('logs/dev/bench-608ZZ-')]
     if len(paths)!=4 or len(set(paths))!=4:
         raise ValueError('Four 608ZZ raw captures required')
-    folder.mkdir(exist_ok=False)
+    dev_path(folder).mkdir(exist_ok=False)
     samples=[]
     def meta(w):
         f = w/(2*tan(BENCH['camera_hfov_rad']/2))
@@ -53,6 +59,11 @@ def prepare(folder, source):
 
 
 def score(folder):
+    config = Path(__file__).resolve().parents[2]/'bearing_interfaces/config/config.yaml'
+    system = yaml.safe_load(config.read_text())['system']
+    output = dev_path(folder/'paired.json', system=system)
+    if output.exists():
+        raise FileExistsError(output)
     from ultralytics import YOLO
     weights=Path('logs/dev/models/sim-mark-v1.pt')
     actual=hashlib.sha256(weights.read_bytes()).hexdigest()
@@ -64,19 +75,19 @@ def score(folder):
     data=json.loads((folder/'inputs.json').read_text())
     limit=float((folder/'threshold').read_text())
     for r in data:
-        r.update(verdict='NONE',scores='')
+        r.update(verdict='NONE',scores=[])
         if r['measured']:
-            crop=cv2.imread(str(folder/r['file']))
+            path = dev_path(folder/r['file'], system=system)
+            if path.parent != folder:
+                raise ValueError('Image outside paired experiment')
+            crop=cv2.imread(str(path))
             pred=model.predict(cv2.resize(crop,(128,128)),imgsz=128,device=0,conf=.05,verbose=False)[0]
             candidates=[(int(b.cls.item()),float(b.conf.item())) for b in pred.boxes]
-            r['scores']=json.dumps(candidates)
+            r['scores']=candidates
             keep=[cls for cls,c in candidates if c>=limit]
             if len(keep)==1:
                 r['verdict']='NG' if keep[0] else 'OK'
-    with (folder/'paired.csv').open('w',newline='') as f:
-        w=csv.DictWriter(f,fieldnames=list(data[0]))
-        w.writeheader()
-        w.writerows(data)
+    dump(output, data, system=system, exclusive=True)
     print(Counter((r['channel'],r['expected'],r['verdict']) for r in data))
     print('Detected sizes',Counter(r['size'] for r in data))
 
@@ -86,8 +97,6 @@ if __name__=='__main__':
     parser.add_argument('folder',type=Path)
     parser.add_argument('--prepare',type=Path)
     opt=parser.parse_args()
-    if not opt.folder.resolve().is_relative_to(Path('logs/dev').resolve()):
-        parser.error('Use logs/dev only')
     if opt.prepare:
         prepare(opt.folder,opt.prepare)
     else:

@@ -116,7 +116,10 @@ def test_consecutive_rejects_and_reject_between_good_parts(master, monkeypatch, 
     from audit_mixed_hil import audit_unload
     target = master.ORDERS[batch]
     wrong = '607ZZ' if target == '608ZZ' else '608ZZ'
-    trial = Mock(trace=tmp_path)
+    monkeypatch.chdir(tmp_path)
+    trace = tmp_path/'logs/dev/mixed'
+    trace.mkdir(parents=True)
+    trial = Mock(trace=trace)
     world = {}
     responses = [measured('608ZZ', 'NG'), measured('608ZZ', 'NG'), measured(target),
                  measured(wrong)] + [measured(target)]*5

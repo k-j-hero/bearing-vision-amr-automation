@@ -18,7 +18,7 @@ import rclpy
 from rclpy.callback_groups import ReentrantCallbackGroup
 
 from .arm import SO101
-from .evidence import new_run, metadata, dump
+from .evidence import DiagnosticSeries, new_run, metadata
 from .camera import Camera
 from .check import feed
 from .handoff_fixture import H, RADIAL_GAP, verify_suction_datums
@@ -50,6 +50,7 @@ class Trial:
         self.planner = None
         self.seat_verifier = None
         self.trace = new_run(Path.cwd(), 'trial')
+        self.telemetry = DiagnosticSeries(self.trace, 'telemetry')
         self.started = monotonic()
         self.stage = 'startup'
         print('Trial evidence', self.trace, flush=True)
@@ -67,8 +68,7 @@ class Trial:
         self.stage = phase
         record = dict(phase=phase, t_ms=round((monotonic()-self.started)*1000),
                       joints_rad=self.arm.position, **data)
-        with (self.trace/'telemetry.jsonl').open('a') as f:
-            print(json.dumps(record), file=f)
+        self.telemetry.append(record)
 
     def capture(self, label):
         bgr, info = self.camera.read(fresh=True)

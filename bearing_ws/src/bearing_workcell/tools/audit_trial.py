@@ -4,8 +4,14 @@ from collections import Counter
 import json
 from math import dist, isfinite
 from pathlib import Path
+import sys
 
 import yaml
+
+if __name__ == '__main__':
+    # Allow offline review from a source checkout without a ROS installation.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from bearing_workcell.evidence import read_records
 
 
 def check(condition, message):
@@ -67,7 +73,7 @@ def audit_dobot(folder, cfg, bench, transfer, handoff, actions, poses):
 
 
 def audit(folder):
-    rows = [json.loads(l) for l in (folder/'telemetry.jsonl').read_text().splitlines()]
+    rows = read_records(folder, 'telemetry')
     bench = yaml.safe_load((folder/'bench.yaml').read_text())
     cfg = yaml.safe_load((folder/'config.yaml').read_text())
     limits = cfg['timeouts_ms']

@@ -2,10 +2,9 @@
 from collections import Counter
 from hashlib import sha256
 import argparse
-import csv
-import json
 from pathlib import Path
 
+from .evidence import dump, read_records
 from .vision_matrix import CONDITIONS, DEFECT, expected
 from .settings import BENCH
 
@@ -20,8 +19,8 @@ def disposition(result, target):
     return 'ACCEPT' if quality == 'OK' else 'DEFECT'
 
 
-def score(folder, target='608ZZ'):
-    rows = [json.loads(line) for line in (folder/'observations.jsonl').read_text().splitlines()]
+def score(folder, target='608ZZ', *, digest=None):
+    rows = read_records(folder, 'observations', digest=digest)
     grouped = Counter()
     for r in rows:
         p = folder/r['input']
@@ -50,13 +49,7 @@ def main():
     parser.add_argument('--target',choices=list(BENCH['bearings']),default='608ZZ')
     opt=parser.parse_args()
     rows=score(opt.folder,opt.target)
-    with (opt.folder/('scores-'+opt.target+'.csv')).open('w',encoding='utf-8-sig',newline='') as f:
-        w=csv.writer(f)
-        w.writerow(['입력','규격','조건','기대 종류','기대 판정','기대 오류','검출 종류','검출 판정',
-                    '검출 오류','정답과 일치','기대 경로','관측 경로','처리 ms','왕복 ms'])
-        for r in rows:
-            w.writerow([r['input'],r['source_part'],r['condition'],*r['gt'],*r['observed'],r['match'],
-                        r['expected_route'],r['predicted_route'],r['step_ms'],r['rtt_ms']])
+    dump(opt.folder/('scores-'+opt.target+'.json'), rows, exclusive=True)
     for k in CONDITIONS:
         group=[x for x in rows if x['condition']==k]
         print(k,sum(x['match'] for x in group),'/',len(group))

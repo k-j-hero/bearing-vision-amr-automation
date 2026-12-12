@@ -12,7 +12,7 @@ import cv2
 from .inspection import marker_center
 
 from .review import advice
-from .evidence import source_filename
+from .evidence import dev_path, has_records, read_records, source_filename
 from .settings import SHARE
 
 
@@ -26,7 +26,9 @@ def picture(path):
 
 
 def trial(folder):
-    rows = [json.loads(line) for line in (folder/'telemetry.jsonl').read_text().splitlines()]
+    rows = read_records(folder, 'telemetry')
+    if not rows:
+        raise ValueError('No completed diagnostic records')
     samples, steps = [], {}
     for row in rows:
         p = row['phase']
@@ -137,30 +139,40 @@ def incident(folder):
                 samples=frames, marker_count=seen, nonincreasing=reversals, poses=len(joints), errors=[e for e in events if e['kind']!='joints'][-10:])
 
 
+def paired_rows(folder):
+    latest = folder/'paired.json'
+    if latest.is_file():
+        return json.loads(latest.read_bytes())
+    with (folder/'paired.csv').open() as stream:
+        return list(csv.DictReader(stream))
+
+
 def render(paths, output, debug_images=None):
+    dev_path(output)
+    if output.suffix != '.html':
+        raise ValueError('Use an HTML report under logs/dev')
     if debug_images and (not debug_images.is_dir()
                          or sum(bool(list(f.glob('*/inspection.json'))) for f in paths) != 1):
         raise ValueError('Specify one board inspection run and its matching debug directory')
     content = dict(trials=[], inspections=[], incidents=[], latency=[], matrix=[], pairs=[])
     for folder in paths:
-        if (folder/'observations.jsonl').exists():
+        if has_records(folder, 'observations'):
             from .vision_score import score
             for sample in score(folder):
                 sample['before'] = picture(folder/sample['input'])
                 sample['roi'] = picture(folder/'rois'/(sample['input']+'.png'))
                 content['matrix'].append(sample)
-        elif (folder/'paired.csv').exists():
+        elif (folder/'paired.json').is_file() or (folder/'paired.csv').is_file():
             groups = {}
-            with (folder/'paired.csv').open() as stream:
-                for row in csv.DictReader(stream):
-                    k = (row['source'], int(row['angle']))
-                    file = folder/row['file']
-                    if file.resolve().parent != folder.resolve():
-                        raise ValueError('Image outside paired experiment')
-                    group = groups.setdefault(k, dict(source=k[0],angle=k[1],truth=row['expected']))
-                    group[row['channel']] = dict(image=picture(file),result=row['verdict'])
+            for row in paired_rows(folder):
+                k = (row['source'], int(row['angle']))
+                file = folder/row['file']
+                if file.resolve().parent != folder.resolve():
+                    raise ValueError('Image outside paired experiment')
+                group = groups.setdefault(k, dict(source=k[0],angle=k[1],truth=row['expected']))
+                group[row['channel']] = dict(image=picture(file),result=row['verdict'])
             content['pairs'].extend(groups.values())
-        elif (folder/'telemetry.jsonl').exists():
+        elif has_records(folder, 'telemetry'):
             content['trials'].append(trial(folder))
         elif (folder/'incident.json').exists():
             content['incidents'].append(incident(folder))
@@ -187,6 +199,4 @@ if __name__ == '__main__':
     parser.add_argument('--debug-images', type=Path, help='Stamped debug JPEGs from one matching run')
     parser.add_argument('--out', type=Path, default=Path('logs/dev/part-a.html'))
     a = parser.parse_args()
-    if not a.out.resolve().is_relative_to(Path('logs/dev').resolve()) or a.out.suffix != '.html':
-        parser.error('Use an HTML file under logs/dev')
     render(a.folders, a.out, a.debug_images)

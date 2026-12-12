@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 from bearing_workcell import inspection
+from bearing_workcell.evidence import dev_path
 from bearing_workcell.settings import BENCH
 from bearing_workcell.vision_matrix import inputs, intrinsics, variant
 from bearing_workcell.vision_score import score
@@ -32,10 +33,8 @@ def mark_signal(clear, marked, mask):
 
 
 def diagnose(matrix, source, part, weights, manifest, output):
-    dev = Path('logs/dev').resolve()
-    destination = output.resolve()
-    if (not destination.is_relative_to(dev) or destination.is_relative_to(matrix.resolve())
-            or destination.is_relative_to(source.resolve())):
+    destination = dev_path(output).resolve()
+    if destination.is_relative_to(matrix.resolve()) or destination.is_relative_to(source.resolve()):
         raise ValueError('Choose a new output directory under logs/dev, outside the inputs')
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
@@ -44,7 +43,8 @@ def diagnose(matrix, source, part, weights, manifest, output):
         raise ValueError(f'Weight SHA-256 mismatch for {weights.name}')
 
     # score validates the complete matrix, its ground truth and every archived JPEG.
-    rows = score(matrix, part)
+    digest = sha256()
+    rows = score(matrix, part, digest=digest)
     misses = [row for row in rows if row['expected_route'] == 'DEFECT' and row['predicted_route'] == 'ACCEPT']
     controls = {row['source']: row for row in rows if row['condition'] == 'clear'}
     cases = {(path.name, kind): (path, sample) for _, sample, kind, path in inputs(source)}
@@ -64,7 +64,7 @@ def diagnose(matrix, source, part, weights, manifest, output):
     report = dict(part=part, matrix_rows=len(rows), camera_size_wh=[camera.width, camera.height],
                   model_sha256=fingerprint, threshold=inspection.P['min_confidence'],
                   inspection_sha256=sha256(Path(inspection.__file__).read_bytes()).hexdigest(),
-                  observations_sha256=sha256((matrix/'observations.jsonl').read_bytes()).hexdigest(),
+                  observations_sha256=digest.hexdigest(),
                   opencv_version=cv2.__version__, cases=[])
     artifacts = {}
     if pairs:
@@ -108,7 +108,7 @@ def diagnose(matrix, source, part, weights, manifest, output):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('matrix', type=Path, help='directory containing observations.jsonl and archived JPEGs')
+    parser.add_argument('matrix', type=Path, help='directory containing observations and archived JPEGs')
     parser.add_argument('--source', type=Path, required=True, help='original Gazebo captures used by vision_matrix')
     parser.add_argument('--part', choices=sorted(BENCH['bearings']), default='608ZZ')
     parser.add_argument('--weights', type=Path, required=True)

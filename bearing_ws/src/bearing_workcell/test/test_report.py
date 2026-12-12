@@ -14,7 +14,7 @@ from bearing_workcell.report import inspection, render, trial
     ([125, None, 75], 200, 2, 1),
     ([0], 0, 1, 0),
 ])
-def test_report_preserves_unmeasured_recovered_feed(tmp_path, durations, subtotal, measured, missing):
+def test_report_preserves_unmeasured_recovered_feed(tmp_path, monkeypatch, durations, subtotal, measured, missing):
     rows = []
     for i, duration in enumerate(durations):
         rows.append(dict(phase='feed', idx=i))
@@ -22,7 +22,9 @@ def test_report_preserves_unmeasured_recovered_feed(tmp_path, durations, subtota
         rows.append(dict(phase='DONE', idx=i, **timing))
     rows.append(dict(phase='PASS', t_ms=1500))
     (tmp_path/'telemetry.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in rows))
-    output = tmp_path/'report.html'
+    monkeypatch.chdir(tmp_path)
+    output = tmp_path/'logs/dev/report.html'
+    output.parent.mkdir(parents=True)
     render([tmp_path], output)
     payload = output.read_text().split('type="application/json">', 1)[1].split('</script>', 1)[0]
     report, = json.loads(payload)['trials']

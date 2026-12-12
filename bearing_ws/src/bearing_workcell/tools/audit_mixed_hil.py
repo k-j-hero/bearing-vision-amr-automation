@@ -15,6 +15,7 @@ from audit_jetson_trial import point, recorded_bench, signature
 from audit_trial import check
 from verify_mixed_hil import ORDERS, order_inputs
 from bearing_workcell.arm import joint_limits
+from bearing_workcell.evidence import dev_path, read_records
 from bearing_workcell.hil_action import SERVER, part_height, stopped_belt_goal
 from bearing_workcell.hil_plan import urdf_digest, verify_solution
 from bearing_workcell.inspection import (INSPECT_TARGET_MS, confirm_weak_surface,
@@ -177,7 +178,7 @@ def verify_action(take, row, body, seen, urdf, limits):
 
 def export_stops(directory, paths, cycles):
     """Choose the first three accepted feeds per size in time order, without score filtering."""
-    check(directory.resolve().is_relative_to(Path('logs/dev').resolve()), 'Use a new logs/dev folder')
+    dev_path(directory)
     chosen = {part: [] for part in ORDERS}
     for path, row in zip(paths, cycles, strict=True):
         if row['pocket'] >= 0 and len(chosen[row['part']]) < 3:
@@ -233,7 +234,7 @@ def audit(trial, board, weights, export=None):
           and report['passed'] is True and n > 0 and len(cycles) == per_batch*n, 'Incomplete mixed trial')
     paths = sorted(board.glob('*/inspection.json'), key=lambda p: int(p.parent.name))
     check(len(paths) == len(cycles)+1, 'Expected one board inspection per cycle and one empty check')
-    rows = [json.loads(line) for line in (trial/'telemetry.jsonl').read_text().splitlines()]
+    rows = read_records(trial, 'telemetry')
     check(all(a['t_ms'] <= b['t_ms'] for a, b in zip(rows, rows[1:])), 'Non-monotonic telemetry')
     events = iter(rows)
 

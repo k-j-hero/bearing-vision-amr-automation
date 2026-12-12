@@ -1,7 +1,6 @@
 """Read-only, simulated 3-size vision challenge. No actuator or master clients."""
 import argparse
 import hashlib
-import json
 from math import tan
 import os
 from pathlib import Path
@@ -14,7 +13,7 @@ from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, CompressedImage
 from bearing_interfaces.srv import InspectPart
 
-from .evidence import new_run
+from .evidence import DiagnosticSeries, new_run
 from .inspection import marker_center
 from .hil import usb_environment
 from .overhead import project
@@ -110,36 +109,36 @@ def main():
             rclpy.spin_once(node, timeout_sec=0.05)
         if node.get_node_names().count('jetson_sim_vision')!=1:
             raise RuntimeError('Only the simulated Jetson service is supported')
-        with (run/'observations.jsonl').open('x') as f:
-            for n,(part,i,kind,path) in enumerate(cases):
-                if node.count_publishers(topic)!=1:
-                    raise RuntimeError('Stop live camera relay before offline challenge')
-                frame=variant(cv2.imread(str(path)),info,part,i,kind)
-                payload=cv2.imencode('.jpg',frame,[cv2.IMWRITE_JPEG_QUALITY,95])[1].tobytes()
-                image.data=payload
-                sample=f'{n:03d}-{part}-{i}-{kind}.jpg'
-                (run/sample).write_bytes(payload)
-                # Purge the previous case and hold this stimulus until a fresh pair is read.
-                timer=node.create_timer(1/BENCH['camera_rate_hz'],publish)
-                begin=monotonic()
-                while monotonic()-begin < 5/BENCH['camera_rate_hz']:
-                    rclpy.spin_once(node,timeout_sec=1/BENCH['camera_rate_hz'])
-                start=monotonic()
-                future=service.call_async(InspectPart.Request(trigger=True))
-                rclpy.spin_until_future_complete(node,future,timeout_sec=timeout('inspect_service'))
-                elapsed=round(1000*(monotonic()-start),2)
-                node.destroy_timer(timer)
-                if not future.done():
-                    future.cancel()
-                    raise TimeoutError('COM_TIMEOUT')
-                res=future.result()
-                exp=expected(part,kind)
-                pred=(res.part_type,res.verdict,res.fail_code)
-                row=dict(input=sample,source=path.name,condition=kind,gt=exp,observed=pred,
-                         sha256=hashlib.sha256(payload).hexdigest(),step_ms=res.step_ms,rtt_ms=elapsed,
-                         glare=res.glare_pixel_ratio,xyz=[res.pick_x_m,res.pick_y_m,res.pick_z_m])
-                print(json.dumps(row),file=f,flush=True)
-                print(n+1,part,kind,*pred,exp==pred,flush=True)
+        observations = DiagnosticSeries(run, 'observations')
+        for n,(part,i,kind,path) in enumerate(cases):
+            if node.count_publishers(topic)!=1:
+                raise RuntimeError('Stop live camera relay before offline challenge')
+            frame=variant(cv2.imread(str(path)),info,part,i,kind)
+            payload=cv2.imencode('.jpg',frame,[cv2.IMWRITE_JPEG_QUALITY,95])[1].tobytes()
+            image.data=payload
+            sample=f'{n:03d}-{part}-{i}-{kind}.jpg'
+            (run/sample).write_bytes(payload)
+            # Purge the previous case and hold this stimulus until a fresh pair is read.
+            timer=node.create_timer(1/BENCH['camera_rate_hz'],publish)
+            begin=monotonic()
+            while monotonic()-begin < 5/BENCH['camera_rate_hz']:
+                rclpy.spin_once(node,timeout_sec=1/BENCH['camera_rate_hz'])
+            start=monotonic()
+            future=service.call_async(InspectPart.Request(trigger=True))
+            rclpy.spin_until_future_complete(node,future,timeout_sec=timeout('inspect_service'))
+            elapsed=round(1000*(monotonic()-start),2)
+            node.destroy_timer(timer)
+            if not future.done():
+                future.cancel()
+                raise TimeoutError('COM_TIMEOUT')
+            res=future.result()
+            exp=expected(part,kind)
+            pred=(res.part_type,res.verdict,res.fail_code)
+            row=dict(input=sample,source=path.name,condition=kind,gt=exp,observed=pred,
+                     sha256=hashlib.sha256(payload).hexdigest(),step_ms=res.step_ms,rtt_ms=elapsed,
+                     glare=res.glare_pixel_ratio,xyz=[res.pick_x_m,res.pick_y_m,res.pick_z_m])
+            observations.append(row)
+            print(n+1,part,kind,*pred,exp==pred,flush=True)
     finally:
         node.destroy_node()
         rclpy.try_shutdown()

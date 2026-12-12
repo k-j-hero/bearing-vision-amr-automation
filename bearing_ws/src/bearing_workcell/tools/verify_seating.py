@@ -16,6 +16,7 @@ import numpy as np
 
 from bearing_workcell.inspection import marker_center
 from bearing_workcell.calibration import Calibration, CalibrationError
+from bearing_workcell.evidence import dev_path, read_records
 from bearing_workcell.settings import BENCH, OFFSETS, timeout
 
 
@@ -179,7 +180,7 @@ def serve():
                     and Path(run_name).name == run_name):
                 raise ValueError('Invalid seating request')
             folder = Path('logs/dev') / (run_name+'-seats') / f'pocket-{count}'
-            folder.mkdir(mode=0o700, parents=True, exist_ok=False)
+            dev_path(folder).mkdir(mode=0o700, parents=True, exist_ok=False)
             budget = min(req['budget_s'], timeout('workcell_verify_place'))
             report = measure(node, camera, count, folder, req['after_stamp'], budget)
             print(json.dumps(dict(saved=str(folder), result=report), allow_nan=False), flush=True)
@@ -205,7 +206,7 @@ def main():
         if args.camera or args.count is None:
             parser.error('--live requires --count and obtains CameraInfo from the simulated relay')
         if args.save:
-            args.save.mkdir(mode=0o700, parents=True, exist_ok=False)
+            dev_path(args.save).mkdir(mode=0o700, parents=True, exist_ok=False)
         try:
             with live_camera() as (node, camera):
                 result = measure(node, camera, args.count, args.save, -1, timeout('pick_place_action'))
@@ -220,7 +221,7 @@ def main():
     if args.trial:
         if args.camera or args.count is not None:
             parser.error('--trial reads its own metadata and pocket sequence')
-        events = [json.loads(line) for line in (args.trial/'telemetry.jsonl').read_text().splitlines()]
+        events = read_records(args.trial, 'telemetry')
         checks = [e for e in events if e['phase']=='verify'][:6]
         if [e['idx'] for e in checks] != list(range(6)):
             parser.error('Need one verification frame after each of the six placements')
