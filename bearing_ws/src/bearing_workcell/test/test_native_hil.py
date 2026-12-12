@@ -11,7 +11,7 @@ from std_msgs.msg import Header
 from builtin_interfaces.msg import Time
 
 from bearing_workcell.camera import Camera, hil_encoding
-from bearing_workcell.hil import encode_native, read_pairs, send_pair
+from bearing_workcell.hil import read_pairs, send_pair
 from bearing_workcell.settings import resolution
 
 
@@ -28,7 +28,9 @@ def test_native_hil_roundtrip_preserves_rgb_and_calibration():
     image = Image(header=info.header, width=width, height=height, encoding='rgb8',
                   step=width*3, data=source.tobytes())
     bgr, _ = Camera(Mock()).decode((image,info), monotonic()+1.)
-    frame = encode_native(bgr, info.header)
+    ok, png = cv2.imencode('.png', bgr)
+    assert ok
+    frame = CompressedImage(header=info.header, format='rgb8; png compressed bgr8', data=png.tobytes())
     assert len(frame.data) > 1024*1024
     wire = Mock()
     send_pair(wire, frame, info)
@@ -89,3 +91,16 @@ def test_image_and_intrinsics_use_team_sensor_qos(compressed, native):
         assert qos.reliability == ReliabilityPolicy.BEST_EFFORT
         assert qos.durability == DurabilityPolicy.VOLATILE
         assert qos.depth == qos_profile_sensor_data.depth
+
+
+@pytest.mark.parametrize('reduced', [True, False])
+def test_gazebo_native_transport_configured_before_camera_starts(tmp_path, reduced):
+    import xml.etree.ElementTree as ET
+    from bearing_workcell.fixture import world
+
+    root = ET.fromstring(world(reduced, tmp_path, '608ZZ', suction=False))
+    camera = root.find(".//sensor[@name='color']")
+    width = int(camera.findtext('camera/image/width'))
+    assert width == resolution(reduced)[0]
+    fmt = camera.findtext("plugin/ros/parameter[@name='.color.image_raw.format']")
+    assert fmt == (None if reduced else 'png')

@@ -47,6 +47,10 @@ def world(compressed, directory, part, suction=True, loaded=False, closeup=False
         </sensor>
       </link></model>
     </world></sdf>""")
+    if not compressed:
+        # Configure the Humble image_transport plugin before the first advertisement.
+        ros = root.find(".//plugin[@name='rgb']/ros")
+        ET.SubElement(ros, 'parameter', name='.color.image_raw.format', type='string').text = 'png'
     link = root.find('world/model/link')
     if closeup:
         sx, sy, sz = OFFSETS['slot_a_origin']

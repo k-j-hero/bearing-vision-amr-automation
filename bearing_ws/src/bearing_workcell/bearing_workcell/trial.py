@@ -54,7 +54,7 @@ class Trial:
         self.stage = 'startup'
         print('Trial evidence', self.trace, flush=True)
         self.arm = self.arm_adapter(node)
-        self.camera = Camera(node, compressed=not native)
+        self.camera = Camera(node, compressed=True, native_png=native)
         group = ReentrantCallbackGroup()
         self.calls = {srv: node.create_client(srv, '/gazebo/'+key, callback_group=group)
                       for srv, key in [(GetEntityState, 'get_entity_state'), (SetEntityState, 'set_entity_state'),

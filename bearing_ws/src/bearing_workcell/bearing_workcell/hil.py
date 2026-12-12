@@ -7,9 +7,6 @@ import struct
 import subprocess
 import sys
 from threading import Thread
-from time import monotonic
-
-import cv2
 
 import rclpy
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor, SingleThreadedExecutor
@@ -54,13 +51,6 @@ def spinning(node, multi=False):
     finally:
         executor.shutdown()
         thread.join(timeout('modbus_io'))
-
-
-def encode_native(bgr, header):
-    ok, encoded = cv2.imencode('.png', bgr, [cv2.IMWRITE_PNG_COMPRESSION, 1])
-    if not ok:
-        raise ValueError('Cannot encode native Gazebo pixels')
-    return CompressedImage(header=header, format='bgr8; png compressed bgr8', data=encoded.tobytes())
 
 
 def send_pair(sock, frame, info):
@@ -118,7 +108,7 @@ def relay(native=False):
     receiver.close()
     rclpy.init()
     node = rclpy.create_node('part_a_camera_tap')
-    camera = Camera(node, compressed=not native)
+    camera = Camera(node, compressed=True, native_png=native)
     encoding = 'png' if native else 'jpeg'
     try:
         with spinning(node):
@@ -127,11 +117,7 @@ def relay(native=False):
                 if process.poll() is not None:
                     raise RuntimeError('USB publisher stopped')
                 try:
-                    deadline = monotonic()+timeout('camera_frame')
                     frame, info = camera.pair(fresh=True)
-                    if native:
-                        pixels, _ = camera.decode((frame, info), deadline)
-                        frame = encode_native(pixels, info.header)
                 except TimeoutError:
                     node.get_logger().warning('COM_TIMEOUT: waiting for local camera pair')
                     continue
@@ -155,7 +141,7 @@ def relay(native=False):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--fd', type=int)
-    parser.add_argument('--native', action='store_true', help='Encode full-resolution Gazebo RGB as lossless PNG')
+    parser.add_argument('--native', action='store_true', help='Require native PNG from the Gazebo camera')
     args = parser.parse_args()
     try:
         if args.fd is None:
