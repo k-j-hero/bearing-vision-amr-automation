@@ -26,6 +26,7 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
 
 from bearing_interfaces.srv import InspectPart
+from bearing_workcell.evidence import dev_path, dump
 from bearing_workcell.inspection import SimulationModel, inspect, estimate
 from bearing_workcell.settings import BENCH, timeout
 from ros_stream_bench import compare, message, percentiles, stamp_ns
@@ -262,7 +263,7 @@ def run(args):
                                        for key in ['wait_ms','process_ms','service_ms','frame_to_result_ms']},
                       rmem_max=int(Path('/proc/sys/net/core/rmem_max').read_text()),
                       source_sha256={p.name:sha256(p.read_bytes()).hexdigest() for p in paths})
-        args.out.write_text(json.dumps(result,indent=2)+'\n')
+        dump(args.out, result, exclusive=True)
         print(json.dumps({k:result[k] for k in ['width','height','payload','complete_pairs','submitted_calls',
                                                  'client_outcomes','client_request_ms','service_timings']}),flush=True)
     finally:
@@ -286,6 +287,7 @@ if __name__=='__main__':
     parser.add_argument('--fps',type=int,choices=(15,30),default=15)
     parser.add_argument('--seconds',type=int,default=30)
     args=parser.parse_args()
+    dev_path(args.out)
     if (args.out.exists() or args.seconds < 1 or os.environ.get('ROS_LOCALHOST_ONLY')!='1'
             or os.environ.get('RMW_IMPLEMENTATION')!='rmw_cyclonedds_cpp'):
         parser.error('Need unused output, positive duration and Jetson localhost environment')

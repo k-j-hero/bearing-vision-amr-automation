@@ -14,6 +14,7 @@ from rclpy.executors import MultiThreadedExecutor
 from .overhead import marker_dictionary, project
 from .arm import SO101
 from .camera import Camera
+from .evidence import dev_path
 from .cell import spin
 from .conveyor import State
 from .settings import BENCH, CFG, LOCAL, OFFSETS, PORT, TRAJECTORY, UNIT, local_only, timeout
@@ -145,10 +146,10 @@ def check(node, args):
                 print(f'pickup offset {err:.2f} mm | apparent OD {diameter:.2f} mm', flush=True)
             if args.save:
                 directory = Path(CFG['system']['log_dir'])
-                if directory != Path('logs/dev') or not Path('bearing_ws/src/bearing_workcell').is_dir():
+                if not Path('bearing_ws/src/bearing_workcell').is_dir():
                     raise RuntimeError('Run --save from the repository root with dev_test configuration')
+                path = dev_path(directory / f'bench-{args.part}-{info.header.stamp.sec}-{info.header.stamp.nanosec}.png')
                 directory.mkdir(parents=True, exist_ok=True)
-                path = directory / f'bench-{args.part}-{info.header.stamp.sec}-{info.header.stamp.nanosec}.png'
                 if path.exists() or not cv2.imwrite(str(path), bgr):
                     raise RuntimeError('Cannot save new frame')
                 print(path, flush=True)

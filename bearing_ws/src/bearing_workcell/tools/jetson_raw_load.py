@@ -17,6 +17,7 @@ import cv2
 import numpy as np
 
 from bearing_workcell.inspection import SimulationModel, estimate
+from bearing_workcell.evidence import dev_path, dump
 from bearing_workcell.settings import BENCH, timeout
 
 
@@ -106,6 +107,7 @@ def main():
     p.add_argument('--seconds',type=int,default=30)
     p.add_argument('--interval',type=float,default=1.,help='seconds between requests, zero for continuous requests')
     args=p.parse_args()
+    dev_path(args.out)
     if args.seconds < 1 or args.interval < 0 or args.out.exists():
         p.error('Specify a new result path and valid duration/interval')
     paths=sorted(args.folder.glob('*.png'))
@@ -128,7 +130,7 @@ def main():
     result=run(frames,info,model,args.fps,args.seconds,args.interval)
     result.update(width=w,height=h,weight_sha256=checksum,
                   source_sha256={x.name:sha256(x.read_bytes()).hexdigest() for x in paths})
-    args.out.write_text(json.dumps(result,indent=2))
+    dump(args.out, result, exclusive=True)
     print(json.dumps({k:v for k,v in result.items() if k not in ('records','source_sha256')}),flush=True)
 
 

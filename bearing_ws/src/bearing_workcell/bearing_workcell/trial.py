@@ -328,9 +328,8 @@ class Trial:
         started = monotonic()
         self.record('handoff', before_m=[self.pos(name(j)).tolist() for j in ids])
         frame, _ = self.verify_frame(ids)
-        if Path('bearing_ws/src/bearing_workcell').is_dir():
-            from time import time_ns
-            cv2.imwrite(f'logs/dev/filled-{time_ns()}.png', frame)
+        if not cv2.imwrite(str(self.trace/'filled.png'), frame):
+            raise OSError('Cannot record the filled tray')
         tray = self.pos('trial_slot_a')
         if np.linalg.norm(tray-(SLOT+[0,0,TABLE])) > H['pad_tolerance_m']:
             raise RuntimeError('Tray off datum')

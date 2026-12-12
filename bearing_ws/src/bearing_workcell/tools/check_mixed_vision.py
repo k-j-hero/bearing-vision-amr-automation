@@ -22,6 +22,7 @@ import cv2
 import numpy as np
 
 from bearing_workcell.inspection import SimulationModel, inspect
+from bearing_workcell.evidence import dev_path, dump
 from bearing_workcell.overhead import project
 from bearing_workcell.settings import BENCH, OFFSETS, resolution
 
@@ -174,7 +175,7 @@ def trials(folder, thin_marks):
 
 
 def replay(folder, weights, output, *, thin_marks=False):
-    if output.exists():
+    if dev_path(output).exists():
         raise FileExistsError(output)
     digest = sha256(weights.read_bytes()).hexdigest()
     checksums = weights.with_name('SHA256SUMS').read_text().splitlines()
@@ -217,8 +218,7 @@ def replay(folder, weights, output, *, thin_marks=False):
               and not summary['control_errors'] and not summary['incorrect_ok']
               and not summary['incorrect_ng'] and max(timings) < 500)
     summary['passed'] = passed
-    with output.open('x') as stream:
-        json.dump(dict(weights_sha256=digest, summary=summary, results=results), stream, indent=2)
+    dump(output, dict(weights_sha256=digest, summary=summary, results=results), exclusive=True)
     print(json.dumps(summary))
     return passed
 
@@ -236,8 +236,7 @@ if __name__ == '__main__':
         parser.error('--thin-marks is a replay option')
     destination = args.output or args.folder / ('thin-results.json' if args.thin_marks else 'mixed-results.json')
     for directory in (args.folder, destination):
-        if not directory.resolve().is_relative_to(Path('logs/dev').resolve()):
-            parser.error('Use a local logs/dev directory')
+        dev_path(directory)
     if args.step == 'make':
         make(args.folder)
     elif args.step == 'capture':

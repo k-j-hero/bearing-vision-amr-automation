@@ -182,12 +182,12 @@ def save_3mf(path, coupon=False):
 
 
 if __name__ == '__main__':
-    from .settings import CFG
-    dest = Path(CFG['system']['log_dir']) / 'print'
+    from .evidence import dev_path
+    dest = dev_path(Path(CFG['system']['log_dir']) / 'print')
     if dest.parent != Path('logs/dev') or not Path('bearing_ws/src/bearing_workcell').is_dir():
         raise RuntimeError('Run from repository root in dev_test')
     dest.mkdir(exist_ok=True, parents=True)
     for sample, name in [(False, 'Dobot-608ZZ-125x90x18'), (True, 'Dobot-fit-test-38x90x18')]:
-        volume = save_tray(dest / (name+'-mm.stl'), print_mm=True, coupon=sample)
-        save_3mf(dest / (name+'.3mf'), sample)
+        volume = save_tray(dev_path(dest / (name+'-mm.stl')), print_mm=True, coupon=sample)
+        save_3mf(dev_path(dest / (name+'.3mf')), sample)
         print(name, f'{volume*1e6:.2f} cm³')

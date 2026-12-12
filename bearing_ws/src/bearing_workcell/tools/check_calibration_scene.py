@@ -13,18 +13,16 @@ import cv2
 import numpy as np
 
 from bearing_workcell.calibration import Calibration
+from bearing_workcell.evidence import dev_path
 from bearing_workcell.fixture import world
 from bearing_workcell.geometry import shape, vec
-from bearing_workcell.settings import BENCH, CFG, OFFSETS
+from bearing_workcell.settings import BENCH, OFFSETS
 
 
 def development_folder(folder):
     """Even a failed replay writes errors.json. Check its destination first."""
-    root = Path('logs/dev').resolve()
-    path = folder.resolve()
-    if (CFG['system']['log_dir'] != 'logs/dev' or CFG['system']['exp_tag'] != 'dev_test'
-            or root not in path.parents or (path/'errors.json').is_symlink()):
-        raise ValueError('Use a dedicated calibration directory under logs/dev')
+    path = dev_path(folder).resolve()
+    dev_path(path/'errors.json')
     return path
 
 

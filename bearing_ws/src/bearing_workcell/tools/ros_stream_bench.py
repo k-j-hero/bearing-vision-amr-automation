@@ -22,6 +22,8 @@ import rclpy
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
 
+from bearing_workcell.evidence import dev_path, dump
+
 
 def percentiles(numbers):
     if not numbers:
@@ -193,7 +195,7 @@ def main():
         parser.error("Source .vscode/part-a.bash for loopback CycloneDDS")
     frames, depth, sources = make_images(args.source)
     folder = Path("logs/dev") / datetime.now(timezone.utc).strftime("raw-stream-%Y%m%dT%H%M%S%fZ")
-    folder.mkdir()
+    dev_path(folder).mkdir()
     print(folder, flush=True)
     report = dict(mode="sim", exp_tag="dev_test", scope="ROS2 host-decoded image transport on laptop loopback",
                   hostname=platform.node(), cpu=platform.machine(), source_sha256=sources,
@@ -209,7 +211,7 @@ def main():
         case = f"{stream_kind}_{fps}hz"
         report["cases"][case] = run_case(frames, depth, stream_kind=="rgb_depth", args.seconds, fps)
         print(case, json.dumps(report["cases"][case]), flush=True)
-        (folder/"summary.json").write_text(json.dumps(report, indent=2)+"\n")
+        dump(folder/"summary.json", report)
 
 
 if __name__ == "__main__":
