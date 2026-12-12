@@ -1,0 +1,301 @@
+"""Dobot Magician pure-Python ARM64 handover adapter (F-B10, F-B11, F-B12, F-B13).
+
+Supports mode="mock" | "sim" | "real" without x86 DobotDll.so dependency:
+- Non-blocking wait=False queue polling (20-50ms) for <200ms cancel / E-Stop stop.
+- Startup & recovery ClearAllAlarmsState() + SetHOMECmd() with vel/acc clamped to config.yaml.
+- LOAD_TO_AMR (180mm -> 200mm) and RETURN_TO_SLOT (200mm -> 180mm) waypoint trajectories.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from dataclasses import dataclass
+from typing import Callable, Dict, List, Optional, Protocol, Tuple
+
+
+@dataclass(frozen=True)
+class DobotPose:
+    x_mm: float
+    y_mm: float
+    z_mm: float
+    r_deg: float = 0.0
+    grip_closed: Optional[bool] = None
+    stage: str = "MOVE"
+
+
+class DobotTransport(Protocol):
+    """Low-level Dobot serial/mock transport interface (wait=False async queue)."""
+
+    def connect(self, port: str, vel_scale: float, acc_scale: float) -> None: ...
+    def disconnect(self) -> None: ...
+    def clear_alarms(self) -> None: ...
+    def home(self) -> int: ...
+    def enqueue_ptp(self, pose: DobotPose) -> int: ...
+    def enqueue_grip(self, closed: bool) -> int: ...
+    def get_current_queued_index(self) -> int: ...
+    def force_stop_and_clear(self) -> None: ...
+
+
+class MockDobotTransport:
+    """Deterministic in-memory transport for Gate 2 mock & unit tests."""
+
+    def __init__(self, step_ticks: int = 2) -> None:
+        self.connected = False
+        self.port = ""
+        self.vel_scale = 0.3
+        self.acc_scale = 0.3
+        self.alarms_cleared = 0
+        self.homed_count = 0
+        self.force_stopped = 0
+        self.commands: List[Tuple[str, object]] = []
+        self._queued_idx = 0
+        self._executed_idx = 0
+        self._ticks_per_cmd = max(1, step_ticks)
+        self._poll_calls = 0
+
+    def connect(self, port: str, vel_scale: float, acc_scale: float) -> None:
+        self.port = port
+        self.vel_scale = vel_scale
+        self.acc_scale = acc_scale
+        self.connected = True
+
+    def disconnect(self) -> None:
+        self.connected = False
+
+    def clear_alarms(self) -> None:
+        self.alarms_cleared += 1
+
+    def home(self) -> int:
+        self.homed_count += 1
+        self._queued_idx += 1
+        self.commands.append(("HOME", None))
+        return self._queued_idx
+
+    def enqueue_ptp(self, pose: DobotPose) -> int:
+        self._queued_idx += 1
+        self.commands.append(("PTP", pose))
+        return self._queued_idx
+
+    def enqueue_grip(self, closed: bool) -> int:
+        self._queued_idx += 1
+        self.commands.append(("GRIP", closed))
+        return self._queued_idx
+
+    def get_current_queued_index(self) -> int:
+        self._poll_calls += 1
+        if self._poll_calls % self._ticks_per_cmd == 0 and self._executed_idx < self._queued_idx:
+            self._executed_idx += 1
+        return self._executed_idx
+
+    def force_stop_and_clear(self) -> None:
+        self.force_stopped += 1
+        self._executed_idx = self._queued_idx
+
+
+class PyDobotPlusTransport:
+    """Real ARM64 USB serial transport using pydobotplus/pyserial (wait=False)."""
+
+    def __init__(self) -> None:
+        self._device = None
+
+    def connect(self, port: str, vel_scale: float, acc_scale: float) -> None:
+        try:
+            from pydobotplus import Dobot  # type: ignore
+        except ImportError as exc:
+            raise RuntimeError("pydobotplus is required for mode='real' Dobot control") from exc
+        self._device = Dobot(port=port)
+        # Enforce safety_limits from config.yaml (0.0 ~ 1.0 -> percentage 0 ~ 100)
+        vel_pct = max(5.0, min(100.0, vel_scale * 100.0))
+        acc_pct = max(5.0, min(100.0, acc_scale * 100.0))
+        self._device.speed(velocity=vel_pct, acceleration=acc_pct)
+
+    def disconnect(self) -> None:
+        if self._device is not None:
+            self._device.close()
+            self._device = None
+
+    def clear_alarms(self) -> None:
+        if self._device is not None and hasattr(self._device, "clear_alarms"):
+            self._device.clear_alarms()
+
+    def home(self) -> int:
+        if self._device is None:
+            raise RuntimeError("Dobot not connected")
+        return int(self._device.home(wait=False))
+
+    def enqueue_ptp(self, pose: DobotPose) -> int:
+        if self._device is None:
+            raise RuntimeError("Dobot not connected")
+        return int(self._device.move_to(pose.x_mm, pose.y_mm, pose.z_mm, pose.r_deg, wait=False))
+
+    def enqueue_grip(self, closed: bool) -> int:
+        if self._device is None:
+            raise RuntimeError("Dobot not connected")
+        return int(self._device.grip(closed, wait=False))
+
+    def get_current_queued_index(self) -> int:
+        if self._device is None:
+            raise RuntimeError("Dobot not connected")
+        return int(self._device._get_queued_cmd_current_index())
+
+    def force_stop_and_clear(self) -> None:
+        if self._device is not None:
+            if hasattr(self._device, "_set_queued_cmd_force_stop_exec"):
+                self._device._set_queued_cmd_force_stop_exec()
+            if hasattr(self._device, "_set_queued_cmd_clear"):
+                self._device._set_queued_cmd_clear()
+
+
+@dataclass
+class HandoverExecResult:
+    success: bool
+    step_ms: int
+    fail_code: str = "NONE"
+    cancelled: bool = False
+
+
+class DobotHandoverController:
+    """Executes LOAD_TO_AMR and RETURN_TO_SLOT with async queue polling and <200ms E-Stop/Cancel."""
+
+    def __init__(
+        self,
+        mode: str = "mock",
+        port: str = "/dev/dobot",
+        vel_scale: float = 0.3,
+        acc_scale: float = 0.3,
+        poll_interval_s: float = 0.03,
+        handover_timeout_s: float = 20.0,
+        slot_coords_mm: Optional[Dict[str, Tuple[float, float, float]]] = None,
+        tb3_dock_coords_mm: Tuple[float, float, float] = (-30.0, 245.0, 230.0),
+        transport: Optional[DobotTransport] = None,
+        monotonic_fn: Optional[Callable[[], float]] = None,
+        sleep_fn: Optional[Callable[[float], None]] = None,
+    ) -> None:
+        if mode not in ("mock", "sim", "real"):
+            raise ValueError(f"Invalid mode '{mode}'")
+        self.mode = mode
+        self.port = port
+        self.vel_scale = max(0.05, min(1.0, float(vel_scale)))
+        self.acc_scale = max(0.05, min(1.0, float(acc_scale)))
+        self.poll_interval_s = max(0.01, min(0.05, float(poll_interval_s)))
+        self.handover_timeout_s = float(handover_timeout_s)
+        self._monotonic = monotonic_fn or time.monotonic
+        self._sleep = sleep_fn or time.sleep
+
+        # Default DEC-012 Dobot-local calibrated coordinates (mm)
+        self.slot_coords_mm = slot_coords_mm or {
+            "SLOT_A": (195.0, -70.0, 210.0),
+            "SLOT_B": (195.0, 70.0, 210.0),
+        }
+        self.tb3_dock_coords_mm = tb3_dock_coords_mm
+
+        if transport is not None:
+            self._transport = transport
+        elif mode == "real":
+            self._transport = PyDobotPlusTransport()
+        else:
+            self._transport = MockDobotTransport()
+
+        self._cancel_event = threading.Event()
+        self._estop_active = False
+
+    def initialize(self) -> None:
+        """Connect, clear alarms, and run startup homing."""
+        self._transport.connect(self.port, self.vel_scale, self.acc_scale)
+        self._transport.clear_alarms()
+        idx = self._transport.home()
+        self._wait_for_queue_index(idx, timeout_s=self.handover_timeout_s)
+
+    def shutdown(self) -> None:
+        self._transport.disconnect()
+
+    def request_cancel(self) -> None:
+        self._cancel_event.set()
+        self._transport.force_stop_and_clear()
+
+    def set_estop(self, active: bool) -> None:
+        self._estop_active = active
+        if active:
+            self.request_cancel()
+
+    def build_trajectory(self, command: str, target_slot: str) -> List[DobotPose]:
+        """Build safe aerial-clearance trajectory for LOAD_TO_AMR or RETURN_TO_SLOT."""
+        if target_slot not in self.slot_coords_mm:
+            raise ValueError(f"Unknown target_slot '{target_slot}'")
+        sx, sy, sz = self.slot_coords_mm[target_slot]
+        dx, dy, dz = self.tb3_dock_coords_mm
+
+        if command == "LOAD_TO_AMR":
+            return [
+                DobotPose(sx, sy, sz + 40.0, stage="APPROACH_PICK"),
+                DobotPose(sx, sy, sz, grip_closed=True, stage="GRASP_TRAY"),
+                DobotPose(sx, sy, sz + 40.0, stage="LIFT_TRAY"),
+                DobotPose(dx, dy, dz + 40.0, stage="MOVE_TO_PLACE"),
+                DobotPose(dx, dy, dz, grip_closed=False, stage="RELEASE_TRAY"),
+                DobotPose(dx, dy, dz + 40.0, stage="RETRACT"),
+            ]
+        if command == "RETURN_TO_SLOT":
+            return [
+                DobotPose(dx, dy, dz + 40.0, stage="APPROACH_PICK"),
+                DobotPose(dx, dy, dz, grip_closed=True, stage="GRASP_TRAY"),
+                DobotPose(dx, dy, dz + 40.0, stage="LIFT_TRAY"),
+                DobotPose(sx, sy, sz + 40.0, stage="MOVE_TO_PLACE"),
+                DobotPose(sx, sy, sz, grip_closed=False, stage="RELEASE_TRAY"),
+                DobotPose(sx, sy, sz + 40.0, stage="RETRACT"),
+            ]
+        raise ValueError(f"Unsupported handover command '{command}'")
+
+    def _wait_for_queue_index(self, target_idx: int, timeout_s: float) -> Tuple[bool, str]:
+        deadline = self._monotonic() + timeout_s
+        while True:
+            if self._estop_active or self._cancel_event.is_set():
+                self._transport.force_stop_and_clear()
+                return False, "CANCELLED"
+            if self._transport.get_current_queued_index() >= target_idx:
+                return True, "NONE"
+            if self._monotonic() >= deadline:
+                self._transport.force_stop_and_clear()
+                return False, "COM_TIMEOUT"
+            self._sleep(self.poll_interval_s)
+
+    def execute_handover(
+        self,
+        command: str,
+        target_slot: str,
+        feedback_cb: Optional[Callable[[str, float], None]] = None,
+    ) -> HandoverExecResult:
+        """Execute LOAD_TO_AMR or RETURN_TO_SLOT with non-blocking queue polling."""
+        self._cancel_event.clear()
+        started = self._monotonic()
+        if self._estop_active:
+            return HandoverExecResult(success=False, step_ms=0, fail_code="COM_TIMEOUT", cancelled=True)
+
+        poses = self.build_trajectory(command, target_slot)
+        total = len(poses)
+
+        for i, pose in enumerate(poses):
+            if feedback_cb is not None:
+                feedback_cb(pose.stage, float(i) / float(total))
+
+            idx = self._transport.enqueue_ptp(pose)
+            ok, err = self._wait_for_queue_index(idx, timeout_s=self.handover_timeout_s)
+            if not ok:
+                elapsed = max(0, int(round((self._monotonic() - started) * 1000.0)))
+                if err == "CANCELLED":
+                    return HandoverExecResult(success=False, step_ms=elapsed, fail_code="NONE", cancelled=True)
+                return HandoverExecResult(success=False, step_ms=elapsed, fail_code="COM_TIMEOUT")
+
+            if pose.grip_closed is not None:
+                g_idx = self._transport.enqueue_grip(pose.grip_closed)
+                ok_g, err_g = self._wait_for_queue_index(g_idx, timeout_s=self.handover_timeout_s)
+                if not ok_g:
+                    elapsed = max(0, int(round((self._monotonic() - started) * 1000.0)))
+                    if err_g == "CANCELLED":
+                        return HandoverExecResult(success=False, step_ms=elapsed, fail_code="NONE", cancelled=True)
+                    return HandoverExecResult(success=False, step_ms=elapsed, fail_code="COM_TIMEOUT")
+
+        if feedback_cb is not None:
+            feedback_cb("DONE", 1.0)
+        elapsed = max(0, int(round((self._monotonic() - started) * 1000.0)))
+        return HandoverExecResult(success=True, step_ms=elapsed, fail_code="NONE")
