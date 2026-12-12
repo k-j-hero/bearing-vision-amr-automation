@@ -7,31 +7,52 @@
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="bearing_logistics_cell">
 
   <!-- ========================================================================= -->
-  <!-- 1. Waffle Pi Z=200mm Tray Deck Attachment Macro (Fixed to TB3 base_link)  -->
-  <!--    Waffle Pi top plate is at z=0.141m; 59mm standoffs place deck at 0.200m -->
+  <!-- 1. Waffle Pi Z=200mm Tray Deck Attachment Macro (M3 v2 on 4x M3x55mm)     -->
+  <!--    Waffle Pi top plate z=0.141m + M3x55mm standoffs + 4mm floor = 0.200m  -->
   <!-- ========================================================================= -->
   <xacro:macro name="waffle_pi_tray_deck" params="parent:=base_link">
     <link name="tray_deck_link">
       <visual>
-        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <origin xyz="0 0 0.055" rpy="0 0 0"/>
         <geometry>
-          <mesh filename="package://bearing_description/meshes/waffle_pi_tray_deck_v1.stl" scale="1 1 1"/>
+          <mesh filename="package://bearing_description/meshes/waffle_pi_tray_deck_m3_v2.stl" scale="1 1 1"/>
         </geometry>
         <material name="deck_teal">
           <color rgba="0.05 0.43 0.49 1.0"/>
         </material>
       </visual>
+      <!-- 4x M3x55mm metal/nylon standoffs at (±60mm, ±60mm) = 120x120mm ROBOTIS grid -->
+      <visual>
+        <origin xyz="0.060 0.060 0.0275" rpy="0 0 0"/>
+        <geometry><cylinder radius="0.003" length="0.055"/></geometry>
+        <material name="standoff_brass"><color rgba="0.80 0.65 0.20 1.0"/></material>
+      </visual>
+      <visual>
+        <origin xyz="0.060 -0.060 0.0275" rpy="0 0 0"/>
+        <geometry><cylinder radius="0.003" length="0.055"/></geometry>
+        <material name="standoff_brass"><color rgba="0.80 0.65 0.20 1.0"/></material>
+      </visual>
+      <visual>
+        <origin xyz="-0.060 0.060 0.0275" rpy="0 0 0"/>
+        <geometry><cylinder radius="0.003" length="0.055"/></geometry>
+        <material name="standoff_brass"><color rgba="0.80 0.65 0.20 1.0"/></material>
+      </visual>
+      <visual>
+        <origin xyz="-0.060 -0.060 0.0275" rpy="0 0 0"/>
+        <geometry><cylinder radius="0.003" length="0.055"/></geometry>
+        <material name="standoff_brass"><color rgba="0.80 0.65 0.20 1.0"/></material>
+      </visual>
       <!-- Simplified primitive collision box per AGENTS.md 6.5 (no heavy mesh collision) -->
       <collision>
         <origin xyz="0 0 0.063" rpy="0 0 0"/>
         <geometry>
-          <box size="0.144 0.109 0.016"/>
+          <box size="0.140 0.136 0.016"/>
         </geometry>
       </collision>
       <inertial>
         <origin xyz="0 0 0.045" rpy="0 0 0"/>
-        <mass value="0.120"/>
-        <inertia ixx="0.00018" ixy="0.0" ixz="0.0" iyy="0.00024" iyz="0.0" izz="0.00032"/>
+        <mass value="0.110"/>
+        <inertia ixx="0.00018" ixy="0.0" ixz="0.0" iyy="0.00022" iyz="0.0" izz="0.00030"/>
       </inertial>
     </link>
 
