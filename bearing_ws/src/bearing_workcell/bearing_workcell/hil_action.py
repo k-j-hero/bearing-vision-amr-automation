@@ -1,4 +1,4 @@
-"""One armed PickPlace goal on Jetson USB ROS, with Gazebo as the simulated actuator."""
+"""Jetson USB ROS PickPlace with a guarded Gazebo actuator and optional ROS master."""
 import argparse
 from contextlib import suppress
 import json
@@ -23,7 +23,7 @@ from unique_identifier_msgs.msg import UUID as RosUUID
 
 from bearing_interfaces.action import PickPlace
 from .hil import spinning, usb_environment
-from .pick_action import PICK_PHASES, PickFailure, PickServer, failure_code, record_pick, send_pick, supported, test_goal
+from .pick_action import ENDPOINT, PICK_PHASES, PickFailure, PickServer, failure_code, record_pick, send_pick, supported, test_goal
 from .settings import BENCH, CFG, OFFSETS, timeout
 
 
@@ -69,6 +69,7 @@ class BoardFixture:
         self.accepts = stopped_belt_goal if routes else supported
         self.arm = self
         self.guarded = True
+        self.ros_master = False
         self.estop = False
         self.interrupted = False
         self.deadline = float('inf')
@@ -84,11 +85,26 @@ class BoardFixture:
         self.ticket, self.goal = ticket, goal
         self.send(dict(event='armed', ticket=ticket))
 
+    def receive(self, msg):
+        if msg['event'] == 'arm' and not self.ros_master:
+            self.arm_goal(msg)
+        elif self.ticket is not None and msg.get('ticket') == self.ticket:
+            # After a cancel the actuator may still acknowledge the stop. Do not tear
+            # down the action server before the client can read the terminal result.
+            if self.interrupted:
+                return
+            if self.goal is not None:
+                self.events.put(msg)
+                return
+            raise ValueError('Missing active goal')
+        else:
+            raise ValueError('Unexpected or stale actuator message')
+
     def interrupt(self):
         if not self.interrupted:
             self.interrupted = True
             self.events.put(dict(event='abort'))
-            if self.goal is not None:
+            if self.goal is not None or self.ros_master:
                 self.send(dict(event='interrupt', ticket=self.ticket))
 
     def emergency(self, message):
@@ -98,9 +114,14 @@ class BoardFixture:
             self.interrupt()
 
     def place(self, idx, xyz, feedback):
+        if monotonic() >= self.deadline:
+            raise TimeoutError('COM_TIMEOUT')
+        if self.interrupted or self.estop:
+            raise RuntimeError('Inactive simulated action')
         self.send(dict(event='execute', ticket=self.ticket, goal=wire_goal(self.goal),
                        remaining_s=max(0., self.deadline-monotonic())))
         phase_index = 0
+        confirmed = not self.ros_master
         while not self.interrupted:
             try:
                 event = self.events.get(timeout=max(0., self.deadline-monotonic()))
@@ -110,6 +131,14 @@ class BoardFixture:
                 raise RuntimeError('Interrupted simulation goal')
             if event['event'] == 'abort':
                 raise PickFailure(event['fail_code'], event['reason'])
+            if not confirmed:
+                if event['event'] != 'confirm':
+                    raise ValueError('Missing actuator confirmation')
+                # A delayed execute must revalidate its UUID and remaining budget on the board.
+                self.send(dict(event='confirmed', ticket=self.ticket,
+                               remaining_s=max(0., self.deadline-monotonic())))
+                confirmed = True
+                continue
             if event['event'] == 'result':
                 error_mm = event['place_err_mm']
                 if not 0 <= error_mm <= BENCH['handoff']['part_tolerance_m'] * 1000:
@@ -146,7 +175,46 @@ class ArmedServer(PickServer):
             fixture.goal = None
 
 
-def board_server(*, routes=False):
+class MasterServer(PickServer):
+    """Opt-in simulation only. The ROS master supplies both the goal and its UUID."""
+    accepts = staticmethod(stopped_belt_goal)
+
+    def __init__(self, trial):
+        if (CFG['system']['mode'] != 'sim' or CFG['system']['exp_tag'] != 'dev_test'
+                or trial.accepts is not stopped_belt_goal):
+            raise ValueError('ROS master requires a routed simulation fixture')
+        trial.ros_master = True
+        super().__init__(trial)
+
+    def sole_server(self):
+        return self.trial.node.count_publishers(ENDPOINT+'/_action/feedback') == 1
+
+    def accept(self, request):
+        if not self.sole_server():
+            return GoalResponse.REJECT
+        return super().accept(request)
+
+    def execute(self, handle):
+        # The busy lock was acquired in accept(). Bind the ticket before dispatch.
+        self.trial.ticket = bytes(handle.goal_id.uuid).hex()
+        self.trial.goal = handle.request
+        return super().execute(handle)
+
+    def execute_goal(self, goal, feedback):
+        try:
+            if not self.sole_server():
+                raise RuntimeError('Ambiguous PickPlace server')
+            return super().execute_goal(goal, feedback)
+        except Exception:
+            # Notify the simulated actuator before releasing the ticket on timeout or cancel.
+            self.trial.interrupt()
+            raise
+        finally:
+            # Drop references before PickServer releases the busy lock.
+            self.trial.goal = None
+
+
+def board_server(*, routes=False, ros_master=False):
     device = Path('/proc/device-tree/model').read_text().strip('\0\n')
     if platform.machine() != 'aarch64' or 'Jetson' not in device:
         raise RuntimeError('Expected real Jetson')
@@ -162,19 +230,17 @@ def board_server(*, routes=False):
     fixture = BoardFixture(node, send, routes=routes)
     node.create_subscription(Bool, '/cell/emergency_stop', fixture.emergency,
                              QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
-    server = ArmedServer(fixture)
+    server = MasterServer(fixture) if ros_master else ArmedServer(fixture)
     try:
         with spinning(node, multi=True):
-            send(dict(event='ready', host=socket.gethostname(), device=device, server=SERVER, routes=routes))
+            if ros_master and not server.sole_server():
+                raise RuntimeError('Expected one USB PickPlace server')
+            send(dict(event='ready', host=socket.gethostname(), device=device, server=SERVER, routes=routes,
+                      ros_master=ros_master))
             try:
                 for line in sys.stdin:
                     msg = json.loads(line)
-                    if msg['event'] == 'arm':
-                        fixture.arm_goal(msg)
-                    elif fixture.goal is not None and msg.get('ticket') == fixture.ticket:
-                        fixture.events.put(msg)
-                    else:
-                        raise ValueError('Unexpected or stale actuator message')
+                    fixture.receive(msg)
             finally:
                 if fixture.goal is not None:
                     with suppress(BrokenPipeError):
@@ -206,7 +272,10 @@ def master_client(ticket, serialized_goal):
 
 
 class JetsonActions:
-    def __init__(self, trial, *, routes=False):
+    def __init__(self, trial, *, routes=False, ros_master=False):
+        if ros_master and not routes:
+            raise ValueError('ROS master needs a fixed-grid route fixture')
+        self.ros_master = ros_master
         self.trial = trial
         self.routes = routes
         self.events = Queue()
@@ -220,6 +289,8 @@ class JetsonActions:
         if self.routes and not callable(getattr(self.trial, 'place_goal', None)):
             raise ValueError('Routed goals require the guarded route fixture')
         flags = ['--routes'] if self.routes else []
+        if self.ros_master:
+            flags.append('--ros-master')
         command = self.trial.planner.remote_python('-u', '-m', 'bearing_workcell.hil_action', '--serve', *flags)
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         text=True, bufsize=1)
@@ -228,7 +299,8 @@ class JetsonActions:
         try:
             self.board = self.wait_event('ready', timeout('pick_place_action'))
             if (self.board['server'] != SERVER or self.board['host'] != self.trial.planner.board['host']
-                    or self.board.get('routes', False) != self.routes):
+                    or self.board.get('routes', False) != self.routes
+                    or self.board.get('ros_master', False) != self.ros_master):
                 raise ValueError('Unexpected USB action server')
         except BaseException:
             self.close()
@@ -239,11 +311,12 @@ class JetsonActions:
         try:
             for line in self.process.stdout:
                 msg = json.loads(line)
-                if msg['event']=='interrupt' and self.active and msg.get('ticket')==self.ticket:
+                if msg['event'] == 'interrupt' and (
+                        self.ros_master or self.active and msg.get('ticket') == self.ticket):
                     self.trial.arm.interrupt()
                 self.events.put(msg)
         finally:
-            if self.active and not self.closing:
+            if (self.active or self.ros_master) and not self.closing:
                 self.trial.arm.interrupt()
             self.events.put(dict(event='disconnect'))
 
@@ -277,6 +350,73 @@ class JetsonActions:
             raise TimeoutError(result['reason'])
         return result
 
+    def actuate(self, request, msg):
+        goal, idx = wire_goal(request), request.pocket_idx
+        started = monotonic()
+        if self.ros_master:
+            self.send('confirm')
+            msg = self.wait_event('confirmed', timeout('modbus_io'))
+        if not 0 < msg['remaining_s'] <= timeout('pick_place_action'):
+            raise TimeoutError('Invalid or expired board deadline')
+        self.trial.arm.deadline = started + msg['remaining_s']
+        self.trial.record('JetsonActionGoal', idx=idx, goal_uuid=self.ticket,
+                          host=self.board['host'], server=SERVER, goal=goal)
+
+        def progress(phase, ratio):
+            self.send('feedback', phase=phase, progress=ratio)
+        try:
+            if self.ros_master:
+                self.trial.check_joint_allowed()
+            if self.routes:
+                error = self.trial.place_goal(request, progress)
+            else:
+                xyz = [request.pick_x_m, request.pick_y_m, request.pick_z_m]
+                error = self.trial.place(idx, xyz, progress)
+            if monotonic() >= self.trial.arm.deadline:
+                raise TimeoutError('Gazebo action budget exhausted')
+        except Exception as exc:
+            self.trial.arm.interrupt()
+            self.trial.record('SimulationAbort', idx=idx, during=self.trial.stage,
+                              fail_code=failure_code(exc), reason=str(exc))
+            self.send('abort', fail_code=failure_code(exc), reason=str(exc))
+            return False
+        else:
+            self.send('result', place_err_mm=error)
+            return True
+
+    def serve(self):
+        """Serve an independent USB ROS client, without per-goal SSH registration."""
+        if not self.ros_master:
+            raise RuntimeError('Use the ROS master profile')
+        try:
+            while True:
+                try:
+                    msg = self.events.get(timeout=timeout('modbus_io'))
+                except Empty:
+                    continue  # Idle server. No action in progress.
+                if msg['event'] == 'interrupt':
+                    # Keep ROS alive for get_result. Both sides latch a stop until restart.
+                    continue
+                if msg['event'] != 'execute':
+                    raise ConnectionError('Unexpected Jetson message: '+msg['event'])
+                self.ticket = UUID(hex=msg['ticket']).hex
+                request = PickPlace.Goal(**msg['goal'])
+                if not stopped_belt_goal(request):
+                    raise ValueError('Invalid routed goal from board')
+                self.active = True
+                try:
+                    self.actuate(request, msg)
+                except (TimeoutError, RuntimeError) as exc:
+                    self.trial.arm.interrupt()
+                    self.send('abort', fail_code=failure_code(exc), reason=str(exc))
+                self.active = False
+                self.trial.arm.deadline = float('inf')
+        finally:
+            if self.active:
+                self.trial.arm.interrupt()
+            self.active = False
+            self.trial.arm.deadline = float('inf')
+
     def pick(self, idx, xyz):
         return self.pick_goal(test_goal(idx, xyz))
 
@@ -293,34 +433,16 @@ class JetsonActions:
         client = None
         awaiting_actuator = False
         try:
-            self.send('arm', goal=goal)
-            self.wait_event('armed', timeout('inspect_service'))
+            if not self.ros_master:
+                self.send('arm', goal=goal)
+                self.wait_event('armed', timeout('inspect_service'))
             client = subprocess.Popen([sys.executable, '-m', 'bearing_workcell.hil_action', '--client',
                                        self.ticket, json.dumps(goal)], stdout=subprocess.PIPE, text=True)
             msg = self.wait_event('execute', timeout('inspect_service')*2, client)
             awaiting_actuator = True
             if msg['goal'] != goal:
                 raise ValueError('Received unexpected goal from board')
-            self.trial.record('JetsonActionGoal', idx=idx, goal_uuid=self.ticket,
-                              host=self.board['host'], server=SERVER, goal=goal)
-            self.trial.arm.deadline = monotonic() + min(timeout('pick_place_action'), msg['remaining_s'])
-            def progress(phase, ratio):
-                self.send('feedback', phase=phase, progress=ratio)
-            try:
-                if self.routes:
-                    error = self.trial.place_goal(request, progress)
-                else:
-                    xyz = [request.pick_x_m, request.pick_y_m, request.pick_z_m]
-                    error = self.trial.place(idx, xyz, progress)
-                if monotonic() >= self.trial.arm.deadline:
-                    raise TimeoutError('Gazebo action budget exhausted')
-            except Exception as exc:
-                self.trial.arm.interrupt()
-                self.trial.record('SimulationAbort', idx=idx, during=self.trial.stage,
-                                  fail_code=failure_code(exc), reason=str(exc))
-                self.send('abort', fail_code=failure_code(exc), reason=str(exc))
-            else:
-                self.send('result', place_err_mm=error)
+            self.actuate(request, msg)
             awaiting_actuator = False
             result = self.client_reply(client)
             if result['idx'] != idx or result['status'] not in (4, 5, 6):
@@ -368,10 +490,13 @@ if __name__ == '__main__':
     group.add_argument('--serve', action='store_true')
     group.add_argument('--client', nargs=2, metavar=('UUID','GOAL'))
     parser.add_argument('--routes', action='store_true', help='Allow team-pitch A/B/NG simulation goals')
+    parser.add_argument('--ros-master', action='store_true', help='Accept routed USB ROS goals without prearming')
     args = parser.parse_args()
+    if args.ros_master and not args.routes:
+        parser.error('--ros-master requires --routes')
     if args.routes and not args.serve:
         parser.error('--routes requires --serve')
     if args.serve:
-        board_server(routes=args.routes)
+        board_server(routes=args.routes, ros_master=args.ros_master)
     else:
         master_client(*args.client)

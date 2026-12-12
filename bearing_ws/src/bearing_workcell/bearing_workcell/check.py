@@ -20,7 +20,7 @@ from .conveyor import State
 from .settings import BENCH, CFG, LOCAL, OFFSETS, PORT, TRAJECTORY, UNIT, local_only, timeout
 
 
-def feed(client):
+def feed(client, *, guard=None):
     """Return seconds for a new feed, or None when resuming a completed feed."""
     def request(method, *args):
         begin = monotonic()
@@ -53,6 +53,8 @@ def feed(client):
                 raise RuntimeError('No IDLE after DONE')
             sleep(poll)
 
+    if guard:
+        guard()
     initial = status()
     if initial == State.DONE:
         acknowledge_done()
@@ -62,12 +64,21 @@ def feed(client):
     command(0)
     if status() != State.IDLE:
         raise RuntimeError('No IDLE acknowledgement')
+    if guard:
+        guard()
     start = monotonic()
     command(1)
     if status() != State.MOVING:
         raise RuntimeError('No MOVING acknowledgement')
     while True:
         current = status()
+        if guard:
+            try:
+                guard()
+            except RuntimeError:
+                if current == State.MOVING:
+                    command(0)  # The simulated server latches FAULT on a stop in motion.
+                raise
         if monotonic()-start >= timeout('conveyor_step'):
             raise TimeoutError('COM_TIMEOUT')
         if current == State.DONE:
@@ -75,6 +86,8 @@ def feed(client):
         if current != State.MOVING:
             raise RuntimeError('Conveyor FAULT')
         sleep(poll)
+    if guard:
+        guard()
     # A repeated REQ must not issue a second feed.
     command(1)
     sleep(poll*2)

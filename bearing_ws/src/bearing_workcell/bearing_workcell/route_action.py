@@ -1,4 +1,5 @@
 """Part A stateless PickPlace endpoint for the isolated, team-pitch Gazebo fixture."""
+import argparse
 from math import sqrt
 from pathlib import Path
 import re
@@ -14,7 +15,8 @@ from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 from .arm import SO101, motion_limits, trajectory
 from .geometry import NG_PLATE_HEIGHT_M
 from .hil import spinning
-from .hil_action import PARTS, part_height, routed_goal, stopped_belt_goal
+from .hil_plan import JetsonPlanner
+from .hil_action import JetsonActions, PARTS, part_height, routed_goal, stopped_belt_goal
 from .kinematics import solve
 from .pick_action import ENDPOINT, PickFailure, PickServer
 from .settings import ARM, BENCH, CFG, OFFSETS, local_only
@@ -147,15 +149,25 @@ class RouteTrial(Trial):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--jetson-plan-socket', type=Path,
+                        help='Serve USB ROS goals on Jetson with the native Gazebo route fixture')
+    args = parser.parse_args()
     local_only()
     if CFG['system']['mode'] != 'sim' or not Path('bearing_ws/src/bearing_workcell').is_dir():
         raise RuntimeError('Start in the simulation project root')
     rclpy.init()
     node = rclpy.create_node('part_a_route_server')
-    trial = RouteTrial(node)
+    trial = RouteTrial(node, native=args.jetson_plan_socket is not None)
     try:
         with spinning(node, multi=True):
             trial.guard()
+            if args.jetson_plan_socket is not None:
+                with JetsonPlanner(args.jetson_plan_socket) as trial.planner:
+                    with JetsonActions(trial, routes=True, ros_master=True) as actions:
+                        print('Jetson USB PickPlace ready', flush=True)
+                        actions.serve()
+                return
             server = RouteServer(trial)
             try:
                 print('Route PickPlace ready', flush=True)

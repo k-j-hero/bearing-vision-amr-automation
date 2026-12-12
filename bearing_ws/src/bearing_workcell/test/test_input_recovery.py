@@ -204,3 +204,12 @@ def test_new_feed_reports_elapsed_time(monkeypatch):
     monkeypatch.setattr(check, 'sleep', lambda seconds: None)
     assert check.feed(client) >= 0
     assert commands(client) == [0, 1, 1, 0]
+
+
+@pytest.mark.parametrize('stop_at,expected', [(1, []), (2, [0]), (3, [0, 1, 0])])
+def test_guard_stops_mock_supply_on_usb_interruption(stop_at, expected):
+    client = modbus_client(State.IDLE, State.IDLE, State.MOVING, State.MOVING)
+    guard = Mock(side_effect=[None]*(stop_at-1) + [RuntimeError('E-stop')])
+    with pytest.raises(RuntimeError, match='E-stop'):
+        check.feed(client, guard=guard)
+    assert commands(client) == expected

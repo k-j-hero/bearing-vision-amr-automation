@@ -112,18 +112,21 @@ def batch_trial(trial, belt, actions, meshes, report, batch):
     for target, slot, pocket, part, marked in inputs:
         serial = len(report['cycles'])
         trial.record('feed', idx=serial, batch=batch, part=part, target=target, marked=marked)
+        trial.check_joint_allowed()
         body = spawn_part(trial, part, serial, meshes, staged=True, marked=marked)
-        elapsed = feed(belt)
+        elapsed = feed(belt, guard=trial.check_joint_allowed)
         if elapsed is None:
             raise RuntimeError('Unexpected existing feed in a fresh mixed trial')
         feed_ms = round(1000 * elapsed)
         trial.record('DONE', idx=serial, step_ms=feed_ms)
+        trial.check_joint_allowed()
         response = inspect_stop(trial, serial)
         goal = goal_for(response, target, slot, len(loaded))
         # Ground truth is a test oracle only. Abort instead of picking a misclassified part.
         expected = (part, 'NG' if marked else 'OK', 'NG_ZONE' if pocket == -1 else slot, pocket)
         if (goal.part_type, goal.verdict, goal.target_slot, goal.pocket_idx) != expected:
             raise RuntimeError(f'Unexpected classification or route for {body}: {goal}')
+        trial.check_joint_allowed()
         action = actions.pick_goal(goal)
         trial.require_retracted()
         trial.capture(f'seated-{serial}')
@@ -152,6 +155,8 @@ def main():
     parser.add_argument('--batches', type=int, default=5)
     parser.add_argument('--interleaved-ng', action='store_true',
                         help='Test consecutive marked rejects and one wrong-size part after pocket 0')
+    parser.add_argument('--ros-master', action='store_true',
+                        help='Exercise standard ROS goal admission without SSH pre-registration')
     args = parser.parse_args()
     local_only()
     if args.batches < 1 or CFG['system']['mode'] != 'sim' or not Path('bearing_ws/src/bearing_workcell').is_dir():
@@ -161,7 +166,8 @@ def main():
     trial = RouteTrial(node, native=True)
     for msg, topic in ((SpawnEntity, '/spawn_entity'), (DeleteEntity, '/delete_entity')):
         trial.calls[msg] = node.create_client(msg, topic, callback_group=ReentrantCallbackGroup())
-    report = dict(batches=args.batches, interleaved_ng=args.interleaved_ng, passed=False, cycles=[])
+    report = dict(batches=args.batches, interleaved_ng=args.interleaved_ng,
+                  ros_master=args.ros_master, passed=False, cycles=[])
     belt = ModbusTcpClient(LOCAL, port=PORT, timeout=timeout('modbus_io'), retries=0)
     try:
         with spinning(node, multi=True), TemporaryDirectory(prefix='mixed-belt-') as meshes:
@@ -174,7 +180,8 @@ def main():
             empty = inspect_stop(trial, -1)
             if (empty['part_type'], empty['verdict'], empty['fail_code']) != ('UNKNOWN', 'NONE', 'NONE'):
                 raise RuntimeError('Empty belt check failed')
-            with JetsonPlanner(args.jetson_plan_socket) as trial.planner, JetsonActions(trial, routes=True) as actions:
+            with JetsonPlanner(args.jetson_plan_socket) as trial.planner, \
+                    JetsonActions(trial, routes=True, ros_master=args.ros_master) as actions:
                 for batch in range(args.batches):
                     batch_trial(trial, belt, actions, Path(meshes), report, batch)
             trial.record('PASS')

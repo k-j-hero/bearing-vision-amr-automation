@@ -89,6 +89,7 @@ class PickServer:
             result.fail_code = 'NONE'
             handle.succeed()
         except Exception as exc:
+            result.success = False
             self.trial.arm.interrupt()
             self.trial.node.get_logger().error(str(exc))
             result.fail_code = failure_code(exc)
