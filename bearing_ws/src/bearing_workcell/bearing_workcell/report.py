@@ -1,0 +1,174 @@
+"""Build a self-contained read-only diagnostic report. No robot connections or cloud requests."""
+import argparse
+import base64
+import csv
+from hashlib import sha256
+import json
+from pathlib import Path
+
+import numpy as np
+import cv2
+
+from .inspection import marker_center
+
+from .review import advice
+from .evidence import source_filename
+from .settings import SHARE
+
+
+def picture(path):
+    if not path.is_file():
+        return None
+    mime = {'.jpg': 'jpeg', '.png': 'png'}[path.suffix]
+    if path.read_bytes()[:2] != (b'\xff\xd8' if mime == 'jpeg' else b'\x89P'):
+        raise ValueError('Invalid image header')
+    return 'data:image/'+mime+';base64,'+base64.b64encode(path.read_bytes()).decode('ascii')
+
+
+def trial(folder):
+    rows = [json.loads(line) for line in (folder/'telemetry.jsonl').read_text().splitlines()]
+    samples, steps = [], {}
+    for row in rows:
+        p = row['phase']
+        if p == 'feed':
+            i = row['idx']
+            steps = dict(name=f'포켓 {i}', before=picture(folder/f'inspect-{i}.png'),
+                         after=picture(folder/f'seated-{i}.png'))
+            if 'batch' in row:
+                steps.update(name=f"{row['batch']+1}차 · 공급 {i+1}", target=row['target'],
+                             batch=row['batch']+1, serial=i+1)
+            samples.append(steps)
+        if p == 'route' and 'batch' in steps:
+            dest = 'NG' if row['slot'] == 'NG_ZONE' else f"{row['slot'][-1]}{row['idx']+1}"
+            steps['name'] = f"{steps['batch']}차 · {dest}"
+            steps['route'] = row['slot']
+        if p == 'route_verified':
+            steps['retracted_mm'] = row['place_err_mm']
+        if p == 'DONE':
+            steps['feed'] = row['step_ms']
+        if p == 'Jetson':
+            steps['result'] = row['response']
+        if p == 'RELEASE':
+            steps.update(arm=row['step_ms'], physical=row['centre_err_mm'])
+        if p == 'verify' and len(samples) > row['idx']:
+            samples[row['idx']].setdefault('optical', row['optical_mm'])
+        if p == 'joint_request':
+            steps['joint'] = row['joint']
+        if p == 'joint_complete':
+            steps.pop('joint', None)
+        if p == 'PickPlace':
+            steps['action'] = row
+        if p == 'failed':
+            steps['error'] = row['reason']
+            steps['stage'] = row['during']
+            steps['after'] = picture(folder/'failure.png')
+    if not samples:
+        samples.append(dict(name='초기화', error=rows[-1].get('reason', '기록 부족')))
+    total = rows[-1]['t_ms']
+    return dict(label=folder.name, samples=samples, total=total, passed=rows[-1]['phase']=='PASS',
+                feed=sum(s.get('feed',0) for s in samples), arm=sum(s.get('arm',0) for s in samples),
+                jetson=sum(s.get('result',{}).get('step_ms',0) for s in samples),
+                transfer=picture(folder/'transferred.png'))
+
+
+def inspection(file, debug_images=None):
+    data = json.loads(file.read_text())
+    frame = file.with_name(source_filename(data))
+    if data.get('sha256') and sha256(frame.read_bytes()).hexdigest() != data['sha256']:
+        raise ValueError('Source checksum mismatch')
+    stamp = data.get('camera', {}).get('stamp_ns')
+    debug = None
+    if debug_images and isinstance(stamp, int):
+        debug = picture(debug_images/f'{stamp}.jpg')
+    return dict(name=file.parent.name, result=data['result'], before=picture(frame),
+                debug=debug, method=data.get('surface_method'), offset=data.get('pick_center_offset_mm'),
+                after=picture(file.with_name('roi.png')), advice=advice(data),
+                scores=data.get('candidates', []), timing=[data.get('frame_wait_ms'),
+                data.get('inference_and_geometry_ms')], camera=data.get('camera'))
+
+
+def incident(folder):
+    data = json.loads((folder/'incident.json').read_text())
+    events = data['timeline']
+    joints = [x for x in events if x['kind']=='joints']
+    trigger = next((x for x in events if x['kind']=='trigger'), None)
+    frames = []
+    reference = None
+    seen = 0
+    previous_stamp = None
+    reversals = 0
+    for x in data['frames']:
+        file = folder/x['file']
+        if file.resolve().parent != folder.resolve():
+            raise ValueError('Image outside incident')
+        pose = min(joints, key=lambda r: abs(r['t_ms']-x['t_ms']), default=None)
+        image = cv2.imread(str(file))
+        marker = marker_center(image) if image is not None else None
+        drift = None
+        if marker is not None:
+            seen += 1
+            if reference is None:
+                reference = marker
+            drift = round(float(np.linalg.norm(marker-reference)),2)
+        stamp = x['camera']['stamp_ns']
+        if previous_stamp is not None and stamp <= previous_stamp:
+            reversals += 1
+        previous_stamp = stamp
+        frames.append(dict(t=x['t_ms'], before=picture(file), joints=pose, marker_drift_px=drift))
+    return dict(label=folder.name, mode=data['mode'], run=data['run_id'], trigger=trigger,
+                samples=frames, marker_count=seen, nonincreasing=reversals, poses=len(joints), errors=[e for e in events if e['kind']!='joints'][-10:])
+
+
+def render(paths, output, debug_images=None):
+    if debug_images and (not debug_images.is_dir()
+                         or sum(bool(list(f.glob('*/inspection.json'))) for f in paths) != 1):
+        raise ValueError('Specify one board inspection run and its matching debug directory')
+    content = dict(trials=[], inspections=[], incidents=[], latency=[], matrix=[], pairs=[])
+    for folder in paths:
+        if (folder/'observations.jsonl').exists():
+            from .vision_score import score
+            for sample in score(folder):
+                sample['before'] = picture(folder/sample['input'])
+                sample['roi'] = picture(folder/'rois'/(sample['input']+'.png'))
+                content['matrix'].append(sample)
+        elif (folder/'paired.csv').exists():
+            groups = {}
+            with (folder/'paired.csv').open() as stream:
+                for row in csv.DictReader(stream):
+                    k = (row['source'], int(row['angle']))
+                    file = folder/row['file']
+                    if file.resolve().parent != folder.resolve():
+                        raise ValueError('Image outside paired experiment')
+                    group = groups.setdefault(k, dict(source=k[0],angle=k[1],truth=row['expected']))
+                    group[row['channel']] = dict(image=picture(file),result=row['verdict'])
+            content['pairs'].extend(groups.values())
+        elif (folder/'telemetry.jsonl').exists():
+            content['trials'].append(trial(folder))
+        elif (folder/'incident.json').exists():
+            content['incidents'].append(incident(folder))
+        elif (folder/'timing.json').exists():
+            items = json.loads((folder/'timing.json').read_text())['calls']
+            if items:
+                p = np.percentile([s['rtt_ms'] for s in items], [50,95,100])
+                content['latency'].append([len(items), *p.round(2)])
+        elif list(folder.glob('*/inspection.json')):
+            content['inspections'].extend(inspection(f, debug_images) for f in sorted(folder.glob('*/inspection.json')))
+        else:
+            raise ValueError(f'Unknown evidence directory {folder}')
+    content['trials'].sort(key=lambda r:r['label'], reverse=True)
+    content['incidents'].sort(key=lambda r:r['label'], reverse=True)
+    html = (SHARE/'config/diagnosis.html').read_text()
+    output.write_text(html.replace('<!--DATA-->', json.dumps(content, ensure_ascii=False,
+                      allow_nan=False).replace('<', r'\u003c')))
+    print(output.resolve())
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('folders', nargs='+', type=Path)
+    parser.add_argument('--debug-images', type=Path, help='Stamped debug JPEGs from one matching run')
+    parser.add_argument('--out', type=Path, default=Path('logs/dev/part-a.html'))
+    a = parser.parse_args()
+    if not a.out.resolve().is_relative_to(Path('logs/dev').resolve()) or a.out.suffix != '.html':
+        parser.error('Use an HTML file under logs/dev')
+    render(a.folders, a.out, a.debug_images)

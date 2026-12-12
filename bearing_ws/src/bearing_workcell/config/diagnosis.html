@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>파트 A · 시험 기록 분석</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f6f5,#101919);--paper:light-dark(white,#182322);--ink:light-dark(#172724,#f2f7f6);--soft:light-dark(#465d59,#b6c9c4);--line:light-dark(#d6dfdc,#354744);--main:light-dark(#065e55,#8ce2ce);--on:light-dark(white,#06211d)}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1160px;padding:clamp(12px,3vw,36px);background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+header,nav,.strip{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+header{justify-content:space-between}h1,h2,p{margin:0}h1{font-size:1.55rem}h2{font-size:1.05rem}p,small,figcaption{color:var(--soft)}small{letter-spacing:.05em}nav{margin:22px 0}
+button,select{padding:10px 14px;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:8px;max-width:100%;font:inherit;cursor:pointer}button[aria-pressed=true]{background:var(--main);color:var(--on);border-color:var(--main)}
+button:hover,select:hover{outline:2px solid var(--main)}
+section{padding:clamp(13px,2vw,24px);background:var(--paper);border:1px solid var(--line);border-radius:14px}
+.summary,.strip,section>p{margin:12px 0}.summary{display:flex;flex-wrap:wrap;gap:10px 32px}.summary>div{display:grid;font-size:.88rem;color:var(--soft)}strong{font-size:1.22rem;color:var(--ink)}
+.figure{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:20px 0}figure{margin:0;min-width:0}img,.missing{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:var(--bg);border-radius:8px;margin-top:6px}.missing{display:grid;place-items:center;color:var(--soft)}.roi{image-rendering:pixelated}
+input[type=range]{width:100%;accent-color:var(--main);margin:1rem 0}
+pre{white-space:pre-wrap;word-break:break-word;font:14px/1.55 ui-monospace,monospace}footer{margin:18px 0;color:var(--soft);font-size:.88rem}
+hr{border:0;border-top:1px solid var(--line);margin:18px 0}
+@media(max-width:690px){.figure{grid-template-columns:1fr}body{font-size:15px}nav, .strip{gap:6px}button{padding:9px 11px}}
+</style>
+<header><div><small>BEARING AUTOMATION　/　PART A</small><h1>시험 기록 분석</h1></div><p>로컬 기록 · 읽기 전용</p></header>
+<nav aria-label="기록 종류"></nav><main></main>
+<footer>시뮬레이션 좌표와 실측값은 구분해서 사용하세요. 사진은 저장된 기록이며 로봇에 명령을 보내지 않습니다.</footer>
+<script id="records" type="application/json"><!--DATA--></script>
+<script>
+const data=JSON.parse(document.querySelector('#records').textContent), main=document.querySelector('main'), nav=document.querySelector('nav')
+function el(parent,tag,text,cls){let x=document.createElement(tag);if(text!=null)x.textContent=text;if(cls)x.className=cls;parent.append(x);return x}
+function btn(parent,title,fn){const x=el(parent,'button',title);x.onclick=()=>{for(const b of parent.children)b.setAttribute('aria-pressed',String(b===x));fn()};return x}
+function stats(box,pairs){const a=el(box,'div',null,'summary');for(const [label,value] of pairs){const d=el(a,'div',label);el(d,'strong',value)}}
+function photo(parent,title,src,roi=false){let f=el(parent,'figure');el(f,'figcaption',title);if(src){const i=el(f,'img');i.src=src;i.alt=title;if(roi)i.className='roi'}else el(f,'div','저장된 이미지 없음','missing')}
+const sec=n=>n==null?'—':(n/1000).toFixed(2)+' s', mm=n=>n==null?'—':n.toFixed(2)+' mm'
+function tab(name,fn){btn(nav,name,()=>{main.replaceChildren();fn(el(main,'section'))})}
+function select(box,labels,fn){let s=el(box,'select');s.setAttribute('aria-label','기록 선택');labels.forEach(l=>el(s,'option',l));let d=el(box,'article');s.onchange=()=>{d.replaceChildren();fn(d,s.selectedIndex)};s.onchange()}
+if(data.trials.length)tab('공정별 소요 시간',box=>select(box,data.trials.map(t=>(t.passed?'통과':'중단')+' · '+t.label), (b,index)=>{
+ const t=data.trials[index];stats(b,[['전체',sec(t.total)],['공급',sec(t.feed)],['SO-101 완료 구간',sec(t.arm)],['Jetson 검사',t.jetson?sec(t.jetson):'미사용'],['나머지',sec(t.total-t.feed-t.arm-t.jetson)]])
+ el(b,'p','나머지 시간에는 준비, 통신, 검증, 모의 인수 및 중단된 동작이 포함됩니다.')
+ el(b,'hr');const list=el(b,'div',null,'strip'), d=el(b,'div');d.setAttribute('aria-live','polite')
+ t.samples.forEach(s=>btn(list,s.name+(s.error?' · 중단':''),()=>{d.replaceChildren()
+ if(s.target)el(d,'h2',s.serial+'번째 공급 · 주문 '+s.target+' · 검사 '+(s.result?.part_type??'미확인')+' '+(s.result?.verdict??'')+' → '+(s.route??'보류'))
+ stats(d,[['공급',sec(s.feed)],['검사',sec(s.result?.step_ms)],['팔 동작',sec(s.arm)],['적재 직후 영상 오차',mm(s.optical)],[s.retracted_mm==null?'해제 시 위치 오차':'퇴피 후 위치 오차',mm(s.retracted_mm??s.physical)]])
+ if(s.error){el(d,'h2',s.stage+' · '+s.error)
+ if(s.joint)el(d,'p','마지막 요청 '+s.joint+' · 조인트 응답, /clock, Gazebo 로그 순으로 확인')
+ if(!s.after)el(d,'p','실패 시점 사진이 없습니다. 직전 공급 사진과 카메라 송신 시각, /clock 및 서비스 응답 기록을 대조하세요.')}
+ if(s.action)el(d,'p','액션 진행 · '+s.action.feedback.join(' → ')+'　'+s.action.fail_code)
+ let row=el(d,'div',null,'figure');photo(row,'공급 직후 · 노트북',s.before);photo(row,s.error?'실패 시점':'팔 회피 후 · 상단 카메라',s.after)}))
+ if(t.transfer)btn(list,'모의 인수 후',()=>{d.replaceChildren();photo(d,'시험용 흡착컵 이송 · 고정 조인트 사용',t.transfer)})
+ list.children[t.samples.length-1].click()
+}))
+const labels={clear:'일반 조명',bright_mark:'밝은 선',fine_mark:'가는 선',dark_mark:'어두운 선',dim:'어두운 조명',glare:'난반사',no_marker:'마커 가림',empty:'빈 벨트'}
+const routes={ACCEPT:'양품 후보',DEFECT:'불량 후보',WRONG_SIZE:'규격 다름',HOLD:'보류'}
+if(data.matrix.length)tab('규격과 불량 판정',box=>{
+ const rows=[...data.matrix].sort((a,b)=>Number(a.match)-Number(b.match))
+ const marks=rows.filter(r=>r.gt[1]==='NG'),diff=rows.filter(r=>r.expected_route==='WRONG_SIZE')
+ stats(box,[['예상과 일치',rows.filter(r=>r.match).length+' / '+rows.length],['표식 검출',marks.filter(r=>r.observed[1]==='NG').length+' / '+marks.length],['표식을 양품으로 판정',marks.filter(r=>r.observed[1]==='OK').length+'건'],['다른 규격 구분',diff.filter(r=>r.predicted_route==='WRONG_SIZE').length+' / '+diff.length]])
+ el(box,'p','Jetson · 608ZZ 주문 가정 · 합성 표식 시험 · 판정이 다른 사례부터 표시')
+ select(box,rows.map(r=>(r.match?'일치':'확인 필요')+' · '+r.source_part+' · '+labels[r.condition]+' · '+r.input.slice(0,3)), (b,i)=>{
+  const r=rows[i];stats(b,[['기대 결과',r.gt.slice(0,2).join(' / ')],['관측 결과',r.observed.slice(0,2).join(' / ')],['오류 코드',r.observed[2]],['처리 시간',r.step_ms+' ms']])
+  el(b,'h2','기대 경로 '+routes[r.expected_route]+'　→　관측 경로 '+routes[r.predicted_route])
+  const row=el(b,'div',null,'figure');photo(row,'전송한 모의 영상',r.before);photo(row,'노트북에서 재현한 검사 영역',r.roi,true)
+  el(b,'p',r.input+'　·　원본 '+r.source)
+ })
+})
+if(data.pairs.length)tab('해상도 비교',box=>{
+ const channels=['raw720','area360','jpeg360'], names=['1280 × 720 원본','640 × 360 축소','640 × 360 JPEG']
+ const pairs=[...data.pairs].sort((a,b)=>Number(a.jpeg360.result===a.truth)-Number(b.jpeg360.result===b.truth))
+ const positives=pairs.filter(p=>p.truth==='NG')
+ stats(box,channels.map((c,i)=>[names[i],positives.filter(p=>p[c].result==='NG').length+' / '+positives.length]))
+ el(box,'p','노트북 GPU · 동일한 608ZZ 장면과 가중치 · 같은 위치의 검사 영역을 확대해 비교')
+ select(box,pairs.map(r=>r.source+' · '+(r.angle<0?'표식 없음':'표식 방향 '+r.angle+'°')), (b,i)=>{
+  const p=pairs[i]
+  el(b,'h2','기대 판정 '+p.truth)
+  const grid=el(b,'div',null,'figure')
+  grid.style.gridTemplateColumns='repeat(auto-fit,minmax(min(220px,100%),1fr))'
+  channels.forEach((c,j)=>photo(grid,names[j]+' · '+p[c].result,p[c].image,true))
+ })
+})
+if(data.inspections.length)tab('Jetson 검사 근거',box=>select(box,data.inspections.map((r,i)=>(i+1)+' · '+r.result.part_type+' / '+r.result.verdict+' / '+r.result.fail_code),(b,i)=>{
+ const x=data.inspections[i], r=x.result
+ stats(b,[['처리 시간',r.step_ms+' ms'],['프레임 대기',(x.timing[0]??'—')+' ms'],['기하와 추론',(x.timing[1]??'—')+' ms'],['포화 비율',(r.glare_pixel_ratio*100).toFixed(2)+'%']])
+ el(b,'h2',x.advice);el(b,'p',x.scores.map(([c,v])=>(c?'표식':'링')+' '+v.toFixed(3)).join('　')||'판정 후보 없음')
+ if(x.method)el(b,'p','표면 검사 '+x.method+'　·　정지 중심 편차 '+mm(x.offset))
+ let row=el(b,'div',null,'figure');photo(row,'보드가 받은 원본',x.before);photo(row,'검사 영역 · 확대',x.after,true)
+ if(x.debug)photo(b,'같은 촬영 시각의 디버그 영상 · 표시용 JPEG',x.debug)
+ el(b,'p','검사 기록 '+x.name+'　·　프레임 '+(x.camera?.stamp_ns??'없음')+' ns')
+}))
+if(data.incidents.length)tab('실패 전후 프레임',box=>select(box,data.incidents.map(r=>r.label),(b,i)=>{
+ const c=data.incidents[i],a=c.samples,t=c.trigger?.t_ms??0
+ el(b,'h2',c.mode+'　·　'+c.run+'　·　'+(c.trigger?.reason??'이벤트 정보 없음'))
+ el(b,'p','마커 검출 '+c.marker_count+' / '+a.length+'장　·　영상 시각 중복 또는 역행 '+c.nonincreasing+'회')
+ el(b,'p','동기 영상 '+a.length+'장　·　관절 표본 '+c.poses+'개　·　가까운 수신 시각 기준')
+ if(a.length){let s=el(b,'input');s.type='range';s.min=0;s.max=a.length-1;s.value=Math.max(0,a.findIndex(x=>x.t>=t));s.setAttribute('aria-label','기록 프레임')
+ const d=el(b,'div');s.oninput=()=>{let x=a[s.value];d.replaceChildren();photo(d,'이벤트 기준 '+(x.t-t)+' ms　·　'+(x.marker_drift_px==null?'기준 마커 미검출':'첫 검출 대비 마커 이동 '+x.marker_drift_px+' px'),x.before);if(x.joints)el(d,'pre','관절값 · rad　수신 차이 '+(x.joints.t_ms-x.t)+' ms\n'+x.joints.names.map((n,k)=>n+' '+x.joints.positions_rad[k]?.toFixed(4)).join('　'))};s.oninput()}
+ el(b,'pre',c.errors.map(x=>x.t_ms+' ms　'+(x.line??x.reason??x.error)).join('\n'))
+}))
+if(data.latency.length)tab('검사 응답 지연',box=>{for(const [n,p,q,r] of data.latency){stats(box,[['동일 장면 반복',n+'회'],['중앙값',p+' ms'],['95백분위',q+' ms'],['최댓값',r+' ms']]);el(box,'p','클라이언트 요청부터 응답까지의 경과 시간입니다. 서비스 탐색 시간은 제외했습니다.')}})
+nav.firstElementChild?.click()
+</script></html>
