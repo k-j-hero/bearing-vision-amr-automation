@@ -16,7 +16,7 @@ from bearing_workcell.calibration import Calibration
 from bearing_workcell.evidence import dev_path
 from bearing_workcell.fixture import world
 from bearing_workcell.geometry import shape, vec
-from bearing_workcell.settings import BENCH, OFFSETS
+from bearing_workcell.settings import BENCH, OFFSETS, timeout
 
 
 def development_folder(folder):
@@ -82,6 +82,7 @@ def make_scene(folder):
         plugin.set('name', f'test_rgb_{index}')
         plugin.find('ros/namespace').text = f'/calibration_{index}'
         ET.SubElement(plugin, 'camera_name').text = 'rgb'
+        plugin.find("ros/parameter[@name='.color.image_raw.format']").set('name', '.rgb.image_raw.format')
         worktable.append(sensor)
 
     truth = {
@@ -94,8 +95,9 @@ def make_scene(folder):
 
 def capture_view(node, folder, index):
     import rclpy
-    from rclpy.qos import QoSProfile
-    from sensor_msgs.msg import CameraInfo, Image
+    from rclpy.qos import qos_profile_sensor_data
+    from sensor_msgs.msg import CameraInfo, CompressedImage
+    from bearing_workcell.camera import hil_encoding
     from bearing_workcell.evidence import metadata
 
     images = {}
@@ -110,16 +112,15 @@ def capture_view(node, folder, index):
             del buffer[next(iter(buffer))]
 
     topic = f'/calibration_{index}/rgb'
-    qos = QoSProfile(depth=3)
     subscriptions = [
-        node.create_subscription(Image, f'{topic}/image_raw', receive, qos),
-        node.create_subscription(CameraInfo, f'{topic}/camera_info', receive, qos),
+        node.create_subscription(CompressedImage, f'{topic}/image_raw/compressed', receive, qos_profile_sensor_data),
+        node.create_subscription(CameraInfo, f'{topic}/camera_info', receive, qos_profile_sensor_data),
     ]
     try:
-        deadline = monotonic() + 45
+        deadline = monotonic() + timeout('inspect_service')
         while not (images.keys() & camera_infos.keys()):
             if monotonic() > deadline:
-                raise TimeoutError(f'View {index} unavailable: {node.get_topic_names_and_types()}')
+                raise TimeoutError(f'COM_TIMEOUT: view {index} unavailable: {node.get_topic_names_and_types()}')
             rclpy.spin_once(node, timeout_sec=0.25)
         key = max(images.keys() & camera_infos.keys())
         message = images[key]
@@ -128,12 +129,11 @@ def capture_view(node, folder, index):
         for subscription in subscriptions:
             node.destroy_subscription(subscription)
 
-    if message.encoding not in ('rgb8', 'bgr8'):
-        raise ValueError(f'Unsupported image encoding: {message.encoding}')
-    rows = np.frombuffer(message.data, dtype=np.uint8).reshape(message.height, message.step)
-    frame = rows[:, :message.width * 3].reshape(message.height, message.width, 3)
-    if message.encoding == 'rgb8':
-        frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
+    if hil_encoding(message, camera_infos[key]) != 'png':
+        raise ValueError('Use full-resolution lossless calibration images')
+    frame = cv2.imdecode(np.frombuffer(message.data, np.uint8), cv2.IMREAD_COLOR)
+    if frame is None or frame.shape[:2] != (info['height'], info['width']):
+        raise ValueError('Invalid calibration frame dimensions')
 
     path = folder / f'view-{index}.png'
     meta = path.with_suffix('.json')
