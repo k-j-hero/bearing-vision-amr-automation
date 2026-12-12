@@ -204,6 +204,19 @@ def inspection_times(empty, cycles):
                 p95_inspect_ms=float(np.percentile(timings, 95)), max_inspect_ms=max(timings))
 
 
+def check_retention(offsets, expected, cycle):
+    check(set(offsets) == set(expected) and all(0 <= v <= TOL_MM for v in offsets.values()),
+          f'Missing or displaced part at cycle {cycle}')
+
+
+def audit_unload(take, removed, retained, cycle):
+    event = take('fixture_unload', removed=removed)
+    # Earlier trials always unloaded an otherwise empty fixture and recorded no retained_mm.
+    offsets = event.get('retained_mm', {})
+    check_retention(offsets, retained, cycle)
+    return max(offsets.values(), default=0.)
+
+
 def audit(trial, board, weights, export=None):
     for folder in (trial, board):
         for name, installed in [('config.yaml', CFG), ('bench.yaml', BENCH)]:
@@ -213,8 +226,11 @@ def audit(trial, board, weights, export=None):
     check(any(line.split() == [model, weights.name] for line in manifest), 'Unknown model hash')
     report = json.loads((trial/'mixed.json').read_text())
     n, cycles = report['batches'], report['cycles']
-    check(CFG['system']['mode'] == 'sim' and CFG['system']['tray_capacity'] == 6
-          and report['passed'] is True and n > 0 and len(cycles) == 7*n, 'Incomplete mixed trial')
+    interleaved = report.get('interleaved_ng', False)
+    capacity = CFG['system']['tray_capacity']
+    per_batch = len(list(order_inputs(0, interleaved_ng=interleaved)))
+    check(CFG['system']['mode'] == 'sim' and capacity == 6 and isinstance(interleaved, bool)
+          and report['passed'] is True and n > 0 and len(cycles) == per_batch*n, 'Incomplete mixed trial')
     paths = sorted(board.glob('*/inspection.json'), key=lambda p: int(p.parent.name))
     check(len(paths) == len(cycles)+1, 'Expected one board inspection per cycle and one empty check')
     rows = [json.loads(line) for line in (trial/'telemetry.jsonl').read_text().splitlines()]
@@ -241,9 +257,10 @@ def audit(trial, board, weights, export=None):
     empty = take('Jetson', idx=-1)['response']
     check(empty['part_type'] == 'UNKNOWN', 'Expected empty belt before starting')
     loaded = []
+    worst_retention = 0.
     for i, row in enumerate(cycles):
-        batch, position = divmod(i, 7)
-        target, slot, idx, part, marked = list(order_inputs(batch))[position]
+        batch, position = divmod(i, per_batch)
+        target, slot, idx, part, marked = list(order_inputs(batch, interleaved_ng=interleaved))[position]
         route = 'NG_ZONE' if idx == -1 else slot
         obs = row['response']
         check((row['serial'], row['batch'], row['target'], row['part'], row['slot'], row['pocket'])
@@ -264,26 +281,30 @@ def audit(trial, board, weights, export=None):
         hosts.add(host)
         previous = capture(f'seated-{i}')
         inspect_original(paths[i+1], obs, low, previous, model)
-        loaded.append(body)
         offsets = row['retention_mm']
-        check(set(offsets) == set(loaded) and all(0 <= v <= TOL_MM for v in offsets.values()),
-              f'Missing or displaced part at cycle {i}')
-        if idx == 5:
+        check_retention(offsets, [*loaded, body], i)
+        worst_retention = max(worst_retention, *offsets.values())
+        if idx == -1:
+            worst_retention = max(worst_retention, audit_unload(take, [body], loaded, i))
+            continue
+        check(idx == len(loaded), 'Unexpected pocket order')
+        loaded.append(body)
+        if len(loaded) == capacity:
             take('fixture_full', batch=batch, slot=slot, parts=loaded)
-        if idx == -1 or (idx == 5 and batch+1 < n):
-            take('fixture_unload', removed=loaded)
-            loaded = []
+            if batch+1 < n:
+                audit_unload(take, loaded, [], i)
+                loaded = []
     finish = take('PASS')
     check(next(events, None) is None and len(hosts) == 1 and all(hosts), 'Extra events or changed board')
     if export is not None:
         export_stops(export, paths[1:], cycles)
     return dict(**inspection_times(empty, cycles), board=hosts.pop(), batches=n,
                 inspections=len(paths), actions=len(seen),
-                loaded=6*n, rejects=n, marked=sum(r['marked'] for r in cycles),
+                loaded=capacity*n, rejects=len(cycles)-capacity*n, marked=sum(r['marked'] for r in cycles),
                 total_ms=finish['t_ms'],
                 max_action_ms=max(r['action']['step_ms'] for r in cycles), max_fk_error_mm=max(errors),
                 placement_source='gazebo_ground_truth',
-                max_retention_error_mm=max(max(r['retention_mm'].values()) for r in cycles),
+                max_retention_error_mm=worst_retention,
                 model_sha256=model, urdf_sha256=urdf)
 
 

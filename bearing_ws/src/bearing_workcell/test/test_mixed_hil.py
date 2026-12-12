@@ -2,6 +2,7 @@
 from hashlib import sha256
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -91,6 +92,86 @@ def test_unload_only_test_bodies_after_retraction(master):
         master.clear_fixture(trial, ['ut_607ZZ_0', 'so101'])
     trial.require_retracted.assert_called_once()
     trial.call.assert_not_called()
+
+
+@pytest.mark.parametrize('batch', range(4))
+def test_consecutive_rejects_and_reject_between_good_parts(master, monkeypatch, tmp_path, batch):
+    """Drive the real batch loop with a mock belt, measured responses and simulated poses."""
+    from audit_mixed_hil import audit_unload
+    target = master.ORDERS[batch]
+    wrong = '607ZZ' if target == '608ZZ' else '608ZZ'
+    trial = Mock(trace=tmp_path)
+    world = {}
+    responses = [measured('608ZZ', 'NG'), measured('608ZZ', 'NG'), measured(target),
+                 measured(wrong)] + [measured(target)]*5
+    rejected = ['ut_608ZZ_0', 'ut_608ZZ_1', f'ut_{wrong}_3']
+    accepted = [f'ut_{target}_{i}' for i in (2, 4, 5, 6, 7, 8)]
+
+    def place(goal):
+        serial = len(report['cycles'])
+        body = f'ut_{goal.part_type}_{serial}'
+        assert not set(world).intersection(rejected)
+        world[body] = master.destination(goal) + [0., 0., master.TABLE]
+        return dict(success=True, status=4, fail_code='NONE')
+
+    def gazebocall(service, request):
+        if service == master.DeleteEntity:
+            assert request.name in rejected
+            del world[request.name]
+        else:
+            assert service == master.GetModelList
+            return SimpleNamespace(model_names=list(world))
+
+    monkeypatch.setattr(master, 'spawn_part', lambda t, part, i, *args, **kwargs: f'ut_{part}_{i}')
+    monkeypatch.setattr(master, 'inspect_stop', lambda t, i: responses[i])
+    monkeypatch.setattr(master, 'feed', Mock(return_value=1.))
+    trial.call.side_effect = gazebocall
+    trial.pos.side_effect = world.__getitem__
+    actions = Mock()
+    actions.pick_goal.side_effect = place
+    report = dict(cycles=[], interleaved_ng=True, batches=batch+1)
+    master.batch_trial(trial, None, actions, None, report, batch)
+    rows = report['cycles']
+    assert [r['pocket'] for r in rows] == [-1, -1, 0, -1, 1, 2, 3, 4, 5]
+    assert rows[3]['response']['verdict'] == 'OK' and rows[3]['slot'] == 'NG_ZONE'
+    assert set(rows[3]['retention_mm']) == {accepted[0], rejected[2]}
+    assert list(world) == accepted
+    events = [c.kwargs for c in trial.record.call_args_list if c.args[0] == 'fixture_unload']
+    assert [e['removed'] for e in events] == [[name] for name in rejected]
+    assert events[-1]['retained_mm'] == {accepted[0]: 0.}
+    assert audit_unload(Mock(return_value=events[-1]), [rejected[2]], [accepted[0]], 3) == 0.
+
+
+@pytest.mark.parametrize('problem', ['arm', 'stop', 'overlap'])
+def test_unload_stops_before_delete(master, problem):
+    trial = Mock()
+    if problem == 'arm':
+        trial.require_retracted.side_effect = RuntimeError('Arm is not clear')
+    if problem == 'stop':
+        trial.check_joint_allowed.side_effect = RuntimeError('E-stop')
+    name = 'ut_608ZZ_0'
+    with pytest.raises((RuntimeError, ValueError)):
+        master.clear_fixture(trial, [name], retain={name: None} if problem == 'overlap' else {})
+    trial.call.assert_not_called()
+
+
+@pytest.mark.parametrize('problem', ['stuck', 'missing', 'shifted'])
+def test_unload_requires_confirmed_removal_and_seated_goods(master, problem):
+    reject, accepted = 'ut_607ZZ_3', 'ut_608ZZ_2'
+    names = {'stuck': [reject, accepted], 'missing': [], 'shifted': [accepted]}[problem]
+    trial = Mock()
+    trial.call.return_value = SimpleNamespace(model_names=names)
+    trial.pos.return_value = 1.
+    with pytest.raises(RuntimeError):
+        master.clear_fixture(trial, [reject], retain={accepted: 0.})
+    trial.record.assert_not_called()
+
+
+@pytest.mark.parametrize('offsets', [{}, {'ut_607ZZ_3': 0.}, {'ut_608ZZ_2': 4.}])
+def test_audit_requires_post_unload_retention(master, offsets):
+    from audit_mixed_hil import audit_unload
+    with pytest.raises(ValueError, match='Missing or displaced'):
+        audit_unload(Mock(return_value=dict(retained_mm=offsets)), ['ut_607ZZ_3'], ['ut_608ZZ_2'], 3)
 
 
 def test_replay_export_uses_only_first_three_good_feeds_per_part(master, tmp_path, monkeypatch):
