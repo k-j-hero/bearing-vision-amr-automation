@@ -114,3 +114,15 @@
 - **결과 / 지표 변화**: 총 87개 인터페이스 ↔ 72개 기능(`P0` 54 / `P1` 14 / `P2` 4) 고아 항목 `0건` 검증 완료, 물리 충돌·통신 교착·SQL 크래시 요인을 코딩 착수 전 전량 제거
 - **관련 증빙**: `DEC-012`, `docs/08_전체_인터페이스_및_기능정의서.md`, `bearing_ws/src/bearing_interfaces/config/config.yaml`
 
+
+### [2026-12-12] [담당: 강주호(B)] Gate 2 1일차 파트 B 핵심 모듈(`F-B05`, `F-B02`, `F-B01`, `F-B15b`) · 3D STL(`F-C06`) · 물류 URDF(`F-C03b`) 구현
+- **태그 / 환경**: `Phase=Gate 2 Day 1 (branch: feat/b-day1-core)`
+- **대상 영역**: `bearing_ws/src/bearing_logistics/`, `bearing_ws/src/bearing_description/` *(파트 B 승인 범위; `bearing_workcell/`·`bearing_interfaces/` 미수정)*
+- **현상 / 문제 (근거)**: Gate 2(`12/12~15`) 1일차 목표에 따라 중앙 제어·로깅·도킹 중재 코어와 Onshape/Gazebo용 Waffle Pi 상단 데크(`Z=200mm`)·도킹 가이드 STL 및 URDF 구현 필요.
+- **조치 / 변경 내용 (이유)**:
+  - `bearing_logistics`(`ament_cmake`+`ament_cmake_python` 단일 패키지): `OperatorCmd.srv`, `PrecisionDock.action`, `config_loader.py`, `edge_logger.py`(15컬럼 CSV·즉시 `fsync`·NTP 검증), `slot_mutex.py`(6상태 FSM + `WAIT_AVAILABLE_SLOT` + `CorridorMutex`), `modbus_client.py`(4-Phase Req/Ack `0→1→3→0`), `cycle_fsm.py`(`NO_PART` + 3단계 예외 격리), `twist_mux_core.py`(`E-Stop > dock > nav`), ROS 2 실행 노드 2종(`orchestrator_node.py`, `twist_mux_node.py`) 및 `pytest` 단위 테스트 4종 작성
+  - `bearing_description`: Meter 단위 바이너리 STL 2종(`waffle_pi_tray_deck_v1.stl` `148×112×71mm`, `docking_alignment_guide_v1.stl` `225×350×260mm`), `logistics_cell.urdf.xacro`(Gazebo Classic 11 전용·단순 collision), `laser_filters_waffle_pi.yaml`(4개 스탠드오프 마스킹) 작성
+- **결과 / 지표 변화**: Windows 환경에서 코드·STL 바운딩박스·LF/BOM 정합성 검증 완료 → Ubuntu 22.04 전환 직후 `colcon build` 및 `pytest` 1차 실행 대기
+- **관련 증빙**: 브랜치 `feat/b-day1-core`, `bearing_ws/src/bearing_logistics/test/`, `bearing_ws/src/bearing_description/meshes/`
+
+
