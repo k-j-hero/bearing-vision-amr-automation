@@ -1,4 +1,4 @@
-"""Launch just the local Part A bench. No real endpoints."""
+"""Launch the local bench, or only Part A TF for an existing simulation."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -14,8 +14,24 @@ from bearing_workcell.settings import BENCH, CFG, VISION, local_only, timeout
 
 
 def setup(context):
-    local_only()
     mode = LaunchConfiguration('mode').perform(context)
+    tf_only = LaunchConfiguration('tf_only').perform(context) == 'true'
+    belt = LaunchConfiguration('belt_camera').perform(context) == 'true'
+    table_tf = LaunchConfiguration('publish_table_tf').perform(context)
+    publish_table = not tf_only if table_tf == 'auto' else table_tf == 'true'
+
+    def frames():
+        urdf = robot(publish_table_tf=publish_table, belt_camera=belt)
+        return Node(package='robot_state_publisher', executable='robot_state_publisher',
+                    namespace='so101', parameters=[{'use_sim_time': True,
+                        'robot_description': ParameterValue(urdf, value_type=str)}])
+
+    if tf_only:
+        if mode != 'sim':
+            raise ValueError('TF-only launch requires mode:=sim')
+        return [frames()]
+
+    local_only()
     gui = LaunchConfiguration('gui').perform(context) == 'true'
     hil = LaunchConfiguration('hil').perform(context) == 'true'
     native = LaunchConfiguration('native_inspection').perform(context) == 'true'
@@ -32,10 +48,9 @@ def setup(context):
     if count and (mode != 'sim' or part != '608ZZ' or not hil or
                   LaunchConfiguration('tray').perform(context) != 'suction'):
         raise ValueError('Handoff trial needs sim, 608ZZ, hil:=true and a suction tray')
-    belt = LaunchConfiguration('belt_camera').perform(context) == 'true'
     cell = Node(package='bearing_workcell', executable='cell', output='screen',
                 parameters=[{'use_sim_time': mode == 'sim', 'mode': mode, 'compressed': hil, 'part': part,
-                             'trial_picks': count, 'belt_camera': belt, 'route_feed': route_feed}],
+                             'trial_picks': count, 'route_feed': route_feed}],
                 on_exit=Shutdown(reason='Part A cell stopped'))
     if mode == 'mock':
         return [cell]
@@ -48,9 +63,8 @@ def setup(context):
     closeup = LaunchConfiguration('closeup').perform(context) == 'true'
     scene.write_text(world(hil and not native, Path(temp.name), part, suction, loaded, closeup,
                            count, belt_camera=belt, route_fixture=route_fixture, route_feed=route_feed))
-    urdf = robot()
     path = Path(temp.name) / 'so101.urdf'
-    path.write_text(urdf)
+    path.write_text(robot(gazebo=True))
     sdf = path.with_suffix(".sdf")
     sdf.write_text(gazebo_arm(path))
     wait = str(timeout('pick_place_action'))
@@ -61,9 +75,7 @@ def setup(context):
                             'libgazebo_ros_factory.so', str(scene)], output='screen',
                        additional_env={'GAZEBO_MODEL_DATABASE_URI': ''},
                        on_exit=Shutdown(reason='Gazebo stopped')),
-        Node(package='robot_state_publisher', executable='robot_state_publisher',
-             namespace='so101', parameters=[{'use_sim_time': True,
-                 'robot_description': ParameterValue(urdf, value_type=str)}]),
+        frames(),
         Node(package='gazebo_ros', executable='spawn_entity.py', output='screen',
              arguments=['-entity', 'so101', '-file', str(sdf), '-timeout', wait]),
         Node(package='controller_manager', executable='spawner', output='screen',
@@ -80,6 +92,10 @@ def setup(context):
 
 def generate_launch_description():
     return LaunchDescription([
+        DeclareLaunchArgument('tf_only', default_value='false', choices=['true', 'false'],
+                              description='Publish SO-101 and camera TF without launching the local bench.'),
+        DeclareLaunchArgument('publish_table_tf', default_value='auto', choices=['auto', 'true', 'false'],
+                              description='Auto publishes world to worktable only for the standalone bench.'),
         DeclareLaunchArgument('route_fixture', default_value='false', choices=['true','false']),
         DeclareLaunchArgument('route_feed', default_value='false', choices=['true','false']),
         DeclareLaunchArgument('trial_picks', default_value='0', choices=['0', '1', '6']),

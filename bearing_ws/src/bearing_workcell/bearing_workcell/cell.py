@@ -9,7 +9,6 @@ from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import Bool
 
-from .overhead import send_transforms
 from .conveyor import GazeboBelt, Registers, run_feeds
 from .settings import LOCAL, PORT, UNIT, local_only, timeout
 
@@ -30,9 +29,6 @@ async def run(node):
     trial = node.declare_parameter('trial_picks', 0).value
     route_feed = node.declare_parameter('route_feed', False).value
     registers = Registers()
-    belt_camera = node.declare_parameter('belt_camera', False).value
-    if mode == "sim":
-        send_transforms(node, belt_camera=belt_camera)
     loop = asyncio.get_running_loop()
     node.create_subscription(Bool, '/cell/emergency_stop',
                              lambda msg: loop.call_soon_threadsafe(registers.emergency, msg.data),

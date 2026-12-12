@@ -6,7 +6,7 @@ from .settings import ARM, BENCH, OFFSETS, SHARE, model, resolution
 
 
 from .belt_view import add_belt_camera
-from .overhead import add_overhead
+from .overhead import add_overhead, camera_frames
 from .handoff_fixture import add_handoff, pocket_walls
 from .tray import T, pockets, save_tray
 from .geometry import NG_PLATE_HEIGHT_M, add_bearing, conveyor, shape, tag, vec
@@ -102,8 +102,8 @@ def world(compressed, directory, part, suction=True, loaded=False, closeup=False
     return ET.tostring(root, encoding='unicode')
 
 
-def robot():
-    """Keep restored joint frames, masses and limits. Use proxy shapes in memory."""
+def _arm():
+    """Preserve the original joint names, masses and limits for both descriptions."""
     root = model()
     for item in root.findall('transmission'):
         root.remove(item)
@@ -145,13 +145,45 @@ def robot():
     ET.SubElement(mount, 'origin', xyz=vec(BENCH['handoff']['tcp_m']))
     tag(ET.SubElement(root, 'gazebo', reference='trial_tool_mount'), 'preserveFixedJoint', 'true')
     tag(ET.SubElement(root, 'gazebo', reference='trial_tcp'), 'gravity', 'false')
-    ET.SubElement(root, 'link', name='world')
-    base = ET.SubElement(root, 'joint', type='fixed', name='table_mount')
-    ET.SubElement(base, 'parent', link='world')
-    ET.SubElement(base, 'child', link='base_link')
-    x, y, z = OFFSETS['so101_base']
-    ET.SubElement(base, 'origin', xyz=vec((x, y, z + OFFSETS['table_height_abs'])),
-                  rpy=vec((0, 0, BENCH['base_yaw_rad'])))
+    return root
+
+
+def _fixed(root, name, parent, child, xyz, rpy):
+    joint = ET.SubElement(root, 'joint', type='fixed', name=name)
+    ET.SubElement(joint, 'parent', link=parent)
+    ET.SubElement(joint, 'child', link=child)
+    ET.SubElement(joint, 'origin', xyz=vec(xyz), rpy=vec(rpy))
+
+
+def robot(*, gazebo=False, publish_table_tf=False, belt_camera=False):
+    """Gazebo anchors to the floor. ROS publishes table-relative TF-06 and TF-07."""
+    root = _arm()
+    yaw = (0, 0, BENCH['base_yaw_rad'])
+    if gazebo:
+        # Keep the original model-local attachment names, including trial_tcp.
+        ET.SubElement(root, 'link', name='world')
+        x, y, z = OFFSETS['so101_base']
+        _fixed(root, 'table_mount', 'world', 'base_link', (x, y, z + OFFSETS['table_height_abs']), yaw)
+    else:
+        # ROS namespaces do not scope frame IDs. TB3 owns the unprefixed base_link.
+        links = {link.get('name'): 'so101_' + link.get('name') for link in root.findall('link')}
+        for link in root.findall('link'):
+            link.set('name', links[link.get('name')])
+        for ref in root.findall('joint/parent') + root.findall('joint/child'):
+            ref.set('link', links[ref.get('link')])
+        for ref in root.findall('gazebo'):
+            if ref.get('reference') in links:
+                ref.set('reference', links[ref.get('reference')])
+        table = 'worktable_marker_frame'
+        ET.SubElement(root, 'link', name=table)
+        _fixed(root, 'table_mount', table, links['base_link'], OFFSETS['so101_base'], yaw)
+        if publish_table_tf:
+            ET.SubElement(root, 'link', name='world')
+            _fixed(root, 'worktable_mount', 'world', table, (0, 0, OFFSETS['table_height_abs']), (0, 0, 0))
+        for parent, child, xyz, rpy in camera_frames(table, belt_camera=belt_camera):
+            ET.SubElement(root, 'link', name=child)
+            _fixed(root, child+'_mount', parent, child, xyz, rpy)
+
     control = ET.SubElement(root, 'ros2_control', name='GazeboSystem', type='system')
     tag(ET.SubElement(control, 'hardware'), 'plugin', 'gazebo_ros2_control/GazeboSystem')
     for name in ARM:

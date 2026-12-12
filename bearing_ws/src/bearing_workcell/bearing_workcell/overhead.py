@@ -3,8 +3,6 @@ from math import cos, pi, sin
 
 import cv2
 import numpy as np
-from geometry_msgs.msg import TransformStamped
-from tf2_ros import StaticTransformBroadcaster
 
 from .belt_view import mount_pose
 from .geometry import shape
@@ -53,37 +51,12 @@ def add_overhead(link):
               (side/6, side/6, 0.0001), '1 1 1', False)
 
 
-def send_transforms(node, *, belt_camera=False):
-    broadcaster = StaticTransformBroadcaster(node)
-    transforms = []
-    table = 'worktable_marker_frame'
-    yaw = BENCH['camera_yaw_rad']
-
-    def camera_rotation(pitch, yaw):
-        # Gazebo uses a forward-left-up camera link before the fixed optical transform.
-        sp, cp = sin(pitch / 2), cos(pitch / 2)
-        sy, cy = sin(yaw / 2), cos(yaw / 2)
-        return (-sy * sp, cy * sp, sy * cp, cy * cp)
-
-    optical_rotation = (-0.5, 0.5, -0.5, 0.5)
-    frames = [
-        ('world', table, (0., 0., OFFSETS['table_height_abs']), (0., 0., 0., 1.)),
-        (table, 'camera_d435i_link', OFFSETS['camera_d435i'], camera_rotation(pi / 2, yaw)),
-        ('camera_d435i_link', 'camera_d435i_optical_frame', (0., 0., 0.), optical_rotation),
-    ]
+def camera_frames(table, *, belt_camera=False):
+    """Fixed URDF transforms. Gazebo cameras look along +X, optical frames along +Z."""
+    optical = (-pi/2, 0., -pi/2)
+    yield table, 'camera_d435i_link', OFFSETS['camera_d435i'], (0., pi/2, BENCH['camera_yaw_rad'])
+    yield 'camera_d435i_link', 'camera_d435i_optical_frame', (0., 0., 0.), optical
     if belt_camera:
         lens, pitch, camera_yaw = mount_pose()
-        frames.extend([
-            (table, 'belt_camera_link', lens, camera_rotation(pitch, camera_yaw)),
-            ('belt_camera_link', 'belt_camera_optical_frame', (0., 0., 0.), optical_rotation),
-        ])
-    for parent, child, xyz, rotation in frames:
-        msg = TransformStamped()
-        msg.header.frame_id, msg.child_frame_id = parent, child
-        msg.header.stamp = node.get_clock().now().to_msg()
-        pos, rot = msg.transform.translation, msg.transform.rotation
-        pos.x, pos.y, pos.z = xyz
-        rot.x, rot.y, rot.z, rot.w = rotation
-        transforms.append(msg)
-    broadcaster.sendTransform(transforms)
-    return broadcaster
+        yield table, 'belt_camera_link', lens, (0., pitch, camera_yaw)
+        yield 'belt_camera_link', 'belt_camera_optical_frame', (0., 0., 0.), optical
