@@ -1,16 +1,29 @@
 """Independent, opt-in A test. No /cell/handover_tray server and no Part B code."""
 import xml.etree.ElementTree as ET
-from math import cos, sin, pi
+from math import cos, dist, sin, pi
 
 from .geometry import add_bearing, shape, tag, vec
-from .settings import BENCH, CFG, OFFSETS
-from .tray import T, pockets
+from .settings import BENCH, OFFSETS
+from .tray import T, TrayProfile
 
 
 H = BENCH['handoff']
 RADIAL_GAP = (T['pocket_diameter_m'] - BENCH['bearings']['608ZZ'][1])/2
 # Test nest only. Reserve radial clearance for diagonal drift and arm tracking.
 STOP_GAP = RADIAL_GAP / 4
+
+
+def verify_suction_datums(pos, origin):
+    """Check Gazebo's actual pad and all six pocket links before authorizing a lift."""
+    x, y, z = origin
+    plane = z + T['floor_m'] + BENCH['bearings']['608ZZ'][2]/2
+    expected = {'pad': (x, y, z + TrayProfile.SUCTION.contact_m)}
+    for i, (dx, dy) in enumerate(TrayProfile.SUCTION.pockets()):
+        expected[f'pocket_{i}'] = (x+dx, y+dy, plane)
+    for link, goal in expected.items():
+        error = dist(pos('trial_slot_a::' + link), goal)
+        if not error <= H['pad_tolerance_m']:
+            raise RuntimeError(f'Suction datum {link} off by {error*1000:.2f} mm')
 
 
 def collision(link, name, size, z):
@@ -83,11 +96,11 @@ def add_handoff(root, directory, mesh, count):
     floor = T['floor_m']
     collision(base, 'floor', (T['width_m'], T['depth_m'], floor), floor/2)
     collision(base, 'suction', (T['pad_diameter_m']/2, T['height_m']), T['height_m']/2)
-    pocket_walls(base, pockets(), floor, height=T['collar_height_m'])
-    n = CFG['system']['tray_capacity']
+    centres = TrayProfile.SUCTION.pockets()
+    pocket_walls(base, centres, floor, height=T['collar_height_m'])
     height = BENCH['bearings']['608ZZ'][2]
-    datum(tray, 'pad', (0, 0, T['height_m']))
-    for i, (dx, dy) in enumerate(pockets()):
+    datum(tray, 'pad', (0, 0, TrayProfile.SUCTION.contact_m))
+    for i, (dx, dy) in enumerate(centres):
         datum(tray, f'pocket_{i}', (dx, dy, floor + height/2))
         if i == 0:
             continue  # the conveyor's original 'bearing' fills pocket zero
@@ -96,7 +109,6 @@ def add_handoff(root, directory, mesh, count):
         else:
             pos = (x+dx, y+dy, z+floor+height/2)
         add_bearing(root, '608ZZ', directory, f'piece_{i}', pos)
-    assert n == len(pockets())
     tool = ET.SubElement(world, 'model', name='handoff_test_cup')
     # The parked tool sits off to the side, clear of both the arm and camera rays.
     tag(tool, 'pose', vec((x-H['transport_m'], y, z+T['height_m']+H['cup_clearance_m'], 0, 0, 0)))

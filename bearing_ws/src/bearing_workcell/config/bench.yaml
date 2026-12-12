@@ -21,11 +21,12 @@ base_yaw_rad: 3.141592653589793
 park_rad: [-1.89, -0.72, 0.42, 0.99, -1.40, 0.31]
 # Restored pick_lab/arm.py vertical TCP at 80 mm over the table, open jaw.
 approach_rad: [-1.69634867, -0.14183101, 0.08315570, 1.62948119, -1.64767550, 0.31]
-# Vacuum prototype only. The team gripper fixture retains a 32 mm pitch on Y.
+# The team grid uses pocket_pitch_m on both axes. Vacuum dimensions are trial-only.
 tray:
   width_m: 0.125
   depth_m: 0.090
   height_m: 0.018
+  handle_contact_m: 0.030  # Team T-handle grip above the support plane, docs/06 §7.1
   floor_m: 0.0024
   suction_row_pitch_m: 0.058
   suction_col_pitch_m: 0.036

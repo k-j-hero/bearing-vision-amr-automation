@@ -21,7 +21,7 @@ from .arm import SO101
 from .evidence import new_run, metadata, dump
 from .camera import Camera
 from .check import feed
-from .handoff_fixture import H, RADIAL_GAP
+from .handoff_fixture import H, RADIAL_GAP, verify_suction_datums
 from .hardware import handoff_check, cup_seconds
 from .hil import spinning
 from .hil_plan import JetsonPlanner
@@ -29,7 +29,7 @@ from .kinematics import solve
 from .calibration import Calibration, CalibrationError
 from .pick_action import PickFailure, failure_code
 from .settings import BENCH, CFG, LOCAL, OFFSETS, PORT, STATES, TRAJECTORY, local_only, timeout
-from .tray import T, pockets
+from .tray import T, TrayProfile
 
 
 TABLE = OFFSETS['table_height_abs']
@@ -153,7 +153,7 @@ class Trial:
         self.guarded = True
 
     def place(self, idx, xyz, feedback=lambda phase, progress: None):
-        dx, dy = pockets()[idx]
+        dx, dy = TrayProfile.SUCTION.pockets()[idx]
         dst = SLOT + [dx, dy, T['floor_m'] + HEIGHT/2]
         def check_pocket(stage):
             # This moving Gazebo tray carries an independent datum at each pocket centre.
@@ -280,7 +280,7 @@ class Trial:
         hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
         offsets = {}
         for idx in indices:
-            dx, dy = pockets()[idx]
+            dx, dy = TrayProfile.SUCTION.pockets()[idx]
             centre = SLOT+[dx, dy, T['floor_m']+HEIGHT]
             expected = pose.project(centre)
             scale = pose.scale_at(centre)
@@ -334,11 +334,12 @@ class Trial:
         tray = self.pos('trial_slot_a')
         if np.linalg.norm(tray-(SLOT+[0,0,TABLE])) > H['pad_tolerance_m']:
             raise RuntimeError('Tray off datum')
+        verify_suction_datums(self.pos, tray)
         for i in ids:
-            dx, dy = pockets()[i]
+            dx, dy = TrayProfile.SUCTION.pockets()[i]
             if np.linalg.norm(self.pos(name(i))-tray-[dx,dy,T['floor_m']+HEIGHT/2]) > H['part_tolerance_m']:
                 raise RuntimeError(f'Pocket {i} not seated')
-        top = tray + [0, 0, T['height_m']]
+        top = tray + [0, 0, TrayProfile.SUCTION.contact_m]
         self.cup_move(top+[0, 0, H['cup_clearance_m']])
         self.cup_move(top)
         if np.linalg.norm(self.pos('handoff_test_cup')-top) > H['pad_tolerance_m']:
@@ -356,7 +357,7 @@ class Trial:
         if np.linalg.norm(after-tray-[-H['transport_m'],0,H['lift_m']]) > H['pad_tolerance_m']:
             raise RuntimeError('Mock handoff failed')
         for i in ids:
-            dx, dy = pockets()[i]
+            dx, dy = TrayProfile.SUCTION.pockets()[i]
             if np.linalg.norm(self.pos(name(i))-after-[dx,dy,T['floor_m']+HEIGHT/2]) > H['part_tolerance_m']:
                 raise RuntimeError('Part slipped during simulated handoff')
         if monotonic()-started > timeout('handover_action'):

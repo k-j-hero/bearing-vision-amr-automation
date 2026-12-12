@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 import yaml
 
-from audit_jetson_trial import point, signature
+from audit_jetson_trial import point, recorded_bench, signature
 from audit_trial import check
 from verify_mixed_hil import ORDERS, order_inputs
 from bearing_workcell.arm import joint_limits
@@ -219,8 +219,8 @@ def audit_unload(take, removed, retained, cycle):
 
 def audit(trial, board, weights, export=None):
     for folder in (trial, board):
-        for name, installed in [('config.yaml', CFG), ('bench.yaml', BENCH)]:
-            check(yaml.safe_load((folder/name).read_text()) == installed, f'Config mismatch: {folder/name}')
+        check(yaml.safe_load((folder/'config.yaml').read_text()) == CFG, f'Config mismatch: {folder}/config.yaml')
+        check(recorded_bench(folder/'bench.yaml') == BENCH, f'Config mismatch: {folder}/bench.yaml')
     model = sha256(weights.read_bytes()).hexdigest()
     manifest = weights.with_name('SHA256SUMS').read_text().splitlines()
     check(any(line.split() == [model, weights.name] for line in manifest), 'Unknown model hash')

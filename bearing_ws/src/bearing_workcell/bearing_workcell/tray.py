@@ -1,22 +1,52 @@
-"""One-piece trial suction tray. All geometry is in metres, including STL."""
+"""Team and suction tray datums in metres. Only the trial suction tray is printable."""
 from collections import Counter
-from math import asin, cos, pi, sin
+from enum import Enum
+from math import asin, cos, isfinite, pi, sin
 from pathlib import Path
 import struct
 
 import cv2
 import numpy as np
 
-from .settings import BENCH
+from .settings import BENCH, CFG
 
 
 T = BENCH['tray']
 
 
+class TrayProfile(Enum):
+    TEAM = 'reference'
+    SUCTION = 'suction'
+
+    @property
+    def contact_m(self):
+        """Contact height above the support plane. Absolute heights use shared offsets."""
+        pad, handle = T['height_m'], T['handle_contact_m']
+        if not 0 < pad < handle or not isfinite(handle):
+            raise ValueError('The team handle must sit above the suction pad')
+        return handle if self is TrayProfile.TEAM else pad
+
+    def pockets(self):
+        if CFG['system']['tray_capacity'] != 6:
+            raise ValueError('Expected the 3 x 2 tray')
+        if self is TrayProfile.TEAM:
+            dx = dy = BENCH['pocket_pitch_m']
+        else:
+            dx, dy = T['suction_col_pitch_m'], T['suction_row_pitch_m']
+        outer = T['pocket_diameter_m']/2 + T['wall_m']
+        if not (2*outer < dx < T['width_m']/2-outer and
+                2*outer < dy < T['depth_m']-2*outer):
+            raise ValueError('Pocket walls overlap or leave the tray')
+        if self is TrayProfile.SUCTION and dy/2 <= outer + T['pad_diameter_m']/2:
+            raise ValueError('Suction pad interferes with pockets')
+        return [((i%3-1)*dx, (i//3-0.5)*dy) for i in range(6)]
+
+
 def pockets(suction=True):
-    pitch = T['suction_col_pitch_m'] if suction else BENCH['pocket_pitch_m']
-    dy = T['suction_row_pitch_m'] if suction else pitch
-    return [((i%3-1)*pitch, (i//3-0.5)*dy) for i in range(6)]
+    """Keep the existing boolean API for the trial scripts and saved-run audits."""
+    if not isinstance(suction, bool):
+        raise ValueError('Pass a boolean or use TrayProfile.pockets()')
+    return (TrayProfile.SUCTION if suction else TrayProfile.TEAM).pockets()
 
 
 def blank(coupon=False):
@@ -30,8 +60,6 @@ def blank(coupon=False):
     width, depth = T['width_m']/2, T['depth_m']/2
     if coupon:
         width = 0.019
-    if T['suction_row_pitch_m']/2 <= outer+pad or T['suction_row_pitch_m']/2 + outer >= depth:
-        raise ValueError('Pad or tray boundary interferes with pockets')
     triangles = []
 
     def connect(low, high):
@@ -59,7 +87,7 @@ def blank(coupon=False):
     connect(disk(floor), disk(T['height_m']))
     cap(disk(T['height_m']), (0, 0, T['height_m']))
     cutouts = [disk(floor)]
-    for x, y in pockets():
+    for x, y in TrayProfile.SUCTION.pockets():
         if coupon and x != 0:
             continue
         for side in (-1, 1):

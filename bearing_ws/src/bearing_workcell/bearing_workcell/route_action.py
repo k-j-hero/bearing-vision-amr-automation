@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 from threading import Event
 
-from gazebo_msgs.srv import GetModelList
+from gazebo_msgs.srv import GetEntityState, GetModelList
 import numpy as np
 import rclpy
 from rclpy.callback_groups import ReentrantCallbackGroup
@@ -18,7 +18,7 @@ from .hil_action import PARTS, part_height, routed_goal, stopped_belt_goal
 from .kinematics import solve
 from .pick_action import ENDPOINT, PickFailure, PickServer
 from .settings import ARM, BENCH, CFG, OFFSETS, local_only
-from .tray import T, pockets
+from .tray import T, TrayProfile
 from .trial import TABLE, Trial
 
 PIECE = re.compile(r'ut_(' + '|'.join(PARTS) + r')_([0-9]+)$')
@@ -31,7 +31,7 @@ def destination(goal):
         x, y, z = OFFSETS['ng_zone']
         return np.array([x, y, z + NG_PLATE_HEIGHT_M + part_height(goal.part_type)/2])
     origin = np.array(OFFSETS[goal.target_slot.lower()+'_origin'])
-    dx, dy = pockets(False)[goal.pocket_idx]
+    dx, dy = TrayProfile.TEAM.pockets()[goal.pocket_idx]
     return origin + [dx, dy, T['floor_m'] + part_height(goal.part_type)/2]
 
 
@@ -88,8 +88,23 @@ class RouteTrial(Trial):
         self.calls[GetModelList] = node.create_client(GetModelList, '/get_model_list',
                                                        callback_group=ReentrantCallbackGroup())
 
+    def verify_grid(self, slot):
+        key = slot.lower() + '_origin'
+        request = GetEntityState.Request(name='route_'+key, reference_frame='world')
+        pose = self.call(GetEntityState, request).state.pose
+        p, q = pose.position, pose.orientation
+        origin = np.array(OFFSETS[key]) + [0., 0., TABLE]
+        shift = np.linalg.norm(np.array([p.x, p.y, p.z]) - origin)
+        # Bound displacement of the farthest pocket under a rigid rotation.
+        radius = max(np.hypot(x, y) for x, y in TrayProfile.TEAM.pockets())
+        displacement = shift + 2 * radius * np.linalg.norm([q.x, q.y, q.z])
+        gap = (T['pocket_diameter_m'] - BENCH['bearings']['608ZZ'][1]) / 2
+        if not np.isclose(np.linalg.norm([q.x, q.y, q.z, q.w]), 1.) or not displacement < gap:
+            raise PickFailure('JIG_GRASP_FAIL', 'Unexpected fixed tray pose for '+slot)
+
     def guard(self):
-        self.pos('route_slot_a_origin')
+        for slot in ('SLOT_A', 'SLOT_B'):
+            self.verify_grid(slot)
         super().guard('route_slot_b_origin')
         if ENDPOINT+'/_action/send_goal' in dict(self.node.get_service_names_and_types()):
             raise RuntimeError('Another PickPlace server is already present')
@@ -115,6 +130,8 @@ class RouteTrial(Trial):
                 raise PickFailure('JIG_GRASP_FAIL', 'Destination occupied')
         if len(candidates) != 1 or candidates[0][1] != goal.part_type:
             raise PickFailure('JIG_GRASP_FAIL', 'Expected one matching part at the stop')
+        if goal.target_slot != 'NG_ZONE':
+            self.verify_grid(goal.target_slot)
         part = candidates[0][0]
         self.record('route', part=part, part_type=goal.part_type,
                     slot=goal.target_slot, idx=goal.pocket_idx, verdict=goal.verdict)

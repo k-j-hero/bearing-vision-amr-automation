@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+import yaml
 
 from bearing_workcell.conveyor import staged_part
 from bearing_workcell.hil_action import part_height
@@ -33,6 +34,21 @@ def test_inspection_audit_includes_empty_and_exact_limit(master, empty, part, ov
     assert result['max_inspect_ms'] == max(empty, part)
     assert result['inspections_ge_500_ms'] == over
     assert result['passed'] is (over == 0)
+
+
+def test_old_fixture_missing_only_unused_handle_datum(master, tmp_path):
+    from audit_jetson_trial import recorded_bench
+    path = tmp_path/'bench.yaml'
+    fixture = dict(master.BENCH, tray=master.BENCH['tray'].copy())
+    height = fixture['tray'].pop('handle_contact_m')
+    path.write_text(yaml.safe_dump(fixture))
+    assert recorded_bench(path) == master.BENCH
+    fixture['tray']['handle_contact_m'] = height + .001
+    path.write_text(yaml.safe_dump(fixture))
+    assert recorded_bench(path) != master.BENCH
+    del fixture['tray']['handle_contact_m'], fixture['tray']['height_m']
+    path.write_text(yaml.safe_dump(fixture))
+    assert recorded_bench(path) != master.BENCH
 
 
 def test_feed_rejects_missing_stale_and_ambiguous_models():

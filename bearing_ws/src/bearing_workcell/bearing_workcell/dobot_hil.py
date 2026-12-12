@@ -20,10 +20,11 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from bearing_interfaces.action import HandoverTray
 from .evidence import dump
 from .geometry import shape, tag, vec
+from .handoff_fixture import verify_suction_datums
 from .hardware import cup_seconds, handoff_check, MAGICIAN
 from .pick_action import wait
 from .settings import BENCH, CFG, OFFSETS, timeout
-from .tray import T, pockets
+from .tray import T, TrayProfile
 
 
 MODEL = 'part_a_magician_hil'
@@ -132,6 +133,8 @@ class DobotHIL:
             raise RuntimeError('Independent Gazebo bench required')
         self.trial = trial
         self.node = trial.node
+        self.require_free_endpoint()
+        self.high = max(SLOT[2], DECK[2]) + TrayProfile.SUCTION.contact_m + H['lift_m']
         self.group = ReentrantCallbackGroup()
         self.commands = []
         self.before = None
@@ -148,16 +151,18 @@ class DobotHIL:
             request.initial_pose.position.x, request.initial_pose.position.y, request.initial_pose.position.z = position
             request.initial_pose.orientation.w = 1.
             trial.call(SpawnEntity, request)
-        self.high = max(SLOT[2],DECK[2]) + T['height_m'] + H['lift_m']
         # Await the A handoff clear of the tray centre, on the far side from the SO-101 base.
         self.park = MOUNT + [.105, .005, .065]
         self.pose(self.park, 'park')
-        if ACTION+'/_action/send_goal' in dict(self.node.get_service_names_and_types()):
-            raise RuntimeError('A handover action already exists on this loopback bench')
+        self.require_free_endpoint()
         self.server = ActionServer(self.node, HandoverTray, ACTION, self.execute,
                                    goal_callback=self.accept, cancel_callback=self.cancel,
                                    callback_group=self.group)
         self.client = ActionClient(self.node, HandoverTray, ACTION, callback_group=self.group)
+
+    def require_free_endpoint(self):
+        if ACTION+'/_action/send_goal' in dict(self.node.get_service_names_and_types()):
+            raise RuntimeError('A handover action already exists on this loopback bench')
 
     def accept(self, request):
         with self._goal_lock:
@@ -209,7 +214,7 @@ class DobotHIL:
         tray = self.trial.pos('trial_slot_a')
         self.trial.record('DobotPose', stage=label, goal_m=target.tolist(), cup_m=actual.tolist(),
                           tray_m=tray.tolist())
-        if carrying and np.linalg.norm(tray + [0,0,T['height_m']] - actual) > H['pad_tolerance_m']:
+        if carrying and np.linalg.norm(tray + [0,0,TrayProfile.SUCTION.contact_m] - actual) > H['pad_tolerance_m']:
             raise RuntimeError('Tray did not follow the cup at '+label)
 
     def segment(self, start, end, label, carrying=False):
@@ -236,8 +241,9 @@ class DobotHIL:
             goal.publish_feedback(HandoverTray.Feedback(phase=PHASES[k], progress_ratio=progress))
         try:
             from .trial import name
-            pad = self.before + [0,0,T['height_m']]
-            drop = DECK + [0,0,T['height_m']]
+            contact = TrayProfile.SUCTION.contact_m
+            pad = self.before + [0,0,contact]
+            drop = DECK + [0,0,contact]
             top = np.array([pad[0],pad[1],self.high])
             over = np.array([drop[0],drop[1],self.high])
             feedback(0,0.)
@@ -286,7 +292,7 @@ class DobotHIL:
     def measure_parts(self, tray):
         from .trial import HEIGHT, name
         errors=[]
-        for i,(dx,dy) in enumerate(pockets()):
+        for i,(dx,dy) in enumerate(TrayProfile.SUCTION.pockets()):
             err=float(np.linalg.norm(self.trial.pos(name(i))-tray-[dx,dy,T['floor_m']+HEIGHT/2]))
             if err>H['part_tolerance_m']:
                 raise RuntimeError(f'Pocket {i} centre error {err*1000:.2f} mm')
@@ -304,6 +310,7 @@ class DobotHIL:
         before = trial.pos('trial_slot_a')
         if np.linalg.norm(before-SLOT)>H['pad_tolerance_m']:
             raise RuntimeError('Tray off datum')
+        verify_suction_datums(trial.pos, before)
         self.measure_parts(before)
         handoff_check(before, H['dry_mass_kg']+len(indices)*BENCH['bearings']['608ZZ'][3])
         feedback=[]
@@ -327,7 +334,7 @@ class DobotHIL:
             trial.record('transfer',method='dobot_hil',delta_mm=((self.after-self.before)*1000).tolist(),
                          expected_delta_mm=((DECK-SLOT)*1000).tolist(),tray_before_m=self.before.tolist(),
                          tray_after_m=self.after.tolist(),deck_target_m=DECK.tolist(),
-                         cup_clearance_m=float(cup[2]-self.after[2]-T['height_m']),
+                         cup_clearance_m=float(cup[2]-self.after[2]-TrayProfile.SUCTION.contact_m),
                          part_error_mm=self.part_errors,retention_released=True)
             print('PASS: same-world articulated handover, released 6/6 on deck',flush=True)
         finally:

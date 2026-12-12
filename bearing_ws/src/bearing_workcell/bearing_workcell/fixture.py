@@ -8,12 +8,16 @@ from .settings import ARM, BENCH, OFFSETS, SHARE, model, resolution
 from .belt_view import add_belt_camera
 from .overhead import add_overhead, camera_frames
 from .handoff_fixture import add_handoff, pocket_walls
-from .tray import T, pockets, save_tray
+from .tray import T, TrayProfile, save_tray
 from .geometry import NG_PLATE_HEIGHT_M, add_bearing, conveyor, shape, tag, vec
 
 
 def world(compressed, directory, part, suction=True, loaded=False, closeup=False, trial_count=0,
           belt_camera=False, route_fixture=False, route_feed=False):
+    if route_fixture and (suction or trial_count or loaded):
+        raise ValueError('The route fixture requires empty team trays (tray:=reference)')
+    if trial_count and not suction:
+        raise ValueError('The moving handoff fixture requires tray:=suction')
     w, h = resolution(compressed)
     table = OFFSETS['table_height_abs']
     cx, cy, cz = OFFSETS['camera_d435i']
@@ -64,7 +68,7 @@ def world(compressed, directory, part, suction=True, loaded=False, closeup=False
             base = ET.SubElement(tray, 'link', name='plate')
             floor = T['floor_m']
             shape(base, 'base', (0, 0, floor/2), (T['width_m'], T['depth_m'], floor), color)
-            pocket_walls(base, pockets(False), floor)
+            pocket_walls(base, TrayProfile.TEAM.pockets(), floor)
             continue
         if slot == 'slot_a_origin' and trial_count:
             add_handoff(root, directory, mesh, trial_count)
@@ -78,12 +82,12 @@ def world(compressed, directory, part, suction=True, loaded=False, closeup=False
             shape(link, slot+'_pad', (sx, sy, table+sz+T['height_m']/2),
                   (T['pad_diameter_m']/2-0.0001, T['height_m']-0.0001), color)
             if loaded and slot == 'slot_b_origin':
-                for i, (dx, dy) in enumerate(pockets()):
+                for i, (dx, dy) in enumerate(TrayProfile.SUCTION.pockets()):
                     z = table+sz+floor+BENCH['bearings']['608ZZ'][2]/2
                     add_bearing(root, '608ZZ', directory, f'load_{i}', (sx+dx, sy+dy, z))
         else:
             shape(link, slot, (sx, sy, table+sz+0.009), (T['width_m'], T['depth_m'], 0.018), color)
-            for i, (dx, dy) in enumerate(pockets(False)):
+            for i, (dx, dy) in enumerate(TrayProfile.TEAM.pockets()):
                 shape(link, slot+str(i), (sx+dx, sy+dy, table+sz+0.018),
                       (T['pocket_diameter_m']/2, 0.001), '0.03 0.04 0.06', False)
     nx, ny, nz = OFFSETS['ng_zone']

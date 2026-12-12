@@ -138,13 +138,21 @@ def check_goal(goal, pick, obs, plan, index, seen):
     seen.add(token)
 
 
+def recorded_bench(path):
+    """Early fixed-grid and suction trials predate the independent T-handle datum."""
+    fixture = yaml.safe_load(path.read_text())
+    if 'handle_contact_m' in BENCH['tray']:
+        fixture['tray'].setdefault('handle_contact_m', BENCH['tray']['handle_contact_m'])
+    return fixture
+
+
 def verify_trial(trial, board, weights):
     base = audit(trial)
     model_sha = sha256(weights.read_bytes()).hexdigest()
     manifest = weights.with_name('SHA256SUMS').read_text().splitlines()
     check(any(line.split()==[model_sha,weights.name] for line in manifest), 'Unknown local model hash')
     config = yaml.safe_load((trial/'config.yaml').read_text())
-    fixture = yaml.safe_load((trial/'bench.yaml').read_text())
+    fixture = recorded_bench(trial/'bench.yaml')
     for key in ('tray','camera_yaw_rad','marker_id','marker_side_m','pick_tolerance_m','handoff'):
         check(fixture[key]==BENCH[key], f'Installed {key} differs from recorded fixture')
     for group in ('inspection', 'bearings'):
