@@ -109,7 +109,7 @@ class SO101:
         duration = motion_seconds(self.position, target, self.limits)
         return trajectory(target, duration), duration
 
-    def move(self, target):
+    def move(self, target, *, settle=False):
         """Call outside the executor. Stop on cancellation, timeout or E-stop."""
         with self.condition:
             if self.estop or self.moving or self.interrupted:
@@ -122,16 +122,22 @@ class SO101:
             self.moving = True
             try:
                 sent = monotonic()
+                in_band_since = None
                 self.publisher.publish(command)
                 while self.moving and not self.estop:
-                    if self.received > sent and all(abs(a-b) <= BENCH['joint_tolerance_rad']
-                                                    for a, b in zip(self.position, target)):
-                        self.moving = False
-                        return self.position
                     remaining = min(self.deadline, sent + timeout('pick_place_action'),
                                     self.received + timeout('modbus_io')) - monotonic()
                     if remaining <= 0:
                         raise TimeoutError('COM_TIMEOUT')
+                    if self.received > sent and all(abs(a-b) <= BENCH['joint_tolerance_rad']
+                                                    for a, b in zip(self.position, target)):
+                        if in_band_since is None:
+                            in_band_since = self.received
+                        if not settle or self.received - in_band_since >= BENCH['poll_ms']/1000:
+                            self.moving = False
+                            return self.position
+                    else:
+                        in_band_since = None
                     self.condition.wait(remaining)
                 raise RuntimeError('SO-101 motion interrupted')
             finally:

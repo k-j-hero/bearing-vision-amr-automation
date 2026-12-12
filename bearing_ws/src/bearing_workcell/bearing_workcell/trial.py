@@ -22,7 +22,7 @@ from .arm import SO101
 from .evidence import new_run, metadata, dump
 from .camera import Camera
 from .check import feed
-from .handoff_fixture import H
+from .handoff_fixture import H, RADIAL_GAP
 from .hardware import handoff_check, cup_seconds
 from .hil import spinning
 from .hil_plan import JetsonPlanner
@@ -164,6 +164,7 @@ class Trial:
                         error_mm=float(np.linalg.norm(delta)*1000))
             if np.linalg.norm(delta) > H['pad_tolerance_m']:
                 raise PickFailure('JIG_GRASP_FAIL', f'Pocket {idx} shifted at {stage}')
+            return datum
 
         self.move_part(idx, xyz, name(idx), HEIGHT, dst, feedback,
                        [name(i) for i in range(idx+1)], check_pocket=check_pocket)
@@ -199,6 +200,10 @@ class Trial:
         low = h + H['drop_clearance_m']
         targets = [(x, y, high, opened), (*src, opened), (*src, grip), (x, y, high, grip),
                    (u, v, safe, grip), (u, v, low, grip), (u, v, low, opened), (u, v, safe, opened)]
+        if check_pocket:
+            # Joint interpolation bows away from the vertical line. Split the
+            # descent where the bottom surface of the bearing enters the collar.
+            targets.insert(5, (u, v, h + T['collar_height_m'], grip))
         if self.planner is None:
             poses = [solve(*target) for target in targets]
         else:
@@ -223,17 +228,25 @@ class Trial:
         self.arm.move(poses[4])
         if check_pocket:
             check_pocket('before_lower')
-        self.arm.move(poses[5])
+            self.arm.move(poses[5], settle=True)
+            check_pocket('at_entry')
+            self.arm.move(poses[6], settle=True)
+        else:
+            self.arm.move(poses[5])
         actual = self.pos(part)
         self.record('MOVE_PLACE', idx=idx, actual_world_m=actual.tolist())
         print('MOVE_PLACE', actual.round(5), flush=True)
         if np.linalg.norm(actual[:2]-dst[:2]) > H['part_tolerance_m']:
             raise RuntimeError('JIG_GRASP_FAIL: off target')
+        if check_pocket:
+            centre = check_pocket('before_detach')
+            if np.linalg.norm(actual[:2]-centre[:2]) >= RADIAL_GAP:
+                raise PickFailure('JIG_GRASP_FAIL', 'Insufficient pocket clearance before release')
         feedback('RELEASE', 0.8)
         self.release('so101', part, 'pick_joint')
         if check_pocket:
             check_pocket('after_detach')
-        for q in poses[6:]:
+        for q in poses[-2:]:
             self.arm.move(q)
         self.arm.move(BENCH['park_rad'])
         sleep(BENCH['poll_ms']/500)

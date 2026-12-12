@@ -17,7 +17,7 @@ from archive_projection import ArchivedTopView
 from verify_seating import file_frame
 from bearing_workcell.arm import joint_limits
 from bearing_workcell.hil_plan import urdf_digest, verify_solution
-from bearing_workcell.inspection import estimate, marker_center, measure_ring
+from bearing_workcell.inspection import INSPECT_TARGET_MS, estimate, marker_center, measure_ring
 from bearing_workcell.evidence import source_filename
 from bearing_workcell.settings import BENCH, OFFSETS
 from bearing_workcell.tray import pockets
@@ -190,6 +190,10 @@ def verify_trial(trial, board, weights):
         check(0 < plan['solve_ms'] and 0 < plan['roundtrip_ms'] and 0 < seat['roundtrip_ms'],
               'Invalid board timing')
         targets, destination = expected_targets(obs, i)
+        if any(r['stage'] == 'at_entry' and r['idx'] == i for r in stages['TrayDatum']):
+            entry = (*destination[:2], destination[2]+BENCH['tray']['collar_height_m'],
+                     BENCH['handoff']['hold_rad'])
+            targets = (*targets[:5], entry, *targets[5:])
         check(np.allclose(targets, plan['targets_m_rad'], rtol=0, atol=1e-7)
               and dist(destination, stages['APPROACH_PICK'][i]['target_m']) < 1e-7,
               'Board plan differs from requested motion or selected pocket')
@@ -227,7 +231,9 @@ def verify_trial(trial, board, weights):
                             inspection_sha256=original['sha256'], inspection_stamp_ns=original['camera']['stamp_ns'],
                             max_fk_error_mm=worst_mm, seat_source=seat['saved'], seat_sha256=frame['sha256'],
                             seat_stamp_ns=last_seat_stamp, seat_count=i+1))
-    return dict(**base, jetson_audit_passed=True, board=previous_host, model_sha256=model_sha,
+    slow = sum(ms >= INSPECT_TARGET_MS for ms in base['inspect_ms'])
+    return dict(**base, jetson_audit_passed=slow == 0, inspections_ge_500_ms=slow,
+                board=previous_host, model_sha256=model_sha,
                 urdf_sha256=urdf, action_endpoint='jetson' if action_goals else 'laptop',
                 handoff=stages['transfer'][0].get('method','proxy'), pockets=checked)
 
@@ -239,6 +245,9 @@ if __name__=='__main__':
     parser.add_argument('--weights', type=Path, default=Path('logs/dev/models/sim-mark-v1.pt'))
     args = parser.parse_args()
     try:
-        print(json.dumps(verify_trial(args.trial, args.board_logs_dev, args.weights), indent=2, allow_nan=False))
+        report = verify_trial(args.trial, args.board_logs_dev, args.weights)
+        print(json.dumps(report, indent=2, allow_nan=False))
+        if not report['jetson_audit_passed']:
+            raise SystemExit(1)
     except (KeyError, ValueError, OSError, IndexError) as exc:
         parser.error(str(exc))

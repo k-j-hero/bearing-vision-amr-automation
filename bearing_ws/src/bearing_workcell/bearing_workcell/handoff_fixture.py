@@ -8,6 +8,9 @@ from .tray import T, pockets
 
 
 H = BENCH['handoff']
+RADIAL_GAP = (T['pocket_diameter_m'] - BENCH['bearings']['608ZZ'][1])/2
+# Test nest only. Reserve radial clearance for diagonal drift and arm tracking.
+STOP_GAP = RADIAL_GAP / 4
 
 
 def collision(link, name, size, z):
@@ -36,7 +39,7 @@ def datum(tray, name, xyz):
     tag(joint, 'child', name)
 
 
-def pocket_walls(base, centres, floor):
+def pocket_walls(base, centres, floor, *, height=0.007):
     # Segmented pocket walls constrain a 608ZZ without closing the finger openings.
     for i, (dx, dy) in enumerate(centres):
         radius = T['pocket_diameter_m']/2 + T['wall_m']/2
@@ -44,9 +47,9 @@ def pocket_walls(base, centres, floor):
             angle = (j%6-2.5)*pi/10 + pi/2 + (j//6)*pi
             stop = ET.SubElement(base, 'collision', name=f'guide_{i}_{j}')
             tag(stop, 'pose', vec((dx+cos(angle)*radius, dy+sin(angle)*radius,
-                                   floor+0.0035, 0, 0, angle)))
+                                   floor+height/2, 0, 0, angle)))
             box = ET.SubElement(ET.SubElement(stop, 'geometry'), 'box')
-            tag(box, 'size', vec((T['wall_m'], 0.004, 0.007)))
+            tag(box, 'size', vec((T['wall_m'], 0.004, height)))
     mass = H['dry_mass_kg']
     inertial = ET.SubElement(base, 'inertial')
     tag(inertial, 'mass', mass)
@@ -71,16 +74,16 @@ def add_handoff(root, directory, mesh, count):
     stop_height = T['collar_height_m']
     stop_z = z + stop_height/2
     for sign in (-1, 1):
-        shape(bench, f'loc_x{sign}', (x+sign*(T['width_m']/2+0.0018), y, stop_z),
+        shape(bench, f'loc_x{sign}', (x+sign*(T['width_m']/2+0.0015+STOP_GAP), y, stop_z),
               (0.003, 0.068, stop_height), '0.25 0.27 0.3')
-        shape(bench, f'loc_y{sign}', (x, y+sign*(T['depth_m']/2+0.0018), stop_z),
+        shape(bench, f'loc_y{sign}', (x, y+sign*(T['depth_m']/2+0.0015+STOP_GAP), stop_z),
               (0.094, 0.003, stop_height), '0.25 0.27 0.3')
     base = ET.SubElement(tray, 'link', name='plate')
     shape(base, 'print', (0, 0, 0), mesh.as_uri(), '0.04 0.42 0.78', False)
     floor = T['floor_m']
     collision(base, 'floor', (T['width_m'], T['depth_m'], floor), floor/2)
     collision(base, 'suction', (T['pad_diameter_m']/2, T['height_m']), T['height_m']/2)
-    pocket_walls(base, pockets(), floor)
+    pocket_walls(base, pockets(), floor, height=T['collar_height_m'])
     n = CFG['system']['tray_capacity']
     height = BENCH['bearings']['608ZZ'][2]
     datum(tray, 'pad', (0, 0, T['height_m']))

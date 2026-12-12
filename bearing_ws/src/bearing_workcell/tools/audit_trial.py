@@ -91,6 +91,14 @@ def audit(folder):
     datums = select('TrayDatum')
     if datums:
         stages = ('before_lower', 'after_detach', 'after_retract')
+        if any(row['stage'] in ('at_entry', 'before_detach') for row in datums):
+            stages = ('before_lower', 'at_entry', 'before_detach', 'after_detach', 'after_retract')
+            lowered = actions('MOVE_PLACE')
+            gap = (bench['tray']['pocket_diameter_m'] - bench['bearings']['608ZZ'][1])/2
+            for row in datums:
+                if row['stage'] == 'before_detach':
+                    actual = lowered[row['idx']]['actual_world_m']
+                    check(dist(actual[:2], row['datum_world_m'][:2]) < gap, 'Part outside pocket')
         check([(row['idx'], row['stage']) for row in datums] ==
               [(i, stage) for i in range(n) for stage in stages], 'Incomplete tray datum sequence')
         for row in datums:

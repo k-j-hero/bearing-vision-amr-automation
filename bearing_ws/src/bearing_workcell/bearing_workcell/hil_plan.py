@@ -24,15 +24,15 @@ def urdf_digest():
 
 def check_targets(targets):
     values = np.asarray(targets, dtype=float)
-    if values.shape != (8, 4) or not np.isfinite(values).all():
-        raise ValueError('Expected eight finite (x, y, z, grip) targets')
+    if values.shape not in ((8, 4), (9, 4)) or not np.isfinite(values).all():
+        raise ValueError('Expected eight targets or nine with a tray entry waypoint')
 
 
 def verify_solution(targets, angles, limits):
     """Validate the whole reply against local joint limits and tabletop-frame FK before moving."""
     check_targets(targets)
     joints = np.asarray(angles, dtype=float)
-    if joints.shape != (8, len(ARM)) or not np.isfinite(joints).all():
+    if joints.shape != (len(targets), len(ARM)) or not np.isfinite(joints).all():
         raise ValueError('Invalid Jetson joint array')
     low = [float(item['lower']) for item in limits]
     high = [float(item['upper']) for item in limits]
