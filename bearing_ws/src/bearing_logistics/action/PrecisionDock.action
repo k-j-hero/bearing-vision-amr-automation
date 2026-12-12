@@ -1,0 +1,21 @@
+# /amr/precision_dock (Part B internal 4-stage Waffle Pi docking action)
+# Goal
+string station_id          # "HANDOVER_LOAD" | "HANDOVER_RETURN"
+int32 max_retries          # config.yaml: dock_max_retries (default 3)
+float32 pos_tol_mm         # config.yaml: dock_pos_tol_mm (default 10.0)
+float32 yaw_tol_deg        # config.yaml: dock_yaw_tol_deg (default 3.0)
+int32 settle_ms            # config.yaml: settle_ms (default 800)
+---
+# Result
+bool success
+float32 dock_pos_err_mm    # sqrt(dx^2 + dy^2) (mm)
+float32 dock_yaw_err_deg   # |dyaw| (deg)
+int32 retries_used         # 0 ~ max_retries
+int32 step_ms
+string fail_code           # NONE | DOCK_TOL_EXCEED | COM_TIMEOUT
+---
+# Feedback
+string stage               # "APPROACH" | "MARKER_ALIGN" | "GUIDE_ENGAGE" | "SETTLE_CHECK"
+float32 dx_mm
+float32 dy_mm
+float32 dyaw_deg
