@@ -369,7 +369,7 @@ def main():
     local_only()
     parser = argparse.ArgumentParser()
     parser.add_argument('--picks', type=int, choices=[1, 6], required=True)
-    parser.add_argument('--native', action='store_true', help='Use the 720p Gazebo raw camera locally')
+    parser.add_argument('--native', action='store_true', help='Require 720p lossless PNG from Gazebo')
     parser.add_argument('--local-geometry-only', action='store_true')
     parser.add_argument('--action', action='store_true', help='Exercise the isolated ROS PickPlace interface')
     parser.add_argument('--jetson-plan-socket', type=Path,
