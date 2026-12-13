@@ -1,6 +1,7 @@
 """Part A stateless PickPlace endpoint for the isolated, team-pitch Gazebo fixture."""
 import argparse
-from math import sqrt
+from itertools import pairwise
+from math import ceil, sqrt
 from pathlib import Path
 import re
 from threading import Event
@@ -8,18 +9,20 @@ from threading import Event
 from gazebo_msgs.srv import GetEntityState, GetModelList
 import numpy as np
 import rclpy
+import yaml
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.duration import Duration
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
-from .arm import SO101, motion_limits, trajectory
+from .arm import SO101, joint_limits, motion_limits, trajectory
+from .evidence import dump
 from .geometry import NG_PLATE_HEIGHT_M
 from .hil import spinning
 from .hil_plan import JetsonPlanner
 from .hil_action import JetsonActions, PARTS, part_height, routed_goal, stopped_belt_goal
 from .kinematics import solve
 from .pick_action import ENDPOINT, PickFailure, PickServer
-from .settings import ARM, BENCH, CFG, OFFSETS, local_only
+from .settings import ARM, BENCH, CFG, OFFSETS, SHARE, local_only
 from .tray import T, TrayProfile
 from .trial import TABLE, Trial
 
@@ -37,42 +40,128 @@ def destination(goal):
     return origin + [dx, dy, T['floor_m'] + part_height(goal.part_type)/2]
 
 
+def compact_park():
+    """Bench-only return pose. Leave the shared bench and moving tray unchanged."""
+    if (CFG['system']['mode'], CFG['system']['exp_tag']) != ('sim', 'dev_test'):
+        raise ValueError('Compact park requires the development simulator')
+    pose = yaml.safe_load((SHARE/'config/route_park.yaml').read_text())['compact_rad']
+    motion_limits(BENCH['park_rad'], pose, joint_limits())
+    if pose[-1] != BENCH['park_rad'][-1]:
+        raise ValueError('The parked jaw must remain open')
+    return pose
+
+
+def _profile(delta, speeds, acceleration):
+    """Time to peak speed and time at peak for a synchronized joint group."""
+    distance = np.abs(delta)
+    active = distance > 0
+    minimum = BENCH['poll_ms']/1000
+    if not active.any():
+        return minimum/2, 0.
+    rate = min(np.asarray(speeds)[active] / distance[active])
+    accel = acceleration / max(distance)
+    peak = min(rate, sqrt(accel))
+    ramp = peak / accel
+    cruise = max(0., 1/peak - ramp)
+    stretch = max(1., minimum/(2*ramp + cruise))
+    return ramp*stretch, cruise*stretch
+
+
+def _sample(t, ramp, cruise):
+    """Normalized displacement and velocity of a bounded rest-to-rest motion."""
+    peak = 1/(ramp+cruise)
+    if t <= 0:
+        return 0., 0.
+    if t < ramp:
+        return .5*peak*t*t/ramp, peak*t/ramp
+    if t < ramp+cruise:
+        return peak*(t-ramp/2), peak
+    left = max(0., 2*ramp+cruise-t)
+    return 1-.5*peak*left*left/ramp, peak*left/ramp
+
+
+def _knots_ns(groups):
+    return sorted({round((delay+t)*1e9) for _, delay, ramp, cruise in groups
+                   for t in (0., ramp, ramp+cruise, 2*ramp+cruise)})
+
+
+def _command(start, groups):
+    # Sample at every change of acceleration, including a delayed start. Cubic
+    # Hermite interpolation reproduces the quadratic motion between knots.
+    stamps = _knots_ns(groups)
+    if any(b-a < 1_000_000 for a, b in pairwise(stamps)):
+        # Near-coincident knots amplify position roundoff by 1/dt². Replan
+        # only these profiles on the fixture's 1 ms grid. Rounding both
+        # ramp and cruise up cannot increase peak speed or acceleration.
+        # The turn can grow by <3 ticks, so reserve one extra for its first third.
+        groups = [(delta, (ceil(delay*1000)+1)/1000 if delay else 0.,
+                   ceil(ramp*1000)/1000, ceil(cruise*1000)/1000)
+                  for delta, delay, ramp, cruise in groups]
+        stamps = _knots_ns(groups)
+    command = JointTrajectory(joint_names=list(ARM))
+    for ns in stamps:
+        q = np.array(start, dtype=float)
+        dq = np.zeros_like(q)
+        for delta, delay, ramp, cruise in groups:
+            fraction, rate = _sample(ns/1e9-delay, ramp, cruise)
+            q += delta*fraction
+            dq += delta*rate
+        command.points.append(JointTrajectoryPoint(
+            positions=q.tolist(), velocities=dq.tolist(),
+            time_from_start=Duration(nanoseconds=ns).to_msg()))
+    return command, stamps[-1]/1e9
+
+
 class RouteArm(SO101):
     """Synchronized rest-to-rest segments for the stopped-belt fixture only."""
 
     def planned_move(self, target):
         speeds, acceleration = motion_limits(self.position, target, self.limits)
-        start = np.asarray(self.position)
-        delta = np.asarray(target) - start
-        active = np.abs(delta) > 0.
-        minimum = BENCH['poll_ms']/1000
-        if not active.any():
+        delta = np.asarray(target) - self.position
+        if not delta.any():
+            minimum = BENCH['poll_ms']/1000
             return trajectory(target, minimum), minimum
+        return _command(self.position, [(delta, 0., *_profile(delta, speeds, acceleration))])
 
-        # Every joint follows the same normalized distance from 0 to 1. The
-        # slowest joint bounds its peak rate, and the longest bounds acceleration.
-        rate_limit = min(np.asarray(speeds)[active] / np.abs(delta[active]))
-        accel_limit = acceleration / max(np.abs(delta))
-        peak = min(rate_limit, sqrt(accel_limit))
-        ramp = peak / accel_limit
-        cruise = max(0., 1/peak-ramp)
-        duration = 2*ramp + cruise
-        stretch = max(1., minimum/duration)
-        ramp_distance = peak*ramp/2
-        knots = [(0., 0., 0.), (ramp, ramp_distance, peak)]
-        if cruise > 1e-8:
-            knots.append((ramp+cruise, 1-ramp_distance, peak))
-        knots.append((duration, 1., 0.))
+    def planned_transfer(self, target):
+        """Sweep the lifted part past the conveyor guides before lowering it."""
+        speeds, acceleration = motion_limits(self.position, target, self.limits)
+        delta = np.asarray(target) - self.position
+        if abs(delta[-1]) > BENCH['joint_tolerance_rad']:
+            raise ValueError('Keep the gripper closed during transfer')
+        turn = np.zeros_like(delta)
+        # Rotate the base and counter-rotate the wrist together to preserve yaw.
+        turn[[0, 4]] = delta[[0, 4]]
+        reach = delta - turn
+        a, b = _profile(turn, speeds, acceleration)
+        c, d = _profile(reach, speeds, acceleration)
+        sweep = 2*a+b
+        # Keep full lift for at least the first third of the sweep. When the
+        # reach is long, allow it to finish after the turn instead of speeding up.
+        delay = max(sweep/3, sweep-(2*c+d))
+        return _command(self.position, [(turn, 0., a, b), (reach, delay, c, d)])
 
-        # Gazebo's JointTrajectoryController uses cubic Hermite interpolation
-        # with position+velocity samples. These knots reproduce a quadratic ramp,
-        # optionally a constant-speed section, then a quadratic braking ramp.
+    def planned_descent(self, middle, target):
+        """Two cubic segments through the vertical IK midpoint, without a stop."""
+        speeds, accel = motion_limits(self.position, target, self.limits)
+        motion_limits(self.position, middle, self.limits)
+        start = np.asarray(self.position)
+        delta = np.asarray(target)-start
+        offset = np.asarray(middle)-start-delta/2
+        if max(abs(start[-1]-q[-1]) for q in (middle, target)) > BENCH['joint_tolerance_rad']:
+            raise ValueError('Keep the gripper closed during descent')
+        # Per half, u in [0,1]. First half q=q0+d*u²/2+e*(3u²-2u³);
+        # reverse the second half. Bound speed and acceleration analytically.
+        half = max(BENCH['poll_ms']/2000, max((abs(delta)+1.5*abs(offset))/speeds),
+                   sqrt(max(abs(delta)+6*abs(offset))/accel))
+        half_ns = int(np.ceil(half*1e9))
+        velocity = delta/(half_ns*1e-9)
         command = JointTrajectory(joint_names=list(ARM))
-        for stamp, fraction, rate in knots:
+        for i, q in enumerate((start, middle, target)):
             command.points.append(JointTrajectoryPoint(
-                positions=(start+delta*fraction).tolist(), velocities=(delta*rate/stretch).tolist(),
-                time_from_start=Duration(seconds=stamp*stretch).to_msg()))
-        return command, duration*stretch
+                positions=list(map(float, q)), velocities=velocity.tolist() if i == 1 else [0.]*len(ARM),
+                time_from_start=Duration(nanoseconds=i*half_ns).to_msg()))
+        return command, 2*half_ns*1e-9
 
 
 class RouteServer(PickServer):
@@ -84,11 +173,29 @@ class RouteServer(PickServer):
 
 class RouteTrial(Trial):
     arm_adapter = RouteArm
+    guided_descent = True
 
     def __init__(self, node, *, native=False):
         super().__init__(node, native=native)
         self.calls[GetModelList] = node.create_client(GetModelList, '/get_model_list',
                                                        callback_group=ReentrantCallbackGroup())
+
+    def prepare_compact_park(self):
+        """Move once before the first feed, never between action and verification."""
+        local_only()
+        if not self.guarded or self.planner is not None:
+            raise RuntimeError('Prepare the empty route fixture before starting the controller')
+        self.check_joint_allowed()
+        self.require_retracted()
+        names = self.call(GetModelList, GetModelList.Request()).model_names
+        if any(PIECE.fullmatch(name) for name in names):
+            raise RuntimeError('Expected an empty fixture for park setup')
+        pose = compact_park()
+        self.arm.move(pose, settle=True)
+        self.park_rad = pose
+        self.require_retracted()
+        dump(self.trace/'route_park.json', dict(profile='compact', park_rad=pose,
+             initial_rad=list(self.arm.position)), exclusive=True)
 
     def verify_grid(self, slot):
         key = slot.lower() + '_origin'
@@ -136,7 +243,8 @@ class RouteTrial(Trial):
             self.verify_grid(goal.target_slot)
         part = candidates[0][0]
         self.record('route', part=part, part_type=goal.part_type,
-                    slot=goal.target_slot, idx=goal.pocket_idx, verdict=goal.verdict)
+                    slot=goal.target_slot, idx=goal.pocket_idx, verdict=goal.verdict,
+                    guided_descent=self.guided_descent and goal.pocket_idx >= 0)
         self.move_part(goal.pocket_idx, xyz, part, height, dst, feedback, [part])
         # Gazebo ground truth, sampled again after the arm has completed retraction.
         actual = self.pos(part) - [0, 0, TABLE]

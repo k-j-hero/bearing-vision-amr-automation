@@ -21,7 +21,7 @@ from bearing_workcell.hil_plan import urdf_digest, verify_solution
 from bearing_workcell.inspection import (INSPECT_TARGET_MS, confirm_weak_surface,
                                          inspect, optical_retry, recapture_block)
 from bearing_workcell.pick_action import PICK_PHASES
-from bearing_workcell.route_action import destination
+from bearing_workcell.route_action import compact_park, destination
 from bearing_workcell.settings import BENCH, CFG, OFFSETS, resolution
 
 
@@ -126,7 +126,7 @@ def inspect_original(path, obs, low, high, model):
         check(data.get(key) == trace.get(key), 'Surface replay mismatch: '+key)
 
 
-def verify_plan(plan, goal, dst, urdf, limits):
+def verify_plan(plan, goal, dst, urdf, limits, *, guided=False):
     check(plan['arch'] == 'aarch64' and 'Jetson' in plan['device'] and plan['urdf_sha256'] == urdf
           and 0 < plan['solve_ms'] <= plan['roundtrip_ms'] < TIME['pick_place_action'], 'Jetson planner')
     x, y, top = point(vars(goal))
@@ -136,27 +136,55 @@ def verify_plan(plan, goal, dst, urdf, limits):
     opened, grip = H['open_rad'], H['hold_rad']
     targets = [(x, y, high, opened), (x, y, z, opened), (x, y, z, grip), (x, y, high, grip),
                (u, v, safe, grip), (u, v, low, grip), (u, v, low, opened), (u, v, safe, opened)]
-    check(np.shape(plan['targets_m_rad']) == (8, 4)
+    if guided:
+        check(goal.pocket_idx >= 0, 'Unexpected guided descent in reject zone')
+        targets.insert(5, (u, v, (safe+low)/2, grip))
+    check(np.shape(plan['targets_m_rad']) == (len(targets), 4)
           and np.allclose(plan['targets_m_rad'], targets, atol=1e-7, rtol=0), 'Wrong plan targets')
     worst = verify_solution(targets, plan['commands_rad'], limits)
     check(isclose(worst, plan['max_fk_error_mm'], abs_tol=1e-6), 'FK residual mismatch')
     return worst
 
 
-def verify_action(take, row, body, seen, urdf, limits):
+def verify_goal(goal, row, *, team_controller):
+    """Keep the inspection verdict distinct from the controller's routing decision."""
+    obs = row['response']
+    verdict = obs['verdict']
+    if team_controller and obs['part_type'] != row['target']:
+        verdict = 'NG'
+    check(stopped_belt_goal(goal) and goal.part_type == obs['part_type'] and goal.verdict == verdict
+          and goal.target_slot == row['slot'] and goal.pocket_idx == row['pocket']
+          and point(vars(goal)) == point(obs), 'Unexpected Jetson action goal')
+
+
+def recorded_park(trial):
+    path = trial/'route_park.json'
+    if not path.exists():
+        return BENCH['park_rad']
+    data = json.loads(path.read_text())
+    pose = compact_park()
+    check(data['profile'] == 'compact' and data['park_rad'] == pose
+          and np.shape(data['initial_rad']) == (len(pose),)
+          and np.allclose(data['initial_rad'], pose, atol=BENCH['joint_tolerance_rad'], rtol=0),
+          'Unverified fixed-tray park pose')
+    return pose
+
+
+def verify_action(take, row, body, seen, urdf, limits, *, team_controller=False, park=None):
     idx, slot, obs = row['pocket'], row['slot'], row['response']
     start = take('JetsonActionGoal', idx=idx, server=SERVER)
     token, goal = start['goal_uuid'], SimpleNamespace(**start['goal'])
     check(isinstance(token, str) and UUID(hex=token).hex == token and token not in seen,
           'Invalid or duplicate goal UUID')
     seen.add(token)
-    check(stopped_belt_goal(goal) and goal.part_type == obs['part_type'] and goal.verdict == obs['verdict']
-          and goal.target_slot == slot and goal.pocket_idx == idx and point(vars(goal)) == point(obs),
-          'Unexpected Jetson action goal')
+    verify_goal(goal, row, team_controller=team_controller)
     dst = destination(goal)
-    take('route', part=body, part_type=goal.part_type, slot=slot, idx=idx, verdict=goal.verdict)
+    route = take('route', part=body, part_type=goal.part_type, slot=slot, idx=idx, verdict=goal.verdict)
     plan = take('JetsonPlan', idx=idx, host=start['host'])
-    error = verify_plan(plan, goal, dst, urdf, limits)
+    guided = route.get('guided_descent', False)
+    check(type(guided) is bool and ('guided_descent' not in route or guided == (idx >= 0)),
+          'Unexpected entry profile')
+    error = verify_plan(plan, goal, dst, urdf, limits, guided=guided)
     approach = take('APPROACH_PICK', idx=idx, detected_m=point(obs))
     check(dist(dst, approach['target_m']) < 1e-7, 'Wrong placement target')
     take('joint_request', joint='pick_joint', service='Attach')
@@ -174,7 +202,8 @@ def verify_action(take, row, body, seen, urdf, limits):
     settled, = release['parts_world_m']
     check(dist(settled, dst + [0, 0, table])*1000 <= TOL_MM
           and 0 <= release['centre_err_mm'] <= TOL_MM and len(clear['joints_rad']) == 6
-          and np.allclose(clear['joints_rad'], BENCH['park_rad'], atol=BENCH['joint_tolerance_rad'], rtol=0),
+          and np.allclose(clear['joints_rad'], BENCH['park_rad'] if park is None else park,
+                          atol=BENCH['joint_tolerance_rad'], rtol=0),
           'Release or parking error')
     measured = take('route_verified', source='gazebo_ground_truth', part=body)
     offset = dist(dst, measured['measured_m'])*1000
@@ -241,6 +270,9 @@ def audit(trial, board, weights, export=None):
     report = json.loads((trial/'mixed.json').read_text())
     n, cycles = report['batches'], report['cycles']
     interleaved = report.get('interleaved_ng', False)
+    team_controller = report.get('team_controller', False)
+    check(team_controller is False or (team_controller is True and report.get('ros_master') is True
+          and interleaved is True and n == 2), 'Invalid team controller trial')
     capacity = CFG['system']['tray_capacity']
     per_batch = len(list(order_inputs(0, interleaved_ng=interleaved)))
     check(CFG['system']['mode'] == 'sim' and capacity == 6 and isinstance(interleaved, bool)
@@ -266,6 +298,7 @@ def audit(trial, board, weights, export=None):
         return camera['stamp_ns']
 
     urdf, limits = urdf_digest(), joint_limits()
+    park = recorded_park(trial)
     seen, hosts, errors = set(), set(), []
     previous = capture('empty')
     empty = take('Jetson', idx=-1)['response']
@@ -282,15 +315,21 @@ def audit(trial, board, weights, export=None):
               and obs['part_type'] == part and obs['verdict'] == ('NG' if marked else 'OK'),
               f'Wrong input, verdict or routing at cycle {i}')
         take('feed', idx=i, batch=batch, part=part, target=target, marked=marked)
+        # The external controller calls InspectPart immediately after Modbus DONE.
+        # Its local camera bound must be captured before handing over the feed.
+        if team_controller:
+            low = capture(f'inspect-{i}')
         take('DONE', idx=i, step_ms=row['feed_ms'])
         check(0 < row['feed_ms'] < TIME['conveyor_step'], 'Conveyor timeout')
-        low = capture(f'inspect-{i}')
+        if not team_controller:
+            low = capture(f'inspect-{i}')
         check(previous < low, 'Stale local camera frame')
         if i == 0:
             inspect_original(paths[0], empty, previous, low, model)
         take('Jetson', idx=i, response=obs)
         body = f'ut_{part}_{i}'
-        error, host = verify_action(take, row, body, seen, urdf, limits)
+        error, host = verify_action(take, row, body, seen, urdf, limits,
+                                    team_controller=team_controller, park=park)
         errors.append(error)
         hosts.add(host)
         previous = capture(f'seated-{i}')
@@ -301,11 +340,14 @@ def audit(trial, board, weights, export=None):
         if idx == -1:
             worst_retention = max(worst_retention, audit_unload(take, [body], loaded, i))
             continue
-        check(idx == len(loaded), 'Unexpected pocket order')
+        # The controller keeps slot A occupied while it fills slot B. Check all
+        # seated bodies above, but count only the current slot for its full event.
+        slot_start = batch*capacity if team_controller else 0
+        check(idx == len(loaded)-slot_start, 'Unexpected pocket order')
         loaded.append(body)
-        if len(loaded) == capacity:
-            take('fixture_full', batch=batch, slot=slot, parts=loaded)
-            if batch+1 < n:
+        if len(loaded)-slot_start == capacity:
+            take('fixture_full', batch=batch, slot=slot, parts=loaded[slot_start:])
+            if batch+1 < n and not team_controller:
                 audit_unload(take, loaded, [], i)
                 loaded = []
     finish = take('PASS')

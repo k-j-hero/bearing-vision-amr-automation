@@ -18,7 +18,7 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import Bool
 from trajectory_msgs.msg import JointTrajectory
 
-from bearing_workcell.evidence import dump
+from bearing_workcell.evidence import dump, read_records
 from bearing_workcell.geometry import add_bearing, shape
 from bearing_workcell.hil import spinning
 from bearing_workcell.pick_action import ENDPOINT, record_pick, send_pick, wait
@@ -63,28 +63,46 @@ def spawn_part(trial, part, serial, meshes, *, staged=False, marked=False):
     return name
 
 
-def check_stop(trial, meshes, mode):
+def check_stop(trial, meshes, mode, stage='approach'):
     node = trial.node
-    samples, commands = [], []
+    samples, commands, phases = [], [], []
     lock = Condition()
+    tolerance = BENCH['joint_tolerance_rad']
+    poll = BENCH['poll_ms']/1000
 
     def on_state(msg):
         try:
             angles = np.array([msg.position[msg.name.index(j)] for j in ARM])
         except (ValueError, IndexError):
             return
+        if not np.isfinite(angles).all():
+            return
         with lock:
             samples.append((monotonic(), angles))
             lock.notify_all()
 
     def on_command(msg):
-        if not msg.points or list(msg.joint_names) != list(ARM):
-            return
-        point = msg.points[-1]
         with lock:
-            commands.append((monotonic(), tuple(point.velocities),
-                             point.time_from_start.sec+point.time_from_start.nanosec/1e9))
+            commands.append((monotonic(), msg))
             lock.notify_all()
+
+    def on_feedback(msg):
+        with lock:
+            phases.append(msg.feedback.phase)
+            lock.notify_all()
+
+    def is_hold(stamp, msg):
+        # A short move with a zero final velocity is still a move. A stop
+        # must request a position already observed before dispatch. A later
+        # arrival at the commanded target cannot prove that it was a hold.
+        if len(msg.points) != 1 or tuple(msg.joint_names) != ARM:
+            return False
+        point = msg.points[0]
+        duration = point.time_from_start.sec+point.time_from_start.nanosec/1e9
+        return (0 < duration <= poll+1e-6 and len(point.positions) == len(ARM)
+                and tuple(point.velocities) == (0.,)*len(ARM)
+                and any(0 <= stamp-t <= poll and np.max(np.abs(q-point.positions)) <= tolerance
+                        for t, q in samples))
 
     node.create_subscription(JointState, STATES, on_state, 10)
     node.create_subscription(JointTrajectory, TRAJECTORY, on_command, 10)
@@ -93,20 +111,22 @@ def check_stop(trial, meshes, mode):
     client = ActionClient(node, PickPlace, ENDPOINT, callback_group=ReentrantCallbackGroup())
     if not client.wait_for_server(timeout_sec=timeout('inspect_service')):
         raise TimeoutError('No local action server')
-    phases = []
     go = make_goal('608ZZ', 'SLOT_B', 4, 'OK')
     if mode == 'unreachable':
         go.pick_x_m += 1.
     else:
         spawn_part(trial, go.part_type, 100 if mode == 'cancel' else 101, meshes)
     with lock:
-        if not lock.wait_for(lambda: len(samples) >= 3, timeout('inspect_service')):
+        # The guarded fixture has one trajectory controller plus this observer.
+        if not lock.wait_for(lambda: len(samples) >= 3 and trial.arm.publisher.get_subscription_count() >= 2,
+                             timeout('inspect_service')):
             raise RuntimeError('Cannot independently observe arm state')
         before = samples[-1][1].copy()
+        commands.clear()
     if mode == 'estop' and not stop.get_subscription_count():
         raise RuntimeError('E-stop subscriber absent')
     start = monotonic()
-    handle = wait(client.send_goal_async(go, feedback_callback=lambda msg: phases.append(msg.feedback.phase)),
+    handle = wait(client.send_goal_async(go, feedback_callback=on_feedback),
                   start+timeout('inspect_service'))
     if not handle.accepted:
         raise RuntimeError('Expected a terminal action result for valid envelope')
@@ -117,8 +137,7 @@ def check_stop(trial, meshes, mode):
         with lock:
             deltas = [np.max(np.abs(before-angles)) for stamp, angles in samples if stamp >= start]
             travelled = max(deltas, default=0.)
-            motion_commands = sum(duration > BENCH['poll_ms']/1000+1e-6
-                                  for stamp, _, duration in commands if stamp >= start)
+            motion_commands = sum(not is_hold(t, msg) for t, msg in commands if t >= start)
         valid = (wrapped.status == GoalStatus.STATUS_ABORTED and not wrapped.result.success
                  and wrapped.result.fail_code == 'JIG_GRASP_FAIL' and not phases
                  and motion_commands == 0 and travelled <= BENCH['joint_tolerance_rad'])
@@ -130,11 +149,44 @@ def check_stop(trial, meshes, mode):
             raise RuntimeError('Unreachable goal moved or reported the wrong failure')
         return
 
+    # Fixed-tray SLOT_B[4] issues approach, descent, close, lift, turn, lower.
+    # MOVE_PLACE covers both carrying strokes. Use measured travel along the
+    # selected joint, not a delay or just receipt of the trajectory.
+    ordinal = {'approach': 1, 'turn': 5, 'lower': 6}[stage]
+    expected = ['APPROACH_PICK'] if stage == 'approach' else ['APPROACH_PICK', 'GRASP', 'MOVE_PLACE']
+    trigger = {}
+
+    def reached():
+        if outcome.done() or len(commands) > ordinal or len(phases) > len(expected):
+            return True  # Missed the stage. Fail without waiting for another motion.
+        if len(commands) != ordinal or phases != expected:
+            return False
+        stamp, msg = commands[-1]
+        ts, q = samples[-1]
+        if ts <= stamp or tuple(msg.joint_names) != ARM or len(msg.points) < 2:
+            return False
+        origin = np.array(msg.points[0].positions)
+        delta = np.array(msg.points[-1].positions) - origin
+        axis = (int(np.argmax(abs(delta))) if stage == 'approach'
+                else ARM.index('shoulder_pan' if stage == 'turn' else 'wrist_flex'))
+        if abs(delta[axis]) <= .01 or (stage != 'approach' and
+                abs(q[-1]-BENCH['handoff']['hold_rad']) > tolerance):
+            return False
+        travelled = q[axis]-origin[axis]
+        fraction = travelled/delta[axis]
+        if not (.05 <= fraction <= .25 and abs(travelled) > .01):
+            return False
+        trigger.update(command=ordinal, joint=ARM[axis], fraction=float(fraction),
+                       delta_rad=float(travelled), joints_rad=q.tolist(),
+                       command_start_rad=origin.tolist(), command_target_rad=list(msg.points[-1].positions))
+        return True
+
     with lock:
-        moving = lock.wait_for(lambda: np.max(np.abs(samples[-1][1]-before)) > .01, timeout('inspect_service'))
-    if not moving:
-        raise RuntimeError('Could not establish motion before interruption')
-    issued = monotonic()
+        lock.wait_for(reached, max(0., start+timeout('pick_place_action')-monotonic()))
+        issued = monotonic()
+    if not trigger:
+        trial.arm.interrupt()
+        raise RuntimeError(f'Could not establish {stage} motion before interruption')
     if mode == 'cancel':
         expected_status = GoalStatus.STATUS_CANCELED
         canceled = wait(handle.cancel_goal_async(), issued+timeout('modbus_io'))
@@ -147,9 +199,13 @@ def check_stop(trial, meshes, mode):
     with lock:
         observation_complete = lock.wait_for(lambda: samples[-1][0] >= issued+.35, timeout('modbus_io'))
         measured = [(stamp-issued, position) for stamp, position in samples if stamp >= issued]
-        holds_ms = [(stamp-issued)*1000 for stamp, velocity, duration in commands if stamp >= issued
-                    and 0 < duration <= BENCH['poll_ms']/1000+1e-6
-                    and len(velocity) == len(ARM) and all(speed == 0 for speed in velocity)]
+        after = [(t, msg) for t, msg in commands if t >= issued]
+        holds_ms = [(t-issued)*1000 for t, msg in after if is_hold(t, msg)]
+        extra_moves = len(after)-len(holds_ms)
+    telemetry = read_records(trial.trace, 'telemetry')
+    requests = [e['service'] for e in telemetry if e['phase'] == 'joint_request']
+    expected_requests = [] if stage == 'approach' else ['Attach']
+    completed = sum(e['phase'] == 'joint_complete' for e in telemetry)
     # Require at least 100 ms of continuing stability and no gap over 50 ms.
     stable_ms = None
     max_gap = max(np.diff([0.] + [stamp for stamp, _ in measured]), default=None)
@@ -161,8 +217,11 @@ def check_stop(trial, meshes, mode):
     valid = (observation_complete and wrapped.status == expected_status and not wrapped.result.success
              and bool(holds_ms) and holds_ms[0] < 200 and stable_ms is not None and stable_ms < 200
              and max_gap is not None and max_gap <= .05
-             and wrapped.result.fail_code == 'JIG_GRASP_FAIL' and bool(phases))
+             and wrapped.result.fail_code == 'JIG_GRASP_FAIL' and phases == expected
+             and extra_moves == 0 and requests == expected_requests and completed == len(expected_requests))
     report = dict(passed=bool(valid), mode=mode, status=wrapped.status, fail_code=wrapped.result.fail_code,
+                  interrupt_stage=stage, trigger=trigger, joint_requests=requests,
+                  motion_commands_after_interrupt=extra_moves, joint_completions=completed,
                   feedback=phases, zero_velocity_hold_ms=holds_ms, first_stable_ms=stable_ms,
                   position_tolerance_rad=BENCH['joint_tolerance_rad'], observation_complete=observation_complete,
                   max_sample_gap_ms=None if max_gap is None else max_gap*1000,
@@ -170,7 +229,8 @@ def check_stop(trial, meshes, mode):
     dump(trial.trace/(mode+'.json'), report)
     client.destroy()
     if not valid:
-        raise RuntimeError(f'{mode}: status {wrapped.status}, hold {holds_ms}, stable {stable_ms} ms, gap {max_gap}s')
+        raise RuntimeError(f'{mode} {stage}: status {wrapped.status}, hold {holds_ms}, stable {stable_ms} ms, '
+                           f'gap {max_gap}s, extra motion {extra_moves}, joints {requests}')
     print(mode, 'zero velocity hold / stable joints (ms)', holds_ms[0], stable_ms, flush=True)
 
 
@@ -199,32 +259,40 @@ def check_routes(trial, meshes):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--motion', choices=['routes', 'cancel', 'estop', 'unreachable'], default='routes')
+    parser.add_argument('--interrupt-stage', choices=['approach', 'turn', 'lower'],
+                        help='Interrupt the observed approach (default), carrying turn or pocket descent')
+    parser.add_argument('--compact-park', action='store_true', help='Use the fixed-tray return pose')
     args = parser.parse_args()
+    if args.interrupt_stage and args.motion not in ('cancel', 'estop'):
+        parser.error('--interrupt-stage requires --motion cancel or estop')
     local_only()
     if CFG['system']['mode'] != 'sim' or not Path('bearing_ws/src/bearing_workcell').is_dir():
         raise RuntimeError('Use the independent Gazebo simulation root')
     rclpy.init()
     node = rclpy.create_node('part_a_route_verification')
     trial = RouteTrial(node)
+    server = None
     trial.calls[SpawnEntity] = node.create_client(SpawnEntity, '/spawn_entity', callback_group=ReentrantCallbackGroup())
     try:
         with spinning(node, multi=True), TemporaryDirectory(prefix='ut-route-mesh-') as temporary:
             meshes = Path(temporary)
             trial.guard()
-            if not np.allclose(trial.arm.position, BENCH['park_rad'], atol=BENCH['joint_tolerance_rad']):
+            if args.compact_park:
+                trial.prepare_compact_park()
+            elif not np.allclose(trial.arm.position, BENCH['park_rad'], atol=BENCH['joint_tolerance_rad']):
                 trial.arm.move(BENCH['park_rad'])
             server = RouteServer(trial)
-            try:
-                if args.motion == 'routes':
-                    check_routes(trial, meshes)
-                else:
-                    check_stop(trial, meshes, args.motion)
-            finally:
-                server.server.destroy()
+            if args.motion == 'routes':
+                check_routes(trial, meshes)
+            else:
+                check_stop(trial, meshes, args.motion, args.interrupt_stage or 'approach')
     except Exception as exc:
         trial.record('failed', reason=str(exc))
         raise
     finally:
+        # Stop the executor before destroying the action server's waitable.
+        if server is not None:
+            server.server.destroy()
         node.destroy_node()
         rclpy.try_shutdown()
 

@@ -102,6 +102,10 @@ def test_route_profile_keeps_joint_limits_throughout_each_segment(shift):
     if np.any(target):
         assert np.allclose(command.points[0].positions, initial)
         assert np.allclose(command.points[0].velocities, 0.)
+    assert_derivatives(command, speeds, max_acceleration)
+
+
+def assert_derivatives(command, speeds, max_acceleration):
     for a, b in zip(command.points, command.points[1:]):
         seconds = ((b.time_from_start.sec-a.time_from_start.sec)
                    + (b.time_from_start.nanosec-a.time_from_start.nanosec)/1e9)
@@ -117,6 +121,94 @@ def test_route_profile_keeps_joint_limits_throughout_each_segment(shift):
         assert np.all(np.abs([v0, critical_velocity, v1]) <= np.array(speeds)+1e-6)
         acceleration = np.array([2*c2, 6*c3+2*c2])/seconds**2
         assert np.max(np.abs(acceleration)) <= max_acceleration+1e-5
+
+
+@pytest.mark.parametrize('y', [-.011570528149604797, -.011570529080927372])
+def test_transfer_nearly_coincident_turn_and_reach_knots(y):
+    from bearing_workcell.arm import joint_limits, motion_limits
+    from bearing_workcell.kinematics import solve
+    from bearing_workcell.route_action import RouteArm
+
+    # Two float32 inspection results inside the stop window used to give
+    # only 7 ns or 17 ns between turn acceleration ending and reach starting.
+    h = BENCH['handoff']
+    x = .1975325495004654
+    assert np.linalg.norm([x, y] - np.array(OFFSETS['conveyor_pick_zone'][:2])) < BENCH['pick_tolerance_m']
+    start = solve(x, y, h['lift_pose_m'], h['hold_rad'])
+    u, v, _ = destination(goal(slot='SLOT_B', idx=5))
+    target = solve(u, v, h['pre_place_m'], h['hold_rad'])
+    arm = SimpleNamespace(position=start, limits=joint_limits())
+    command, duration = RouteArm.planned_transfer(arm, target)
+    assert_derivatives(command, *motion_limits(start, target, arm.limits))
+    assert command.points[0].positions == pytest.approx(start)
+    assert command.points[-1].positions == pytest.approx(target)
+    assert command.points[-1].velocities == pytest.approx([0.]*len(target), abs=1e-8)
+    assert np.allclose([p.positions[-1] for p in command.points], h['hold_rad'])
+    t = [p.time_from_start.sec*10**9 + p.time_from_start.nanosec for p in command.points]
+    assert min(np.diff(t)) >= 1_000_000
+    assert duration == pytest.approx(t[-1]/1e9)
+
+
+def test_loaded_transfer_and_descent_respect_interpolated_limits(monkeypatch):
+    from pathlib import Path
+    from bearing_workcell.arm import joint_limits, motion_limits
+    from bearing_workcell.kinematics import solve
+    from bearing_workcell.route_action import RouteArm, compact_park
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]/'tools'))
+    from check_route_transfer import interpolate, path, targets
+
+    arm = RouteArm.__new__(RouteArm)
+    arm.limits = joint_limits()
+    lo, hi = (np.array([float(item[k]) for item in arm.limits]) for k in ('lower', 'upper'))
+    h = BENCH['handoff']
+    x, y, _ = OFFSETS['conveyor_pick_zone']
+    start = solve(x, y, h['lift_pose_m'], h['hold_rad'])
+    arm.position = compact_park()
+    above = solve(x, y, h['lift_pose_m'], h['open_rad'])
+    assert_derivatives(arm.planned_move(above)[0], *motion_limits(arm.position, above, arm.limits))
+    for key, target in targets():
+        arm.position = start
+        command, duration = arm.planned_transfer(target)
+        assert_derivatives(command, *motion_limits(start, target, arm.limits))
+        if key.startswith('NG_ZONE'):
+            continue
+        arm.position = target
+        slot, idx = key.split('/')
+        for part in ('608ZZ', '606ZZ'):
+            gx, gy, gz = destination(goal(part, slot, int(idx)))
+            low = gz+h['drop_clearance_m']
+            middle = solve(gx, gy, (h['pre_place_m']+low)/2, h['hold_rad'])
+            end = solve(gx, gy, low, h['hold_rad'])
+            command, _ = arm.planned_descent(middle, end)
+            assert_derivatives(command, *motion_limits(target, end, arm.limits))
+            q = interpolate(command, 501)
+            assert np.all((lo <= q) & (q <= hi))
+            assert np.allclose(q[:, -1], h['hold_rad'])
+            xyz, _ = path(q)
+            assert np.max(np.diff(xyz[:, 2])) <= 1e-8
+            gap = (T['pocket_diameter_m']-BENCH['bearings'][part][1])/2
+            assert np.max(np.linalg.norm(xyz[:, :2]-[gx, gy], axis=1)) < gap
+    for change in (arm.planned_transfer, lambda q: arm.planned_descent(middle, q)):
+        with pytest.raises(ValueError, match='closed'):
+            change([*end[:-1], h['open_rad']])
+
+
+def test_compact_park_requires_verified_empty_simulator(monkeypatch):
+    from bearing_workcell import route_action as route
+    from bearing_workcell.trial import Trial
+    assert route.RouteTrial.park_rad == Trial.park_rad == BENCH['park_rad']
+    trial = Mock(guarded=False, planner=None)
+    monkeypatch.setattr(route, 'local_only', lambda: None)
+    with pytest.raises(RuntimeError, match='before'):
+        route.RouteTrial.prepare_compact_park(trial)
+    trial.guarded = True
+    trial.call.return_value.model_names = ['ut_608ZZ_0']
+    with pytest.raises(RuntimeError, match='empty'):
+        route.RouteTrial.prepare_compact_park(trial)
+    trial.arm.move.assert_not_called()
+    monkeypatch.setitem(route.CFG['system'], 'mode', 'real')
+    with pytest.raises(ValueError, match='simulator'):
+        route.compact_park()
 
 
 @pytest.mark.parametrize('case', ['wrong_part', 'occupied_destination', 'two_parts_at_stop', 'empty_stop'])

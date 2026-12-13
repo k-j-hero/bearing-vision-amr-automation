@@ -109,14 +109,14 @@ class SO101:
         duration = motion_seconds(self.position, target, self.limits)
         return trajectory(target, duration), duration
 
-    def move(self, target, *, settle=False):
+    def move(self, target, *, settle=False, planner=None):
         """Call outside the executor. Stop on cancellation, timeout or E-stop."""
         with self.condition:
             if self.estop or self.moving or self.interrupted:
                 raise RuntimeError('SO-101 stopped or busy')
             if self.position is None or monotonic()-self.received >= timeout('modbus_io'):
                 raise TimeoutError('COM_TIMEOUT')
-            command, duration = self.planned_move(target)
+            command, duration = (planner or self.planned_move)(target)
             if duration >= min(timeout('pick_place_action'), self.deadline-monotonic()):
                 raise TimeoutError('COM_TIMEOUT')
             self.moving = True
@@ -143,3 +143,6 @@ class SO101:
             finally:
                 if self.moving:
                     self.stop()
+
+    def planned_transfer(self, target):
+        return self.planned_move(target)

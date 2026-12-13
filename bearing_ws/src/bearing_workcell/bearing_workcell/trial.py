@@ -43,6 +43,8 @@ def name(i):
 
 class Trial:
     arm_adapter = SO101
+    park_rad = BENCH['park_rad']
+    guided_descent = False
 
     def __init__(self, node, *, native=False):
         self.node = node
@@ -186,6 +188,13 @@ class Trial:
 
     def move_part(self, idx, xyz, part, height, dst, feedback, measured_parts, *, check_pocket=None):
         t = monotonic()
+        # Monotonic boundaries, in ms since entering move_part. Keep the ROS
+        # feedback contract separate from the actual closing/opening strokes.
+        marks = {}
+
+        def mark(name):
+            marks[name] = round((monotonic()-t)*1000, 3)
+
         src = np.array(xyz)
         src[2] -= height/2
         src_world = src + [0., 0., TABLE]
@@ -199,7 +208,10 @@ class Trial:
         low = h + H['drop_clearance_m']
         targets = [(x, y, high, opened), (*src, opened), (*src, grip), (x, y, high, grip),
                    (u, v, safe, grip), (u, v, low, grip), (u, v, low, opened), (u, v, safe, opened)]
-        if check_pocket:
+        guided = self.guided_descent and idx >= 0 and check_pocket is None
+        if guided:
+            targets.insert(5, (u, v, (safe+low)/2, grip))
+        elif check_pocket:
             # Joint interpolation bows away from the vertical line. Split the
             # descent where the bottom surface of the bearing enters the collar.
             targets.insert(5, (u, v, h + T['collar_height_m'], grip))
@@ -208,24 +220,35 @@ class Trial:
         else:
             poses, evidence = self.planner.plan(idx, targets, self.arm.limits)
             self.record('JetsonPlan', idx=idx, **evidence)
+        mark('approach')
         feedback('APPROACH_PICK', 0.)
         self.record('APPROACH_PICK', idx=idx, detected_m=list(xyz), target_m=dst.tolist())
         print('APPROACH_PICK', idx, src.round(5), flush=True)
-        for q in poses[:3]:
-            self.arm.move(q)
+        self.arm.move(poses[0])
+        mark('above_pick')
+        self.arm.move(poses[1])
+        mark('close')
+        self.arm.move(poses[2])
+        mark('closed')
         if np.linalg.norm(self.pos(part)-src_world) > BENCH['pick_tolerance_m']:
             raise RuntimeError('Part displaced before grasp')
+        mark('grasp')
         feedback('GRASP', 0.3)
         self.join('so101', 'trial_tcp', part, 'body', 'pick_joint')
+        mark('lift')
         self.arm.move(poses[3])
         lifted = self.pos(part)
         self.record('GRASP', idx=idx, lifted_world_m=lifted.tolist())
         print('GRASP', lifted.round(5), flush=True)
         if lifted[2] < src_world[2]+0.008:
             raise RuntimeError('JIG_GRASP_FAIL: no lift')
+        mark('transfer')
         feedback('MOVE_PLACE', 0.5)
-        self.arm.move(poses[4])
-        if check_pocket:
+        self.arm.move(poses[4], planner=self.arm.planned_transfer)
+        mark('above_place')
+        if guided:
+            self.arm.move(poses[6], planner=lambda q: self.arm.planned_descent(poses[5], q))
+        elif check_pocket:
             check_pocket('before_lower')
             self.arm.move(poses[5], settle=True)
             check_pocket('at_entry')
@@ -241,17 +264,24 @@ class Trial:
             centre = check_pocket('before_detach')
             if np.linalg.norm(actual[:2]-centre[:2]) >= RADIAL_GAP:
                 raise PickFailure('JIG_GRASP_FAIL', 'Insufficient pocket clearance before release')
+        mark('release')
         feedback('RELEASE', 0.8)
         self.release('so101', part, 'pick_joint')
         if check_pocket:
             check_pocket('after_detach')
-        for q in poses[-2:]:
-            self.arm.move(q)
-        self.arm.move(BENCH['park_rad'])
+        mark('open')
+        self.arm.move(poses[-2])
+        mark('withdraw')
+        self.arm.move(poses[-1])
+        mark('return')
+        self.arm.move(self.park_rad)
+        mark('parked')
         sleep(BENCH['poll_ms']/500)
         settled = self.pos(part)
         err = np.linalg.norm(settled - (dst + [0, 0, TABLE]))
-        self.record('RELEASE', idx=idx, centre_err_mm=err*1000, step_ms=round((monotonic()-t)*1000),
+        mark('settled')
+        self.record('RELEASE', idx=idx, centre_err_mm=err*1000, step_ms=round(marks['settled']),
+                    motion_marks_ms=marks,
                     parts_world_m=[self.pos(body).tolist() for body in measured_parts])
         print('RELEASE', settled.round(5), 'physical centre error (mm)', round(err*1000, 3),
               'elapsed (s)', round(monotonic()-t, 2), flush=True)
@@ -266,7 +296,7 @@ class Trial:
         return float(err*1000)
 
     def require_retracted(self):
-        if not np.allclose(self.arm.position, BENCH['park_rad'], atol=BENCH['joint_tolerance_rad']):
+        if not np.allclose(self.arm.position, self.park_rad, atol=BENCH['joint_tolerance_rad'], rtol=0):
             raise RuntimeError('Arm is not clear')
 
     def verify_frame(self, indices, frame=None):

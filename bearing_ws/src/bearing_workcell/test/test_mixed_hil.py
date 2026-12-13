@@ -36,6 +36,16 @@ def test_inspection_audit_includes_empty_and_exact_limit(master, empty, part, ov
     assert result['passed'] is (over == 0)
 
 
+def test_dummy_capture_has_no_pending_detector_call(master):
+    from audit_mixed_hil import RecordedScores
+    data = dict(geometry=dict(part_type='DUMMY_608'), surface_method='sim_dummy_contrast',
+                candidates=[])
+    assert not RecordedScores(data).calls
+    assert RecordedScores(dict(geometry=dict(part_type='608ZZ'), candidates=[])).calls == [[]]
+    with pytest.raises(ValueError, match='Unexpected detector evidence'):
+        RecordedScores(dict(data, candidates=[[0, .8]]))
+
+
 def test_old_fixture_missing_only_unused_handle_datum(master, tmp_path):
     from audit_jetson_trial import recorded_bench
     path = tmp_path/'bench.yaml'
@@ -191,6 +201,94 @@ def test_audit_requires_post_unload_retention(master, offsets):
     from audit_mixed_hil import audit_unload
     with pytest.raises(ValueError, match='Missing or displaced'):
         audit_unload(Mock(return_value=dict(retained_mm=offsets)), ['ut_607ZZ_3'], ['ut_608ZZ_2'], 3)
+
+
+@pytest.mark.parametrize('team', [False, True])
+def test_audit_distinguishes_quality_from_order_rejection(master, team):
+    from audit_mixed_hil import verify_goal
+    response = measured('607ZZ', 'OK')
+    row = dict(response=response, target='608ZZ', slot='NG_ZONE', pocket=-1)
+    goal = SimpleNamespace(**response, target_slot='NG_ZONE', pocket_idx=-1, pick_mode='DETERMINISTIC')
+    goal.verdict = 'NG' if team else 'OK'
+    verify_goal(goal, row, team_controller=team)
+    assert response['verdict'] == 'OK'
+    goal.verdict = 'OK' if team else 'NG'
+    with pytest.raises(ValueError, match='Unexpected Jetson action goal'):
+        verify_goal(goal, row, team_controller=team)
+
+
+def test_team_audit_requires_both_slots_and_pre_feed_frame(master, tmp_path, monkeypatch):
+    """Exercise the event sequence without a camera, GPU, manipulator or central logger."""
+    import audit_mixed_hil as review
+    trial, board = tmp_path/'trial', tmp_path/'board'
+    for path in (trial, board):
+        path.mkdir()
+        (path/'config.yaml').write_text(yaml.safe_dump(review.CFG))
+        (path/'bench.yaml').write_text(yaml.safe_dump(review.BENCH))
+    weights = tmp_path/'sample'
+    weights.write_bytes(b'test')
+    (tmp_path/'SHA256SUMS').write_text(f'{sha256(weights.read_bytes()).hexdigest()} sample')
+    width, height = review.resolution(False)
+    image = SimpleNamespace(shape=(height, width, 3))
+    monkeypatch.setattr(review.cv2, 'imread', lambda *args: image)
+    monkeypatch.setattr(review, 'inspect_original', Mock())
+    monkeypatch.setattr(review, 'verify_action', Mock(return_value=(0., 'test')))
+    events, cycles, retained = [], [], {}
+    monkeypatch.setattr(review, 'read_records', lambda *_: events)
+
+    def record(phase, **data):
+        events.append(dict(phase=phase, t_ms=len(events), **data))
+
+    def frame(phase):
+        record(phase, camera=dict(width=width, height=height, stamp_ns=len(events),
+                                  frame_id='camera_d435i_optical_frame'))
+
+    frame('empty')
+    record('Jetson', idx=-1, response=dict(part_type='UNKNOWN', step_ms=100))
+    for batch in range(2):
+        parts = []
+        for target, slot, idx, part, marked in master.order_inputs(batch, interleaved_ng=True):
+            i = len(cycles)
+            body = f'ut_{part}_{i}'
+            obs = dict(part_type=part, verdict='NG' if marked else 'OK', step_ms=100)
+            record('feed', idx=i, batch=batch, target=target, part=part, marked=marked)
+            frame(f'inspect-{i}')
+            record('DONE', idx=i, step_ms=500)
+            record('Jetson', idx=i, response=obs)
+            frame(f'seated-{i}')
+            cycles.append(dict(serial=i, batch=batch, target=target, part=part, marked=marked,
+                               slot='NG_ZONE' if idx == -1 else slot, pocket=idx, feed_ms=500,
+                               response=obs, action=dict(step_ms=1000), retention_mm={**retained, body: .1}))
+            if idx == -1:
+                record('fixture_unload', removed=[body], retained_mm=retained.copy())
+            else:
+                retained[body] = .1
+                parts.append(body)
+        record('fixture_full', batch=batch, slot=slot, parts=parts)
+    record('PASS')
+    for i in range(len(cycles)+1):
+        (board/str(i)).mkdir()
+        (board/str(i)/'inspection.json').touch()
+
+    def run(**overrides):
+        report = dict(team_controller=True, ros_master=True, interleaved_ng=True, passed=True,
+                      cycles=cycles, batches=2)
+        (trial/'mixed.json').write_text(json.dumps(report | overrides))
+        return review.audit(trial, board, weights)
+
+    result = run()
+    assert result['passed'] and result['loaded'] == 12 and result['rejects'] == 6
+    assert review.inspect_original.call_count == 19
+    assert all(call.kwargs['team_controller'] for call in review.verify_action.call_args_list)
+    for invalid in (dict(team_controller='true'), dict(ros_master=False), dict(interleaved_ng=False),
+                    dict(batches=1)):
+        with pytest.raises(ValueError, match='Invalid team controller trial'):
+            run(**invalid)
+    with pytest.raises(ValueError, match='Expected DONE'):
+        run(team_controller=False)
+    del cycles[-1]['retention_mm']['ut_608ZZ_2']
+    with pytest.raises(ValueError, match='Missing or displaced part at cycle 17'):
+        run()
 
 
 def test_replay_export_uses_only_first_three_good_feeds_per_part(master, tmp_path, monkeypatch):
