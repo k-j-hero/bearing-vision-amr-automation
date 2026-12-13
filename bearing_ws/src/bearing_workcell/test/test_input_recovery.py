@@ -95,6 +95,63 @@ def test_feed_finishes_only_on_active_valid_measurement(condition):
     assert belt.set_body.await_args.args[2] == 0.
 
 
+@pytest.mark.parametrize('invalid', [False, True])
+def test_route_belt_samples_near_stop_and_never_commands_nan(monkeypatch, invalid):
+    from bearing_workcell import conveyor
+    from math import isfinite
+
+    belt = GazeboBelt(Mock(), '608ZZ', route_feed=True)
+    models = SimpleNamespace(model_names=['ut_608ZZ_0'])
+    monkeypatch.setattr(conveyor, 'call', AsyncMock(return_value=models))
+    poll = conveyor.BENCH['poll_ms']/1000
+    x, y, z = belt.goal
+    # The penultimate position is within one coarse polling interval of the
+    # target, but still farther than one fast sample from the target.
+    speed = y-belt.start[1]
+    samples = [(x, y - speed*poll/5, z), (x, float('nan') if invalid else y, z), belt.goal]
+    belt.position = AsyncMock(side_effect=samples)
+    belt.set_body = AsyncMock()
+    feed = belt.feed(lambda: True, 1., poll, monotonic()+4.)
+    if invalid:
+        with pytest.raises(RuntimeError, match='Invalid belt position'):
+            asyncio.run(feed)
+        assert belt.index == 0
+    else:
+        asyncio.run(feed)
+        assert belt.index == 1
+    assert [c.args[0] for c in belt.position.await_args_list[:2]] == ['tread', 'tread']
+    name, xyz, speed, _ = belt.set_body.await_args.args
+    assert name == 'tread' and speed == 0. and all(isfinite(v) for v in xyz)
+
+
+@pytest.mark.parametrize('distance,remaining,expected', [
+    (.006, .005, 2),  # include RPC travel, not just the 2 ms sleep
+    (.025, .015, 3),  # delayed reply must not cause an early stop
+])
+def test_route_stop_uses_bounded_previous_tread_motion(monkeypatch, distance, remaining, expected):
+    from bearing_workcell import conveyor
+
+    belt = GazeboBelt(Mock(), '606ZZ', route_feed=True)
+    models = SimpleNamespace(model_names=['ut_606ZZ_0'])
+    monkeypatch.setattr(conveyor, 'call', AsyncMock(return_value=models))
+    poll = conveyor.BENCH['poll_ms']/1000
+    x, y, z = belt.goal
+    speed = y-belt.start[1]
+    samples = iter([remaining+distance, remaining, 0.])
+
+    async def position(name, deadline):
+        if name == 'tread':
+            return x, y-speed*next(samples), z
+        return belt.goal
+
+    belt.position = AsyncMock(side_effect=position)
+    belt.set_body = AsyncMock()
+    asyncio.run(belt.feed(lambda: True, 1., poll, monotonic()+4.))
+    assert [a.args[0] for a in belt.position.await_args_list] == ['tread']*expected+['ut_606ZZ_0']
+    assert sum(a.args[0] != 'tread' for a in belt.set_body.await_args_list) == 1
+    assert belt.index == 1
+
+
 def frame(message_type, stamp, frame_id='color'):
     message = message_type()
     message.header.stamp.sec, message.header.stamp.nanosec = stamp

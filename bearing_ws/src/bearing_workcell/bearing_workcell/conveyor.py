@@ -154,11 +154,28 @@ class GazeboBelt:
             if not active():
                 return
             await self.set_body('tread', (x, y, self.surface_z), speed, deadline)
+            interval = poll/4
+            fine = False
             while active():
-                _, y, _ = await self.position('tread', deadline)
-                if y >= y1 - speed*poll/4:
+                _, sample, _ = await self.position('tread', deadline)
+                if not isfinite(sample):
+                    raise RuntimeError('Invalid belt position')
+                previous, y = y, sample
+                # Reduce sampling jitter at the stop. Keep the commanded speed,
+                # physical contact and final independent measurement unchanged.
+                lead = speed*interval
+                if self.models is not None and y1-y <= speed*poll:
+                    interval = min(interval, SERVICE_POLL_S)
+                    # A full sample includes the Gazebo RPC and the async sleep.
+                    # Estimate its travel only after a fine sample. Bound the
+                    # prediction by the old coarse step even if a reply is late.
+                    lead = speed*interval
+                    if fine:
+                        lead = max(lead, min(y-previous, speed*poll/4))
+                    fine = True
+                if y >= y1 - lead:
                     break
-                await asyncio.sleep(poll/4)
+                await asyncio.sleep(interval)
 
         # Modbus and emergency callbacks run on this loop. Do not wait for a
         # slow Gazebo response to issue zero speed for an interrupted step.
