@@ -25,6 +25,22 @@ def picture(path):
     return 'data:image/'+mime+';base64,'+base64.b64encode(path.read_bytes()).decode('ascii')
 
 
+def first_controller_fault(folder):
+    """Keep the first error in B's log distinct from a later observer timeout."""
+    path = folder/'central/events.jsonl'
+    if not path.is_file():
+        return None
+    with path.open(encoding='utf-8') as stream:
+        for line in stream:
+            # A process interrupted during the last write may leave a partial row.
+            if not line.endswith('\n'):
+                break
+            row = json.loads(line)
+            if row['state'] == 'ERROR':
+                return {key: row[key] for key in ('timestamp', 'run_id', 'event', 'fail_code')}
+    return None
+
+
 def trial(folder):
     rows = read_records(folder, 'telemetry')
     if not rows:
@@ -44,6 +60,10 @@ def trial(folder):
             dest = 'NG' if row['slot'] == 'NG_ZONE' else f"{row['slot'][-1]}{row['idx']+1}"
             steps['name'] = f"{steps['batch']}차 · {dest}"
             steps['route'] = row['slot']
+        if 'serial' in steps and p == f"inspect-{steps['serial']-1}":
+            # The external controller triggers vision as soon as the belt stops.
+            # This local frame can precede the feed and is not the classifier input.
+            steps['before_feed'] = steps['feed'] is None
         if p == 'route_verified':
             steps['retracted_mm'] = row['place_err_mm']
         if p == 'DONE':
@@ -71,6 +91,7 @@ def trial(folder):
         samples.append(dict(name='초기화', error=rows[-1].get('reason', '기록 부족')))
     total = rows[-1]['t_ms']
     return dict(label=folder.name, samples=samples, total=total, passed=rows[-1]['phase']=='PASS',
+                controller_fault=first_controller_fault(folder),
                 feed=sum(feed_times) if feed_times else None,
                 feed_measured=len(feed_times), feed_missing=feed_missing,
                 arm=sum(s.get('arm',0) for s in samples),
@@ -95,11 +116,14 @@ def inspection(file, debug_images=None):
             raise ValueError('Alternate source checksum mismatch')
         alternate = dict(before=picture(second), after=picture(file.with_name('alternate-roi.png')),
                          stamp=other['camera']['stamp_ns'], result=other['result'],
+                         focus=other.get('marker_focus'), stamp_text=str(other['camera']['stamp_ns']),
                          scores=other.get('candidates', []), wait=other.get('frame_wait_ms'),
                          inference=other.get('inference_and_geometry_ms'))
     initial = other if data.get('recapture') == 'confirmed' else data
     return dict(name=file.parent.name, result=data['result'], before=picture(frame),
                 recapture=data.get('recapture'), alternate=alternate,
+                initial_reason=initial.get('hold_reason'), block=data.get('recapture_block'),
+                focus=data.get('marker_focus'), stamp_text=str(stamp) if stamp is not None else None,
                 confirm=initial.get('confirm_candidates', []), confirm_ms=initial.get('confirm_ms'),
                 debug=debug, method=data.get('surface_method'), offset=data.get('pick_center_offset_mm'),
                 after=picture(file.with_name('roi.png')), advice=advice(data),

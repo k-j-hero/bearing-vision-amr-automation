@@ -9,6 +9,36 @@ import pytest
 from bearing_workcell.report import inspection, render, trial
 
 
+def test_report_keeps_first_controller_fault_and_later_observer_timeout(tmp_path):
+    rows = [dict(phase='feed', idx=0),
+            dict(phase='failed', t_ms=8000, during='inspect-0', reason='COM_TIMEOUT')]
+    (tmp_path/'telemetry.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in rows))
+    assert trial(tmp_path)['controller_fault'] is None
+    source = tmp_path/'central/events.jsonl'
+    source.parent.mkdir()
+    failure = dict(timestamp='2026-12-12T21:41:19+09:00', run_id='second',
+                   event='INSPECT_FAILED', fail_code='VIS_GLARE_FAIL')
+    events = [dict(state='INSPECT'), dict(failure, state='ERROR'),
+              dict(failure, state='ERROR', event='GLOBAL_ESTOP', fail_code='COM_TIMEOUT')]
+    original = ''.join(json.dumps(row)+'\n' for row in events)+'{"partial":'
+    source.write_text(original)
+    report = trial(tmp_path)
+    assert report['controller_fault'] == failure
+    assert report['samples'][0]['error'] == 'COM_TIMEOUT'
+    assert source.read_text() == original
+
+
+@pytest.mark.parametrize('before', [True, False])
+def test_mixed_trial_distinguishes_pre_feed_from_stopped_image(tmp_path, before):
+    feed = dict(phase='feed', batch=0, idx=0, target='608ZZ')
+    capture = dict(phase='inspect-0')
+    done = dict(phase='DONE', step_ms=2400)
+    rows = [feed, *([capture, done] if before else [done, capture]), dict(phase='PASS', t_ms=3100)]
+    (tmp_path/'telemetry.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in rows))
+    sample, = trial(tmp_path)['samples']
+    assert sample['before_feed'] is before
+
+
 @pytest.mark.parametrize('durations,subtotal,measured,missing', [
     ([None], None, 0, 1),
     ([125, None, 75], 200, 2, 1),
@@ -72,6 +102,7 @@ def test_recapture_report_preserves_original_and_checks_both_hashes(tmp_path):
     for i, name in enumerate(('source.png', 'alternate.png')):
         assert cv2.imwrite(str(tmp_path/name), np.full((10, 10, 3), i, np.uint8))
     original = dict(camera=dict(stamp_ns=100), result=dict(verdict='NONE'),
+                    marker_focus=.16, hold_reason='focus_uncertain',
                     sha256=sha256((tmp_path/'alternate.png').read_bytes()).hexdigest(),
                     confirm_candidates=[[0, .94]], confirm_ms=31)
     data = dict(source_file='source.png', camera=dict(stamp_ns=200), recapture='confirmed',
@@ -80,6 +111,8 @@ def test_recapture_report_preserves_original_and_checks_both_hashes(tmp_path):
     record = tmp_path/'inspection.json'
     record.write_text(json.dumps(data))
     sample = inspection(record)
+    assert sample['initial_reason'] == 'focus_uncertain'
+    assert sample['alternate']['focus'] == .16 and sample['alternate']['stamp_text'] == '100'
     assert sample['alternate']['stamp'] < sample['camera']['stamp_ns']
     assert sample['alternate']['before'] != sample['before']
     assert sample['confirm'] == [[0, .94]] and sample['confirm_ms'] == 31
