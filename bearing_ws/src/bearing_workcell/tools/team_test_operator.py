@@ -1,0 +1,209 @@
+"""Run the installed Part B controller unmodified on the USB-only test graph.
+
+The local Gazebo fixture uses a separate ROS graph. The parent sends operator
+commands only. Slot selection, inspection calls, picks and the log belong to B.
+"""
+from collections import defaultdict
+from contextlib import contextmanager, suppress
+from copy import deepcopy
+from datetime import datetime
+import multiprocessing
+import os
+from pathlib import Path
+import runpy
+from threading import Thread
+from time import monotonic, sleep
+from uuid import UUID
+
+import rclpy
+from rclpy.executors import MultiThreadedExecutor
+import yaml
+
+from bearing_interfaces.action import PickPlace
+from bearing_interfaces.srv import SetWorkOrder
+from bearing_workcell.evidence import dev_path
+from bearing_workcell.hil import usb_environment
+from bearing_workcell.hil_action import SERVER
+from bearing_workcell.pick_action import ENDPOINT, PICK_PHASES, wait
+from bearing_workcell.settings import CFG, LOCAL, timeout
+
+
+def profile(folder):
+    """Keep frozen config intact. The only Modbus target here is the local bench."""
+    if CFG['system']['mode'] != 'sim' or LOCAL != 'localhost':
+        raise ValueError('Use the local sim profile only')
+    path = dev_path(folder/'team_sim.yaml')
+    cfg = deepcopy(CFG)
+    cfg['network']['conveyor_modbus_host'] = LOCAL
+    cfg['system']['log_dir'] = str(dev_path(folder/'central'))
+    with path.open('x') as stream:
+        yaml.safe_dump(cfg, stream)
+    return path
+
+
+def call(client, request, limit):
+    end = monotonic()+timeout(limit)
+    if not client.wait_for_service(timeout_sec=timeout(limit)):
+        raise TimeoutError('COM_TIMEOUT: '+client.srv_name)
+    return wait(client.call_async(request), end)
+
+
+def check_graph(node):
+    services = ('/cell/inspect', ENDPOINT+'/_action/send_goal')
+    owners = defaultdict(list)
+    for name, ns in node.get_node_names_and_namespaces():
+        for topic, _ in node.get_service_names_and_types_by_node(name, ns):
+            owners[topic].append(name)
+    if any(owners[t] for t in ('/mes/set_work_order', '/cell/operator_cmd')):
+        raise RuntimeError('Unexpected second controller on test graph')
+    if (any(len(owners[t]) > 1 for t in services)
+            or node.count_publishers(ENDPOINT+'/_action/feedback') > 1):
+        raise RuntimeError('Duplicate cell endpoint')
+    return (owners[services[0]] == ['jetson_sim_vision'] and owners[services[1]] == [SERVER]
+            and node.count_publishers(ENDPOINT+'/_action/feedback') == 1)
+
+
+def controller(channel, folder):
+    # Load B only in this optional integration test. Part A has no runtime dependency on B.
+    from ament_index_python.packages import get_package_prefix
+    from bearing_logistics.srv import OperatorCmd
+    script = Path(get_package_prefix('bearing_logistics'))/'lib/bearing_logistics/orchestrator_node.py'
+    node_class = runpy.run_path(str(script))['OrchestratorNode']
+    os.environ.update(usb_environment('pc'))
+    config = profile(folder)
+    rclpy.init(args=['--ros-args', '-p', 'mode:=sim', '-p', 'auto_start:=false',
+                     '-p', 'config_path:='+str(config)])
+    watcher = rclpy.create_node('part_a_team_test_observer')
+    phases = defaultdict(list)
+
+    def feedback(msg):
+        phases[bytes(msg.goal_id.uuid).hex()].append(msg.feedback.phase)
+
+    watcher.create_subscription(PickPlace.Impl.FeedbackMessage, ENDPOINT+'/_action/feedback', feedback, 10)
+    order = watcher.create_client(SetWorkOrder, '/mes/set_work_order')
+    operator = watcher.create_client(OperatorCmd, '/cell/operator_cmd')
+    result = watcher.create_client(PickPlace.Impl.GetResultService, ENDPOINT+'/_action/get_result')
+    master = None
+    pool = MultiThreadedExecutor(num_threads=4)
+    worker = None
+    # PAUSE only gates the *next* feed. A current action may still need a stop.
+    must_stop = False
+    try:
+        end = monotonic()+timeout('inspect_service')
+        while not check_graph(watcher):
+            if monotonic() > end:
+                raise TimeoutError('COM_TIMEOUT: need one Jetson inspection and action endpoint')
+            sleep(.05)
+        master = node_class()
+        pool.add_node(master)
+        pool.add_node(watcher)
+        worker = Thread(target=pool.spin, daemon=True)
+        worker.start()
+        if not result.wait_for_service(timeout_sec=timeout('inspect_service')):
+            raise TimeoutError('COM_TIMEOUT: no action result service')
+        channel.send(True)
+        while channel.poll(timeout('pick_place_action') + timeout('conveyor_step') + timeout('inspect_service')):
+            try:
+                op, data = channel.recv()
+            except EOFError:
+                # The observer closed after an error. The finally block still
+                # requests a stop if it has not already been acknowledged.
+                break
+            if op == 'exit':
+                if must_stop:
+                    raise RuntimeError('Test ended before both trays reached the wait state')
+                break
+            if op == 'mock_logistics':
+                if must_stop:
+                    raise RuntimeError('Both trays must be full and the cycle paused')
+                from batch_probe import run_batches
+                must_stop = True
+                batches = run_batches(master, folder, channel.poll)
+                must_stop = False
+                channel.send(batches)
+                continue
+            if op == 'result':
+                req = PickPlace.Impl.GetResultService.Request()
+                req.goal_id.uuid = list(UUID(hex=data).bytes)
+                reply = call(result, req, 'inspect_service')
+                end = monotonic()+timeout('modbus_io')
+                while len(phases[data]) < len(PICK_PHASES) and monotonic() < end:
+                    sleep(.01)
+                values = {k: getattr(reply.result, k) for k in reply.result.get_fields_and_field_types()}
+                channel.send(dict(values, status=reply.status, feedback=phases.pop(data, []), goal_uuid=data))
+                continue
+            if op == 'order':
+                request = SetWorkOrder.Request(target_part_type=data, tray_capacity=CFG['system']['tray_capacity'],
+                    run_id=datetime.now().strftime('%Y%m%d_sim_%H%M%S%f'), exp_tag='dev_test',
+                    jig_ver=CFG['system']['jig_ver'])
+                reply = call(order, request, 'work_order_service')
+            elif op in ('START', 'RESUME', 'PAUSE', 'ESTOP'):
+                request = OperatorCmd.Request(command=op, target_fsm='CYCLE' if op == 'PAUSE' else 'ALL',
+                                              operator_note='dev_test Gazebo')
+                if op in ('START', 'RESUME'):
+                    must_stop = True
+                reply = call(operator, request, 'operator_cmd_service')
+                if reply.accepted and (op == 'ESTOP' or
+                                       (op == 'PAUSE' and reply.current_cell_state == 'WAIT_AVAILABLE_SLOT')):
+                    must_stop = False
+            else:
+                raise ValueError('Unexpected test request')
+            if not reply.accepted:
+                raise RuntimeError(reply.message)
+            channel.send(request.run_id if op == 'order' else True)
+    finally:
+        try:
+            if must_stop and worker and worker.is_alive():
+                call(operator, OperatorCmd.Request(command='ESTOP', target_fsm='ALL'), 'operator_cmd_service')
+        finally:
+            pool.shutdown(timeout_sec=timeout('operator_cmd_service'))
+            if master:
+                master.destroy_node()
+            watcher.destroy_node()
+            rclpy.try_shutdown()
+            channel.close()
+
+
+@contextmanager
+def team_controller(folder):
+    ctx = multiprocessing.get_context('spawn')
+    pipe, child = ctx.Pipe()
+    process = ctx.Process(target=controller, args=(child, folder))
+    process.start()
+    child.close()
+
+    def receive(budget):
+        if not pipe.poll(budget):
+            raise TimeoutError('COM_TIMEOUT: controller did not reply')
+        return pipe.recv()
+
+    def request(cmd, data=None):
+        pipe.send((cmd, data))
+        if cmd == 'mock_logistics':
+            # Two trays with two dock, transfer and travel stages each.
+            return receive(4*sum(timeout(k) for k in ('handover_action','docking_action','nav2_action'))
+                           + 2*CFG['amr_waypoints']['dropoff_dwell_ms']/1000
+                           + timeout('pick_place_action'))
+        return receive(timeout('operator_cmd_service')+timeout('inspect_service'))
+
+    complete = False
+    try:
+        receive(timeout('pick_place_action'))
+        yield request
+        complete = True
+    except BaseException:
+        if process.is_alive():
+            with suppress(OSError, EOFError, TimeoutError):
+                request('ESTOP')
+        raise
+    finally:
+        if complete and process.is_alive():
+            with suppress(OSError):
+                pipe.send(('exit', None))
+        pipe.close()
+        process.join(timeout('inspect_service'))
+        if process.is_alive():
+            process.terminate()
+            process.join(timeout('operator_cmd_service'))
+        if complete and process.exitcode != 0:
+            raise RuntimeError('Controller did not close cleanly')
