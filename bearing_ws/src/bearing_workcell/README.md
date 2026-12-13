@@ -1,6 +1,20 @@
 # 파트 A 개발 및 시뮬레이션 인수인계
 
-2026-12-12 · 임나경 · `feat/a-init` · `dev_test` · Ubuntu 노트북과 Jetson Orin Nano
+2026-12-13 · 임나경 · `feat/a-init` · `dev_test` · Ubuntu 노트북과 Jetson Orin Nano
+
+**[SO-101 동작 시간과 경로 개선](SO101_MOTION.md)**에서 접근·파지·이동·해제 시간, 베어링과 가이드의 접촉, 고정 트레이 하강 중간점, 단계별 정지 시험을 확인한다. [경로별 시간 비교 화면](../../../logs/dev/so101-rkA9TRmo/motion.html) · [실물 Jetson 연동 시험 화면](../../../logs/dev/so101-rkA9TRmo/line/review.html)
+
+**[광학 재촬영과 연속 공정 검증](OPTICAL_LINE.md)**에서 실물 Jetson의 18개 처리 결과와 두 트레이 대기, 지속 흐림 보류, 비상정지 후 지연 응답 문제를 확인한다. [연속 공정 화면](../../../logs/dev/line-kFF8g7OJ/full2/review.html) · [보류 화면](../../../logs/dev/line-kFF8g7OJ/hold2/review.html)
+
+**[초점 저하와 국소 반사 재촬영](OPTICAL_RECAPTURE.md)**에서 한 번의 검사 요청 안에서 새 영상을 확인하는 기준, 실물 Jetson의 별도 60쌍 평가와 USB 응답 67건을 확인한다. [촬영별 진단 화면](../../../logs/dev/recapture-T35VntDy/diagnosis.html)은 이 노트북에서 열린다.
+
+**[병합 후 재시험](VISION_RECHECK.md)**에서 병합본과 개발본의 자동 시험, 실물 Jetson의 새 장면 비교, 반사 보류 후 공급 순서와 정지 시점의 문제를 확인한다. 실물 운전과 전체 물류 통합은 보류한다.
+
+**[파트 A 재검증과 인수 기준](VALIDATION_RUN.md)**에서 원본 30분 수신, 비전 실패 장면, 설치 오차, 4종 반복 피킹과 복구 결과를 확인한다. 얇은 표식 누락과 팀 제어기의 정지 후 응답 문제가 남아 실물 구동은 보류한다.
+
+[이전 재검증과 두봇·TB3 모의 연계](REVALIDATION.md)에서 신규 영상 60장과 초기 수신 손실, 팀 제어기 정지 문제의 재현 절차를 확인한다.
+
+[팀 제어기와 실물 Jetson 연속 시험](UT01.md#팀-제어기와-실물-jetson-연속-시험)에서 Gazebo 공급부터 두 고정판 만재와 다음 공급 대기까지 확인했다. 제어기는 노트북에서 실행했다. 후속 모의 물류 시험은 별도 실행 옵션으로만 동작한다.
 
 **통합을 준비할 때** [파트 A 통합 전 재검증](UT01.md#파트-a-통합-전-재검증)에서 두 지그의 차이, 공동 월드에 좌표만 연결하는 방법, 일반 ROS 클라이언트로 Jetson에 집기를 요청하는 절차와 정지 시 동작을 먼저 확인한다. 최근 진단 파일 위치는 [현장 점검표](FIELD_GUIDE.md#기록의-범위)에 정리했다.
 
@@ -17,7 +31,7 @@
 - [실패 진단과 병목 점검표](FIELD_GUIDE.md)에서 고장 증상별 확인 순서와 교정 방법을 찾는다.
 - [로컬 시험 기록 분석](../../../logs/dev/part-a.html)에서 공정별 시간, 원본 영상, 검사 영역, 실패 전후 관절값을 비교한다. 로컬 데이터는 Git에 올라가지 않는다.
 - [공통 규칙](../../../AGENTS.md) · [담당 범위](../../../docs/01_WBS_RACI_역할분담.md) · [동결 계약](../../../docs/03_인터페이스_및_로그스키마.md) · [통합 점검표](../../../docs/05_Gate별_통합체크리스트.md) · [좌표와 기능](../../../docs/08_전체_인터페이스_및_기능정의서.md)
-- [원래 인수인계](UBUNTU_HANDOFF.md) · [실험 일지](../../../docs/logs/EXPERIMENT_WORKLOG.md) · [결정 기록](../../../docs/logs/DECISION_LOG.md)
+- [실험 일지](../../../docs/logs/EXPERIMENT_WORKLOG.md) · [결정 기록](../../../docs/logs/DECISION_LOG.md) · 개인 인수인계 파일 `UBUNTU_HANDOFF.md`는 로컬에서만 확인할 수 있다.
 
 ## 1. 복원과 개발 환경
 
@@ -239,7 +253,7 @@ python bearing_ws/src/bearing_workcell/tools/audit_trial.py logs/dev/trial-20261
 | 실패 주입 | 합성 표식 NG, 포화 98.0% `VIS_GLARE_FAIL`, 마커 가림 `CAL_MARKER_MISS`, 송신기 중단 `COM_TIMEOUT` | 저장한 영상 10건의 기하와 GPU 판정 재현. 미수신 1건은 오류 기록만 확인 |
 | 자동 점검 | 파이썬 테스트 29개 통과 | 공급 반복 100회, 비상 정지 상태, 역기구학, 계약 입력, 영상 이상, 모델·트레이 검사 포함 |
 
-실험 데이터는 `logs/dev/`만 사용했다. `logs/exp/`, 팀 `runs.csv`와 `events.jsonl`은 생성하거나 수정하지 않았다. 결과는 정식 UT-01이나 통합 게이트 승인이 아니다.
+위 독립 시험은 `logs/dev/`만 사용했고 중앙 로그를 쓰지 않았다. 후속 팀 제어기 시험은 같은 개발 경로에 파트 B 제어기가 `runs.csv`와 `events.jsonl`을 단독 작성했다. 정식 UT-01과 통합 게이트의 승인 여부는 별도로 판단한다.
 
 ## 5. 실물 사양과 모의 모델의 차이
 
