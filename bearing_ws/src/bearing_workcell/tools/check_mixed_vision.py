@@ -44,7 +44,7 @@ def dimensions(part):
     return BENCH['bearings']['608ZZ' if part == 'DUMMY_608' else part]
 
 
-def make(folder):
+def make(folder, *, layout=None):
     from bearing_workcell.fixture import world
     from bearing_workcell.geometry import add_bearing, tag, vec
 
@@ -56,7 +56,7 @@ def make(folder):
         if item.tag in ('model', 'plugin'):
             scene.remove(item)
     x, y, z = OFFSETS['conveyor_pick_zone']
-    for index, part, (dx, dy) in stations():
+    for index, part, (dx, dy) in (stations() if layout is None else layout):
         row, col = divmod(index, len(PARTS) + 1)
         # Separate static replicas so each camera sees just its own worktable.
         tx, ty = row * 1.2, col * 1.2
@@ -70,6 +70,7 @@ def make(folder):
         plugin.set('name', f'rgb_{index}')
         plugin.find('ros/namespace').text = f'/calibration_{index}'
         ET.SubElement(plugin, 'camera_name').text = 'rgb'
+        plugin.find("ros/parameter[@name='.color.image_raw.format']").set('name', '.rgb.image_raw.format')
         scene.append(block)
         if part == 'empty':
             continue

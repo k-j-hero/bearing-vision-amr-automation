@@ -1,0 +1,11 @@
+<CycloneDDS>
+  <Domain>
+    <General>
+      <MaxMessageSize>1856B</MaxMessageSize>
+      <FragmentSize>1344B</FragmentSize>
+    </General>
+    <Internal>
+      <SynchronousDeliveryPriorityThreshold>1</SynchronousDeliveryPriorityThreshold>
+    </Internal>
+  </Domain>
+</CycloneDDS>

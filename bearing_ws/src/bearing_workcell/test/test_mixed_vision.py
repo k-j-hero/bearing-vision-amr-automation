@@ -1,6 +1,9 @@
 """Regression checks for the simulated plastic ring and the 720p quality gate."""
+from pathlib import Path
+from runpy import run_path
 from types import SimpleNamespace
 from unittest.mock import Mock
+import xml.etree.ElementTree as ET
 
 import cv2
 import numpy as np
@@ -10,6 +13,20 @@ from bearing_workcell.calibration import Calibration
 from bearing_workcell.inspection import classify_surface, inspect, surface_contrast
 from bearing_workcell.settings import BENCH, CFG, OFFSETS, resolution
 from bearing_workcell.vision_score import disposition
+
+
+def test_all_mixed_world_cameras_publish_lossless_rgb(tmp_path, monkeypatch):
+    tool = Path(__file__).resolve().parents[1] / 'tools/check_mixed_vision.py'
+    monkeypatch.chdir(tmp_path)
+    folder = tmp_path / 'logs/dev/mixed'
+    run_path(str(tool))['make'](folder)
+    plugins = ET.parse(folder / 'mixed.world').findall(".//sensor[@type='camera']/plugin")
+    assert len(plugins) == 20
+    assert {p.findtext('ros/namespace') for p in plugins} == {f'/calibration_{i}' for i in range(20)}
+    for plugin in plugins:
+        assert plugin.findtext('camera_name') == 'rgb'
+        assert plugin.findtext("ros/parameter[@name='.rgb.image_raw.format']") == 'png'
+        assert plugin.find("ros/parameter[@name='.color.image_raw.format']") is None
 
 
 def ring(monkeypatch, part='608ZZ', colour=(69, 103, 106), score=False):
