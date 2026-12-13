@@ -5,7 +5,7 @@ import cv2
 import numpy as np
 
 from .overhead import marker_dictionary
-from .settings import BENCH
+from .settings import BENCH, CFG
 
 
 class CalibrationError(ValueError):
@@ -17,10 +17,16 @@ def marker_corners(image):
     dictionary = marker_dictionary()
     params = cv2.aruco.DetectorParameters()
     params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_APRILTAG
+    # Suppress noise during the simulation search only. Keep the original image
+    # for cornerSubPix, calibration and all subsequent inspection measurements.
+    profile = CFG['system']
+    search = image
+    if profile['mode'] == 'sim' and profile['exp_tag'] == 'dev_test':
+        search = cv2.medianBlur(image, 3)
     if hasattr(cv2.aruco, 'ArucoDetector'):
-        corners, ids, _ = cv2.aruco.ArucoDetector(dictionary, params).detectMarkers(image)
+        corners, ids, _ = cv2.aruco.ArucoDetector(dictionary, params).detectMarkers(search)
     else:
-        corners, ids, _ = cv2.aruco.detectMarkers(image, dictionary, parameters=params)
+        corners, ids, _ = cv2.aruco.detectMarkers(search, dictionary, parameters=params)
     matches = [] if ids is None else np.flatnonzero(ids.ravel() == BENCH['marker_id'])
     if len(matches) != 1:
         raise CalibrationError('Expected exactly one visible worktable marker')
@@ -44,6 +50,7 @@ class Calibration:
     rotation: np.ndarray
     origin: np.ndarray
     rms_px: float
+    marker_pixels: np.ndarray | None = None
 
     @classmethod
     def from_frame(cls, image, info):
@@ -85,7 +92,7 @@ class Calibration:
         depth = (marker @ rotation.T + tvec.ravel())[:, 2]
         if not np.isfinite(rms) or rms > BENCH['inspection']['marker_max_rms_px'] or min(depth) <= 0 or origin[2] <= z:
             raise CalibrationError('Marker pose is not consistent with an overhead camera')
-        return cls(k, d, rvec, tvec, rotation, origin, rms)
+        return cls(k, d, rvec, tvec, rotation, origin, rms, pixels.copy())
 
     def project(self, points):
         """Project worktable points (m) to distorted source pixels."""

@@ -19,7 +19,7 @@ from bearing_workcell.evidence import dev_path, read_records
 from bearing_workcell.hil_action import SERVER, part_height, stopped_belt_goal
 from bearing_workcell.hil_plan import urdf_digest, verify_solution
 from bearing_workcell.inspection import (INSPECT_TARGET_MS, confirm_weak_surface,
-                                         inspect, matching_exposures)
+                                         inspect, optical_retry, recapture_block)
 from bearing_workcell.pick_action import PICK_PHASES
 from bearing_workcell.route_action import destination
 from bearing_workcell.settings import BENCH, CFG, OFFSETS, resolution
@@ -34,6 +34,11 @@ class RecordedScores:
     """Feed recorded YOLO outputs to the same contrast, threshold and retry logic."""
     def __init__(self, data):
         self.calls = [data[k] for k in ('initial_candidates', 'candidates') if k in data]
+        if data.get('geometry', {}).get('part_type') == 'DUMMY_608':
+            # Plastic rings store an empty candidate list, but do not run YOLO.
+            check(self.calls == [[]] and data.get('surface_method') == 'sim_dummy_contrast',
+                  'Unexpected detector evidence for a simulated dummy')
+            self.calls.clear()
 
     def classify(self, roi):
         check(self.calls, 'Missing model output')
@@ -56,27 +61,35 @@ def read_capture(path, data, low, high, filename):
     return image, camera
 
 
-def audit_recapture(path, data, low, final_trace):
+def audit_recapture(path, data, low, final_trace, candidate):
     original = data['alternate']
     image, camera = read_capture(path, original, low, data['camera']['stamp_ns'], 'alternate.png')
-    check(all(v == data['camera'][k] for k, v in original['camera'].items() if k != 'stamp_ns')
-          and data['result']['verdict'] == 'OK', 'Recapture camera or verdict mismatch')
+    check({k: v for k, v in original['camera'].items() if k != 'stamp_ns'}
+          == {k: v for k, v in data['camera'].items() if k != 'stamp_ns'},
+          'Recapture camera mismatch')
     trace = {}
     replay = RecordedScores(original)
     first = inspect(image, camera, replay, trace)
-    replay.calls.append(original['confirm_candidates'])
+    optical = optical_retry(trace)
+    if not optical:
+        replay.calls.append(original['confirm_candidates'])
     check(first.fail_code == 'VIS_GLARE_FAIL' and first.verdict == 'NONE'
           and first.part_type == original['result']['part_type']
           and original['result']['fail_code'] == first.fail_code
           and original['result']['verdict'] == first.verdict
           and point(original['result']) == point(vars(first))
-          and confirm_weak_surface(trace, replay) and not replay.calls
-          and matching_exposures(trace, final_trace), 'Unconfirmed recapture')
+          and (optical or confirm_weak_surface(trace, replay)) and not replay.calls
+          and recapture_block(trace, final_trace, candidate, image, camera) is None,
+          'Unconfirmed recapture')
     check(np.array_equal(trace['roi'], cv2.imread(str(path.with_name('alternate-roi.png')),
                                                   cv2.IMREAD_UNCHANGED)), 'Initial ROI mismatch')
     for key in ('surface_method', 'hold_reason', 'surface_contrast', 'candidates',
-                'confirm_candidates', 'confirm_border_px'):
-        check(original[key] == trace[key], 'Initial surface replay mismatch: '+key)
+                'initial_candidates', 'confirm_candidates', 'confirm_border_px', 'before_focus'):
+        check(original.get(key) == trace.get(key), 'Initial surface replay mismatch: '+key)
+    if optical:
+        for saved, computed in ((original, trace), (data, final_trace)):
+            check('marker_focus' in saved and isclose(saved['marker_focus'], computed['marker_focus'],
+                  abs_tol=1e-5), 'Marker focus mismatch')
 
 
 def inspect_original(path, obs, low, high, model):
@@ -91,7 +104,7 @@ def inspect_original(path, obs, low, high, model):
     measured = inspect(image, camera, RecordedScores(data), trace)
     if 'recapture' in data or 'alternate' in data or path.with_name('alternate.png').exists():
         check(data.get('recapture') == 'confirmed', 'Unexpected recapture state')
-        audit_recapture(path, data, low, trace)
+        audit_recapture(path, data, low, trace, measured)
     crop = trace['roi']
     geometry = data['geometry']
     check(data['calibration']['method'] == 'aruco_solvepnp'

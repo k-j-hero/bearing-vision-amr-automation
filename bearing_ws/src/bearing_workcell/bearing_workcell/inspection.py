@@ -8,6 +8,8 @@ import numpy as np
 from .calibration import Calibration, CalibrationError
 from .overhead import marker_dictionary
 from .settings import BENCH, CFG, OFFSETS, VISION
+from .surface_guard import (FOCUS_HOLD, FOCUS_RECOVERY, guard_surface,
+                            marker_focus, optical_profile)
 
 P = BENCH['inspection']
 # F-A09 performance target. The configured service timeout remains the hard limit.
@@ -43,6 +45,11 @@ def estimate(bgr, info, trace=None):
         if trace is not None:
             trace['calibration'] = dict(method='aruco_solvepnp', marker_rms_px=camera.rms_px,
                                         camera_xyz_m=camera.origin.tolist())
+            native = (info.width, info.height) == (VISION['image_width'], VISION['image_height'])
+            pixels = getattr(camera, 'marker_pixels', None)
+            if optical_profile(native) and pixels is not None:
+                trace['marker_pixels'] = pixels.tolist()
+                trace['marker_focus'] = marker_focus(bgr, cv2.boundingRect(pixels.astype(np.float32)))
         return measure_ring(bgr, camera, trace)
     except CalibrationError as error:
         if trace is not None:
@@ -174,6 +181,8 @@ def measure_ring(bgr, camera, trace=None):
         center_error = float(np.hypot(px_m-x, py_m-y))
         if trace is not None:
             trace['pick_center_offset_mm'] = round(1000 * center_error, 3)
+            if 'marker_pixels' in trace:
+                trace['ring_center_px'] = px.tolist()
         if center_error > BENCH['pick_tolerance_m']:
             if trace is not None:
                 trace['hold_reason'] = 'pick_center_outside_tolerance'
@@ -242,15 +251,71 @@ def confirm_weak_surface(trace, classifier):
     return verdict == 'OK'
 
 
-def matching_exposures(first, second):
+def same_stop(first, second):
     """Compare native captures at the same stop within one pixel on the part plane."""
     a, b = first['geometry'], second['geometry']
     roi, other = first['roi'], second['roi']
     if (other is None or roi.shape != other.shape or np.array_equal(roi, other)
-            or a['part_type'] != b['part_type'] or second.get('surface_contrast') != 'OK'):
+            or a['part_type'] != b['part_type']):
         return False
     delta = np.array([a[k] - b[k] for k in ('pick_x_m', 'pick_y_m', 'pick_z_m')])
     return bool(np.linalg.norm(delta) <= min(P['roi_m']/len(roi), BENCH['pick_tolerance_m']))
+
+
+def optical_retry(trace):
+    """Only retry measured, native simulated rings inside a single service call."""
+    # The focus measurement is emitted only for the native simulation profile.
+    return (optical_profile('marker_focus' in trace) and trace.get('roi') is not None
+            and trace.get('hold_reason') in
+            ('focus_uncertain', 'reflection_uncertain'))
+
+
+def common_pose_stop(first, second, original, info):
+    """Check motion in pixels, then measure both at the sharp frame's calibration.
+
+    Defocus shifts ArUco edges and biases the scale of a separate pose fit.
+    Neither frame may fail its own geometry checks. This remeasurement never
+    supplies the actuator coordinates or changes either classification.
+    """
+    keys = ('marker_pixels', 'ring_center_px')
+    if any(k not in t for k in keys for t in (first, second)):
+        return False
+    a, b = (np.asarray(t['marker_pixels']) for t in (first, second))
+    shift = np.subtract(first['ring_center_px'], second['ring_center_px'])
+    if (np.max(np.linalg.norm(a-b, axis=1)) > 1. or np.linalg.norm(shift) > 1.
+            or np.linalg.norm(shift - (a-b).mean(axis=0)) > 1.):
+        return False
+    try:
+        sharp_pose = Calibration.from_corners(b, info)
+        measured, roi = measure_ring(original, sharp_pose)
+    except CalibrationError:
+        return False
+    if (roi is None or measured.fail_code != 'NONE'
+            or measured.part_type != first['geometry']['part_type']):
+        return False
+    return same_stop(dict(geometry=vars(measured), roi=roi), second)
+
+
+def recapture_block(first, second, candidate, original, info):
+    """Return a diagnostic reason, or None if this second exposure is conclusive."""
+    if candidate.fail_code != 'NONE' or candidate.verdict not in ('OK', 'NG'):
+        return 'second_uncertain'
+    if not optical_retry(first):
+        if candidate.verdict == second.get('surface_contrast') == 'OK' and same_stop(first, second):
+            return None
+        return 'weak_retry'
+    if not (second.get('marker_focus', 0.) >= FOCUS_RECOVERY):
+        return 'focus_not_restored'
+    if first['hold_reason'] == 'focus_uncertain':
+        if not common_pose_stop(first, second, original, info):
+            return 'stop_mismatch'
+    elif not same_stop(first, second):
+        return 'stop_mismatch'
+    if second.get('surface_contrast') != candidate.verdict:
+        return 'contrast_disagrees'
+    if first.get('before_focus') == 'NG' and candidate.verdict == 'OK':
+        return 'conflicting_mark'
+    return None
 
 
 def classify_surface(part, roi, classifier, native, trace):
@@ -290,9 +355,13 @@ def inspect(bgr, info, classifier, trace=None):
     trace.update(geometry=vars(result).copy(), roi=roi)
     if roi is not None:
         native = (info.width, info.height) == (VISION['image_width'], VISION['image_height'])
-        result.verdict = classify_surface(result.part_type, roi, classifier, native, trace)
+        proposed = classify_surface(result.part_type, roi, classifier, native, trace)
+        result.verdict = guard_surface(result.part_type, roi, proposed, native, trace)
+        if optical_profile(native) and trace.get('marker_focus', 1.) < FOCUS_HOLD:
+            trace.update(hold_reason='focus_uncertain', before_focus=result.verdict)
+            result.verdict = 'NONE'
         if result.verdict == 'NONE':
-            trace['hold_reason'] = 'surface_uncertain'
+            trace.setdefault('hold_reason', 'surface_uncertain')
             result = Inspection(part_type=result.part_type, glare_pixel_ratio=result.glare_pixel_ratio,
                                 fail_code='VIS_GLARE_FAIL')
     result.step_ms = round((monotonic()-started)*1000)

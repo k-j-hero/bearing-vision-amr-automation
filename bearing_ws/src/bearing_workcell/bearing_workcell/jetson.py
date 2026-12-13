@@ -21,7 +21,7 @@ from .camera import Camera
 from .evidence import Evidence, metadata
 from .hil import spinning, usb_environment
 from .inspection import (INSPECT_TARGET_MS, Inspection, SimulationModel, confirm_weak_surface, estimate,
-                         inspect, matching_exposures)
+                         inspect, optical_retry, recapture_block)
 from .settings import timeout
 
 
@@ -63,21 +63,24 @@ class InspectionWorker:
             deadline = monotonic() + timeout('camera_frame')
             pair = camera.pair(fresh=True)
             bgr, info = camera.decode(pair, deadline)
-            details['frame_wait_ms'] = round((monotonic() - start) * 1000, 2)
+            decoded = monotonic()
+            details['frame_wait_ms'] = round((decoded - start) * 1000, 2)
             result = inspect(bgr, info, self.classifier, details)
             details['inference_and_geometry_ms'] = result.step_ms
             limit = start + min((INSPECT_TARGET_MS - 1)/1000, timeout('inspect_service'))
             began = monotonic()
-            if (result.fail_code == 'VIS_GLARE_FAIL' and camera.native_png
-                    and began < limit and confirm_weak_surface(details, self.classifier)):
-                details['confirm_ms'] = round((monotonic() - began)*1000, 2)
-                return self.recapture(camera, limit, result, pair, details)
+            if result.fail_code == 'VIS_GLARE_FAIL' and camera.native_png:
+                if optical_retry(details):
+                    return self.recapture(camera, limit, result, pair, details, bgr, since=decoded)
+                if began < limit and confirm_weak_surface(details, self.classifier):
+                    details['confirm_ms'] = round((monotonic() - began)*1000, 2)
+                    return self.recapture(camera, limit, result, pair, details, bgr)
         except Exception as exc:
             details['error'] = str(exc)
             result = Inspection(fail_code='COM_TIMEOUT')
         return result, pair, details
 
-    def recapture(self, camera, limit, result, pair, details):
+    def recapture(self, camera, limit, result, pair, details, original_image, *, since=None):
         """A held part stays blocked unless a distinct fresh exposure also agrees."""
         original = metadata(pair[1])
         began = monotonic()
@@ -87,7 +90,10 @@ class InspectionWorker:
             details['recapture'] = 'insufficient_budget'
             return result, pair, details
         try:
-            new_pair = camera.pair(fresh=True, deadline=frame_deadline)
+            # During optical analysis the conveyor remains stopped. A new pair
+            # may already have arrived. Keep the weak-score retry sequential.
+            options = {} if since is None else {'since': since}
+            new_pair = camera.pair(fresh=True, deadline=frame_deadline, **options)
             image, info = camera.decode(new_pair, frame_deadline)
             wait = round((monotonic() - began)*1000, 2)
             current = metadata(info)
@@ -101,13 +107,16 @@ class InspectionWorker:
         except (TimeoutError, ValueError) as exc:
             details.update(recapture='unavailable', recapture_error=str(exc))
             return result, pair, details
-        if (candidate.verdict == 'OK' and candidate.fail_code == 'NONE'
-                and matching_exposures(details, fresh) and monotonic() < limit):
+        block = recapture_block(details, fresh, candidate, original_image, info)
+        if monotonic() >= limit:
+            block = 'budget_expired'
+        if block is None:
             details.update(result=asdict(result))
             fresh.update(recapture='confirmed', alternate=details, _alternate_pair=pair)
             return candidate, new_pair, fresh
         fresh.update(result=asdict(candidate))
-        details.update(recapture='unconfirmed', alternate=fresh, _alternate_pair=new_pair)
+        details.update(recapture='unconfirmed', recapture_block=block,
+                       alternate=fresh, _alternate_pair=new_pair)
         return result, pair, details
 
     def run(self, camera, start):
@@ -230,7 +239,7 @@ def observe(node, camera, frames, wall_stamps, offset_ms):
                   np.round(np.percentile(latencies, [0, 50, 95, 100]), 2), flush=True)
 
 
-def main():
+def main(argv=None, *, camera_factory=Camera):
     parser = argparse.ArgumentParser()
     parser.add_argument('--frames', type=int, default=30)
     parser.add_argument('--replay-wall-time', action='store_true')
@@ -241,7 +250,7 @@ def main():
     parser.add_argument('--debug-image', action='store_true', help='Publish ROS-TOP-04 for captured inspections')
     parser.add_argument('--warmup-roi', type=Path, help='Use one archived simulated ROI at model startup')
     parser.add_argument('--warmup-sha256', help='Expected SHA-256 of the archived PNG bytes')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.debug_image and not args.serve_sim:
         parser.error('--debug-image needs --serve-sim')
     if bool(args.warmup_roi) != bool(args.warmup_sha256) or (args.warmup_roi and not args.serve_sim):
@@ -257,7 +266,7 @@ def main():
             raise ValueError('Synthetic checkpoint checksum mismatch')
     rclpy.init()
     node = rclpy.create_node('jetson_sim_vision')
-    camera = Camera(node, compressed=True, native_png=args.native)
+    camera = camera_factory(node, compressed=True, native_png=args.native)
     try:
         if args.serve_sim:
             writer = Evidence(folder.parent, node.get_logger().error) if args.record else None

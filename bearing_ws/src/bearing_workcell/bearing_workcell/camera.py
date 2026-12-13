@@ -66,20 +66,25 @@ class Camera:
                 self.received += 1
                 self.condition.notify_all()
 
-    def pair(self, fresh=False, *, deadline=None):
-        """Read from a worker thread while the executor services subscriptions."""
+    def pair(self, fresh=False, *, deadline=None, since=None):
+        """For a retry, accept a pair begun after the first decode during inference."""
         started = monotonic()
+        if since is not None and (not fresh or deadline is None or not 0 <= since <= started):
+            raise ValueError('Expected an in-request capture boundary')
+        boundary = started if since is None else since
         limit = started + self.timeout
         deadline = limit if deadline is None else min(deadline, limit)
         with self.condition:
-            first = self.received + int(fresh)
+            first = self.received + int(fresh and since is None)
             while (self.latest is None or self.received < first or
-                   (fresh and self.latest['first'] < started) or
+                   (fresh and self.latest['first'] < boundary) or
                    monotonic() - self.latest['first'] > self.timeout):
                 remaining = deadline - monotonic()
                 if remaining <= 0:
                     raise TimeoutError('COM_TIMEOUT')
                 self.condition.wait(remaining)
+            if monotonic() >= deadline:
+                raise TimeoutError('COM_TIMEOUT')
             image, info = self.latest['image'], self.latest['info']
         return image, info
 

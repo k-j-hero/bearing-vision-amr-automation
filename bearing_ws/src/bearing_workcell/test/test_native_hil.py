@@ -77,6 +77,32 @@ def test_fresh_capture_skips_a_pair_started_before_trigger(monkeypatch, first, l
     assert image.header == info.header == next_header
 
 
+@pytest.mark.parametrize('first', [Image, CameraInfo])
+def test_optical_retry_overlaps_analysis_but_rejects_split_pairs(monkeypatch, first):
+    camera = Camera(Mock())
+    now = [12.]
+    monkeypatch.setattr('bearing_workcell.camera.monotonic', lambda: now[0])
+    other = CameraInfo if first is Image else Image
+    stale, current = (Header(stamp=Time(sec=i)) for i in (1, 2))
+    camera.receive(first(header=stale))
+    boundary = 12.02
+    now[0] = 12.05
+    camera.receive(other(header=stale))
+    with pytest.raises(TimeoutError):
+        camera.pair(fresh=True, since=boundary, deadline=12.04)
+    arrivals = iter([Image(header=current), CameraInfo(header=current)])
+    monkeypatch.setattr(camera.condition, 'wait', lambda _: camera.receive(next(arrivals)))
+    image, info = camera.pair(fresh=True, since=boundary, deadline=12.2)
+    assert image.header == info.header == current
+    # An already arrived pair must not wait for yet another exposure.
+    now[0] = 12.1
+    assert camera.pair(fresh=True, since=boundary, deadline=12.2) == (image, info)
+    with pytest.raises(TimeoutError):
+        camera.pair(fresh=True, since=boundary, deadline=12.09)
+    with pytest.raises(ValueError):
+        camera.pair(fresh=True, since=12.15, deadline=12.2)
+
+
 @pytest.mark.parametrize('compressed,native', [(False, False), (True, False), (True, True)])
 def test_image_and_intrinsics_use_team_sensor_qos(compressed, native):
     from rclpy.qos import DurabilityPolicy, ReliabilityPolicy, qos_profile_sensor_data
