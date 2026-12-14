@@ -1,6 +1,10 @@
 # 파트 A 개발 및 시뮬레이션 인수인계
 
-2026-12-13 · 임나경 · `feat/a-init` · `dev_test` · Ubuntu 노트북과 Jetson Orin Nano
+2026-12-14 · 임나경 · `feat/a-init` · `dev_test` · Ubuntu 노트북과 Jetson Orin Nano
+
+**[Jetson 원본 수신과 30분 대조 시험 2회](JETSON_RAW_SOAK.md)**에서 임시 8 MiB 수신 조건과 프로세스별 메모리 정책을 비교했다. 영상 54,000쌍 수신, 검사 3,600건 통과. 기본 수신 상한은 복구했다. [분별 그래프](../../../logs/dev/jetson-30m-6N64nKfp/report.html)
+
+**[12월 14일 파트 A 검증](DAY14_VALIDATION.md)**에서 UT-01, 손목과 집게 퇴피, Jetson 재촬영과 메모리 시험을 확인한다. [사진과 지표 비교](../../../logs/dev/part-a-1214-aPO81cGY/report.html) · 파트 B의 정지 후 지연 응답은 통합 전에 재검증해야 한다.
 
 **[SO-101 동작 시간과 경로 개선](SO101_MOTION.md)**에서 접근·파지·이동·해제 시간, 베어링과 가이드의 접촉, 고정 트레이 하강 중간점, 단계별 정지 시험을 확인한다. [경로별 시간 비교 화면](../../../logs/dev/so101-rkA9TRmo/motion.html) · [실물 Jetson 연동 시험 화면](../../../logs/dev/so101-rkA9TRmo/line/review.html)
 

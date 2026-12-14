@@ -289,3 +289,25 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
 - **영상 중복 확인** · 동일 PNG가 일반 파일로 먼저 읽히면 확대 검사 영역의 중복 대조에서 빠졌다. 원본과 확대용 등록 여부를 따로 관리했다. [수정 전](../../logs/dev/push-review-Kk0j1j7k/audit-before.log) 5건 중 1건 실패에서 [수정 후](../../logs/dev/push-review-Kk0j1j7k/audit-after.log) 5건 통과로 바뀌었다. [두 회차 각 60장 대조](../../logs/dev/push-review-Kk0j1j7k/corpus.log)에서 추가로 발견된 일치는 없었다. 이후 재생으로 생긴 원본·입력 해시 일치는 각 회차 120건이며 읽지 못한 파일은 각 38개다. 유사 장면이나 실물 일반화 성능은 이 검사로 평가할 수 없다.
 - **이송 경계 확인** · [두 좌표의 계산 결과](../../logs/dev/push-review-Kk0j1j7k/knots.log)에서 보간 가속도 최댓값이 각각 14.0217, 7.4491 rad/s²에서 1.1991 rad/s²로 줄어 설정 상한 1.2 rad/s² 이내였다. [운반 구간 계산](../../logs/dev/push-review-Kk0j1j7k/clearance.json) 468건 모두 수직 여유가 양수였고 최솟값은 7.9754 mm였다.
 - **빌드 및 회귀 시험** · [패키지 시험](../../logs/dev/push-review-Kk0j1j7k/final-results.log)에서 파트 A 543건과 B 11건 통과. CTest 실행 항목 2건은 중복 집계에서 제외했다. [기존 Jetson 18건 기록](../../logs/dev/push-review-Kk0j1j7k/line.json)을 다시 대조해 적재 12건, 분리 6건과 재촬영 4건을 확인했다. 이 검토에서는 실물과 Gazebo를 재가동하지 않았다. 파트 B의 정지 후 지연 응답 문제는 남아 있다.
+
+## 2026-12-14 · 파트 A 퇴피·재촬영과 Jetson 메모리 검증
+
+- **범위** · 임나경, `feat/a-init`, `sim/dev_test`. [방법과 한계](../../bearing_ws/src/bearing_workcell/DAY14_VALIDATION.md) · [비교 화면](../../logs/dev/part-a-1214-aPO81cGY/report.html)
+- **통합과 정지** · 별도 통합 시험 복사본에서 기존 파트 A 파일 6개를 동기화한 뒤 패키지 시험 562건, 수정본에서 576건 통과. [개인 저장소](../../logs/dev/part-a-1214-aPO81cGY/final/results.log)는 파트 A 557건과 파트 B 11건 통과. [작업 셀](../../logs/dev/part-a-1214-aPO81cGY/final/summary.json)은 도달 불가 이동 0건, 취소·정지 6건 최장 99.801 ms. 별도 파트 B 모의 지연 응답은 16건 전부 실패, 그중 정지 후 피킹 8건으로 통합을 보류했다.
+- **퇴피** · 기존 단축 자세에서 집게가 화면 안에 82.34픽셀 남아 손목과 집게 전체 투영을 점검했다. [새 자세 13회](../../logs/dev/part-a-1214-aPO81cGY/fov/final/frames.json)에서 화면 밖 최소 34.52픽셀, 간섭 0건이었다. 실행 관리자의 중복 종료 신호를 피하도록 로컬 시험 절차를 바꿔 종료 상태도 재확인했다.
+- **재촬영** · 실물 Jetson에서 별도 Gazebo 영상 60쌍을 재생했다. [수정 전](../../logs/dev/part-a-1214-aPO81cGY/vision/baseline-eval.json)과 [수정 후](../../logs/dev/part-a-1214-aPO81cGY/vision/candidate.json) 국소 흐림 회복 시 판정 일치 56 → 60, 심한 흐림 지속 시 양품 오판 11 → 0, 같은 규격의 다른 표식으로 교체 후 확정 25 → 0이었다. 실제 부품 식별은 미검증이다.
+- **메모리** · 이전 30분 시험의 RSS 중앙값 증가 101.46 MiB를 재분석했다. [실물 보드 3분씩 두 조건](../../logs/dev/part-a-1214-aPO81cGY/memory/comparison.json)에서 1분부터 3분까지 RSS 변화는 기본 +4.16 MiB, 시험 프로세스 THP 해제 +0.61 MiB였다. 검사 360건 통과, 수신 누락 158/5,400쌍. 이전과 수신 설정과 시간이 달라 장시간 누수와 원인은 미확정이다.
+
+## 2026-12-14 · 실물 Jetson 원본 영상 수신 및 30분 대조 시험 2회
+
+- **담당과 현상** · 임나경, `feat/a-init`. 이전 소형 단편 설정에서 5,400쌍 중 158쌍 누락. 기존 30분 기록은 RSS 중앙값이 101.46 MiB 늘었다.
+- **조치** · 수신 상한과 DDS 요청값을 8 MiB로 맞췄다. 같은 정상 영상 네 장·모델·코드, RGB8 1280×720 전송 15 Hz와 검사 1 Hz로 기본 정책과 시험 프로세스의 거대 페이지 해제를 각 30분 측정했다. [실험 절차와 해석](../../bearing_ws/src/bearing_workcell/JETSON_RAW_SOAK.md) · [분별 그래프](../../logs/dev/jetson-30m-6N64nKfp/report.html)
+- **결과** · [양쪽 검증 결과](../../logs/dev/jetson-30m-6N64nKfp/audit.json)에서 조건마다 27,000쌍 수신, 발행 생략·누락·소켓 드롭 0, 검사 1,800건 통과. 최장 시간은 기본 373.63 ms, 해제 491.72 ms였다. 첫 5분 대비 끝 5분 RSS 중앙값 차이는 +117.90 → +0.55 MiB, 24~30분은 양쪽 +264 KiB였다. 시험 순서를 교차하지 않았고 실물 카메라와 USB, 녹화는 제외했다. 누수 해소를 단정하지 않는다.
+- **복구와 재현** · [수신 상한 복구](../../logs/dev/jetson-30m-6N64nKfp/restoration.txt)와 기본값 212,992바이트를 두 번 확인했다. 시스템 거대 페이지 정책은 유지했다. 보드와 노트북에서 감사 결과의 해시가 일치했다. [자동 시험](../../logs/dev/jetson-30m-6N64nKfp/tests/results.log)은 파트 A 578건과 파트 B 11건이 통과했다. CTest 실행 항목 2개는 중복 집계하지 않았다.
+
+## 2026-12-14 · 파트 A 커밋 전 퇴피 영상과 재촬영 기록 검토
+
+- **담당과 현상** · 임나경, `feat/a-init`, `sim/dev_test`. 기존 검증기는 외곽 선명도와 재촬영 표면 오차가 기록에서 빠져도 통과할 수 있었다. 퇴피 영상의 마커와 시각은 별도 분석에서만 확인했다. 정지 시험 안내에는 640×360 월드 재시작 절차가 빠져 있었다.
+- **조치** · 새 로컬 진단 기록의 첫 영상과 재촬영 영상에서 선명도, 보류 원인, 표면 오차를 원본 재계산 결과와 대조한다. 예전 기록은 당시 저장한 항목을 검증한다. 퇴피 촬영 시 해상도, 작업대 마커, 촬영 시각 증가를 즉시 확인한다. 팀 서비스 응답과 중앙 로그 형식은 그대로 유지했다.
+- **결과** · [자동 시험](../../logs/dev/commit-a14-3JML0k8w/test3.log)에서 파트 A 578 → 584건 통과. [Gazebo 13경로](../../logs/dev/commit-a14-3JML0k8w/recheck/frames.json)에서 처음 한 장과 퇴피 후 13장 모두 마커와 촬영 시각 확인, 퇴피 후 화면 밖 최소 여유 34.52픽셀. [접촉 표본 148,301개](../../logs/dev/commit-a14-3JML0k8w/recheck/clear/contacts.json)에서 가이드·포켓 벽·팔 간섭 0건. 회전 중 [취소](../../logs/dev/commit-a14-3JML0k8w/stop/run.log)와 [비상정지](../../logs/dev/commit-a14-3JML0k8w/estop/run.log) 후 관절 안정까지 각각 98.50 ms, 97.69 ms였다. 파트 A 독립 시험이며 파트 B의 지연 응답 문제는 별도다.
+- **기존 자료 재검증** · Jetson을 다시 구동하지 않고 저장된 [검사 19건과 동작 18건](../../logs/dev/commit-a14-3JML0k8w/line.json), [초점 보류](../../logs/dev/commit-a14-3JML0k8w/hold.json)를 재검증했다. 30분 대조 시험 자료 73개는 체크섬이 일치했고 [재계산 결과](../../logs/dev/commit-a14-3JML0k8w/soak.json)가 이전 결과와 동일했다.
