@@ -50,6 +50,8 @@ def fixture(folder, tool, tag, fault=None):
         rows[0]['over_500_ms'] = 1
     if fault == 'stage':
         del start['stage']
+    if fault == 'warmup':
+        start['warmup_sha256'] = '2'*64
     if fault in ('source', 'model'):
         start[fault] = 'f'*64 if fault == 'model' else list(reversed(start['source']))
     if fault == 'limit':
@@ -86,6 +88,12 @@ def test_paired_uses_final_drained_count_and_actual_denominator(tool, tmp_path):
     assert result['process_only']['thp_range_kib'] == [0, 0]
 
 
+def test_matched_warmup_is_identified_separately(tool, tmp_path):
+    for tag in tool.CONDITIONS:
+        fixture(tmp_path, tool, tag, 'warmup')
+    assert tool.compare(tmp_path)['identity']['warmup_sha256'] == '2'*64
+
+
 @pytest.mark.parametrize('issue', ['frame', 'skipped', 'pending', 'drop', 'slow', 'wrong'])
 def test_delivery_and_inference_are_independent(tool, tmp_path, issue):
     fixture(tmp_path, tool, 'normal', issue)
@@ -102,7 +110,7 @@ def test_delivery_and_inference_are_independent(tool, tmp_path, issue):
 
 
 @pytest.mark.parametrize('issue', ['source', 'model', 'limit', 'profile', 'THP',
-                                   'duplicate', 'latency', 'stage', 'memory_sha', 'stderr_sha',
+                                   'duplicate', 'latency', 'stage', 'warmup', 'memory_sha', 'stderr_sha',
                                    'incomplete', 'tamper', 'short', 'exit'])
 def test_incomparable_pair_is_not_a_result(tool, tmp_path, issue):
     fixture(tmp_path, tool, 'normal')

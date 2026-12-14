@@ -92,6 +92,11 @@ def condition(folder, tag):
         inspections_ok=(report['outcomes'] == {'608ZZ/OK/NONE': duration}
                         and report['at_least_500_ms'] == 0 and report['max_inspection_ms'] < 500))
     identity = {k: start[k] for k in ('model', 'source', 'profile', 'minutes')}
+    if start.get('warmup_sha256') is not None:
+        digest = start['warmup_sha256']
+        require(isinstance(digest, str) and len(digest) == 64
+                and all(ch in '0123456789abcdef' for ch in digest), 'Invalid warmup digest')
+        identity['warmup_sha256'] = digest
     identity['global_thp'] = trace[0]['global_thp']
     return identity, report
 
@@ -99,7 +104,7 @@ def condition(folder, tag):
 def compare(folder):
     identity, normal = condition(folder, 'normal')
     other, disabled = condition(folder, 'process_only')
-    require(identity == other, 'Unmatched model, source, duration, DDS or system THP policy')
+    require(identity == other, 'Unmatched model, warmup, source, duration, DDS or system THP policy')
     require(normal['log_sha256'] != disabled['log_sha256'], 'Duplicate workload log')
     return dict(identity=identity, normal=normal, process_only=disabled,
                 delivery_and_inspection_passed=all(r['lossless_delivery'] and r['inspections_ok']
@@ -126,10 +131,12 @@ def snapshot(pid, elapsed):
     return sample
 
 
-def measure(folder, tag, frames, minutes):
+def measure(folder, tag, frames, minutes, *, warmup_roi=None, warmup_sha256=None):
     cmd = ['bash', str(TOOLS/'camera_local.bash'), '--buffer', sys.executable, '-u',
            str(TOOLS/'soak_camera.py'), str(frames), '--stage', 'inspect',
            '--minutes', str(minutes), '--reclaim']
+    if warmup_roi is not None:
+        cmd.extend(['--warmup-roi', str(warmup_roi), '--warmup-sha256', warmup_sha256])
     log = folder/(tag+'.log')
     with log.open('xb') as stdout, (folder/(tag+'.stderr')).open('xb') as stderr:
         started = monotonic()
@@ -178,7 +185,13 @@ def main():
     parser.add_argument('output', type=Path, help='New JSON report in logs/dev')
     parser.add_argument('--frames', type=Path, help='Run new tests with four 608ZZ PNGs. Omit to audit.')
     parser.add_argument('--minutes', type=int, default=30, help='Duration per condition')
+    parser.add_argument('--warmup-roi', type=Path)
+    parser.add_argument('--warmup-sha256')
     args = parser.parse_args()
+    if args.warmup_roi is not None or args.warmup_sha256 is not None:
+        if (args.frames is None or args.warmup_roi is None or not args.warmup_sha256
+                or sha256(args.warmup_roi.read_bytes()).hexdigest() != args.warmup_sha256):
+            parser.error('New runs require a matched warmup ROI and SHA-256')
     folder = dev_path(args.folder)
     output = dev_path(args.output)
     require(not output.exists() and output.suffix == '.json' and output.parent.is_dir(),
@@ -195,8 +208,12 @@ def main():
             if not CONDITIONS[tag]:
                 disable_thp()
             print('Starting', tag, flush=True)
-            measure(folder, tag, args.frames, args.minutes)
+            measure(folder, tag, args.frames, args.minutes, warmup_roi=args.warmup_roi,
+                    warmup_sha256=args.warmup_sha256)
     result = compare(folder)
+    if args.frames is not None:
+        require(result['identity'].get('warmup_sha256') == args.warmup_sha256,
+                'The requested warmup was not used')
     dump(output, result, exclusive=True)
     print('Report', output, flush=True)
     if not result['delivery_and_inspection_passed']:

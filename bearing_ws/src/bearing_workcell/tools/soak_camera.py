@@ -106,8 +106,12 @@ def publish(files, ns, ready, stop, count, only=False, ticks=None):
         rclpy.try_shutdown()
 
 
-def run(files, model, minutes, stage='inspect', save_dir=None, reclaim=False):
+def run(files, model, minutes, stage='inspect', save_dir=None, reclaim=False, *,
+        warmup_roi=None, warmup_sha256=None, startup=False):
     local_only()
+    if bool(warmup_roi) != bool(warmup_sha256) or ((warmup_roi or startup) and
+            (stage != 'inspect' or CFG['system']['exp_tag'] != 'dev_test')):
+        raise ValueError('Use a checked warmup ROI and inspection in dev_test')
     if CFG['system']['mode'] != 'sim' or len(files) != 4 or minutes < 1:
         raise ValueError('Use four simulated frames and a positive duration')
     digest = sha256(model.read_bytes()).hexdigest()
@@ -120,7 +124,10 @@ def run(files, model, minutes, stage='inspect', save_dir=None, reclaim=False):
         if save_dir is None:
             raise ValueError('Need new dev directory for storage control')
         dev_path(save_dir).mkdir()
-    ticks = int(minutes*60*BENCH['camera_rate_hz'])
+    # A startup probe never produces a completed minute or counts as a soak.
+    seconds = 6 if startup else 60
+    windows = 1 if startup else minutes
+    ticks = int(windows*seconds*BENCH['camera_rate_hz'])
     # The publishing-only control must have no matched readers, even after discovery.
     writer_ns = ns+'/unobserved' if stage=='publish' else ns
     child = ctx.Process(target=publish, args=(files,writer_ns,ready,stop,count,stage=='publish',ticks))
@@ -131,21 +138,28 @@ def run(files, model, minutes, stage='inspect', save_dir=None, reclaim=False):
     camera = Camera(node)
     try:
         with ThreadPoolExecutor(max_workers=1) as pool, spinning(node):
-            worker = InspectionWorker(pool,model) if stage=='inspect' else None
+            begin = monotonic()
+            worker = (InspectionWorker(pool, model, warmup_roi, warmup_sha256)
+                      if stage == 'inspect' else None)
+            setup_ms = round((monotonic()-begin)*1000, 3)
             initial = stats()
             child.start()
             if not ready.wait(timeout('inspect_service')+timeout('pick_place_action')):
                 raise TimeoutError('COM_TIMEOUT: no publisher')
             origin = monotonic()
-            print(json.dumps(dict(phase='start',model=digest, source=[sha256(p.read_bytes()).hexdigest()
-                  for p in files], minutes=minutes, profile=profile(), stage=stage, planned=ticks,
+            print(json.dumps(dict(phase='startup' if startup else 'start',model=digest,
+                  setup_ms=setup_ms, warmup_sha256=warmup_sha256,
+                  source=[sha256(p.read_bytes()).hexdigest() for p in files],
+                  minutes=0 if startup else minutes, profile=profile(), stage=stage, planned=ticks,
                   publisher_rss_kib=rss(child.pid), **stats())),flush=True)
-            for minute in range(minutes):
+            for minute in range(windows):
                 outcomes, durations, waits, inference = Counter(), [], [], []
-                for k in range(60):
-                    sleep(max(0.,origin+minute*60+k-monotonic()))
+                probes = []
+                for k in range(seconds):
+                    sleep(max(0.,origin+minute*seconds+k-monotonic()))
                     if not child.is_alive():
                         raise RuntimeError('Lost publisher')
+                    probe = {}
                     start = monotonic()
                     try:
                         if stage in ('publish','receive'):
@@ -163,16 +177,23 @@ def run(files, model, minutes, stage='inspect', save_dir=None, reclaim=False):
                             if 'frame_wait_ms' in trace:
                                 waits.append(trace['frame_wait_ms'])
                                 inference.append(result.step_ms)
+                                if startup or (minute == k == 0):
+                                    probe = dict(wait_decode_ms=waits[-1], vision_ms=inference[-1],
+                                                 stamp_ns=pair[1].header.stamp.sec*10**9+
+                                                 pair[1].header.stamp.nanosec,
+                                                 outcome=[result.part_type, result.verdict, result.fail_code])
                             del pair,trace
                     except TimeoutError:
                         outcomes['COM_TIMEOUT'] += 1
                     durations.append((monotonic()-start)*1000)
-                sleep(max(0.,origin+(minute+1)*60-monotonic()))
+                    if stage == 'inspect' and (startup or minute == k == 0):
+                        probes.append(dict(index=k, elapsed_ms=durations[-1], **probe))
+                sleep(max(0.,origin+(minute+1)*seconds-monotonic()))
                 elapsed = round(monotonic()-origin,3)
                 if not child.is_alive():
                     raise RuntimeError('Lost publisher')
                 publisher_rss = rss(child.pid)
-                if minute+1 == minutes:
+                if minute+1 == windows:
                     stop.set()
                     child.join(timeout('inspect_service'))
                     if child.exitcode != 0:
@@ -185,7 +206,8 @@ def run(files, model, minutes, stage='inspect', save_dir=None, reclaim=False):
                     sample = dict(sent=count.value, pairs=camera.received, pending=len(camera.pending))
                 if stage == 'publish' and sample['pairs']:
                     raise RuntimeError('Unexpected reader in publication control')
-                print(json.dumps(dict(minute=minute+1, elapsed_s=elapsed, **sample,
+                print(json.dumps(dict(minute=0 if startup else minute+1, elapsed_s=elapsed,
+                       probes=probes, **sample,
                        publisher_rss_kib=publisher_rss, fresh_ms=percentiles(waits) if waits else None,
                        vision_ms=percentiles(inference) if inference else None,
                        at_least_500_ms=sum(t>=500 for t in durations),
@@ -219,5 +241,10 @@ if __name__ == '__main__':
     parser.add_argument('--stage', choices=('publish','receive','decode','save','inspect'),default='inspect')
     parser.add_argument('--save-dir',type=Path)
     parser.add_argument('--reclaim', action='store_true')
+    parser.add_argument('--warmup-roi', type=Path)
+    parser.add_argument('--warmup-sha256')
+    parser.add_argument('--startup', action='store_true',
+                        help='Only six fresh requests at 1 Hz, separate from minute summaries')
     args = parser.parse_args()
-    run(sorted(args.frames.glob('*.png')),args.model,args.minutes,args.stage,args.save_dir,args.reclaim)
+    run(sorted(args.frames.glob('*.png')),args.model,args.minutes,args.stage,args.save_dir,args.reclaim,
+        warmup_roi=args.warmup_roi, warmup_sha256=args.warmup_sha256, startup=args.startup)
