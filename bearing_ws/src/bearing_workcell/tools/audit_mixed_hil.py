@@ -2,7 +2,7 @@
 import argparse
 from hashlib import sha256
 import json
-from math import dist, isclose
+from math import dist, isclose, isfinite
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID
@@ -61,7 +61,29 @@ def read_capture(path, data, low, high, filename):
     return image, camera
 
 
-def audit_recapture(path, data, low, final_trace, candidate):
+def audit_focus(record, saved, computed, *, optical=False):
+    """Check both exposures against replay, including missing diagnostic fields."""
+    if 'focus_version' in record:
+        check(type(record['focus_version']) is int and record['focus_version'] == 1,
+              'Unknown focus diagnostics version')
+    # Legacy board runs predate rim scoring. A new field in either exposure
+    # means the complete set applicable to that replay must be present.
+    current = any(key in frame for frame in (record, record.get('alternate', {}))
+                  for key in ('focus_version', 'rim_focus', 'focus_reason', 'surface_rms'))
+    if current:
+        check(('focus_reason' in saved) == ('focus_reason' in computed)
+              and saved.get('focus_reason') == computed.get('focus_reason'),
+              'Optical replay mismatch: focus_reason')
+    for key in ('marker_focus', 'rim_focus', 'surface_rms'):
+        required = (current and key in computed) or (optical and key == 'marker_focus')
+        if required or key in saved:
+            value = saved.get(key)
+            check(type(value) in (int, float) and isfinite(value) and key in computed
+                  and isclose(value, computed[key], abs_tol=1e-5),
+                  'Optical replay mismatch: '+key)
+
+
+def audit_recapture(path, data, low, final_trace, candidate, new_image):
     original = data['alternate']
     image, camera = read_capture(path, original, low, data['camera']['stamp_ns'], 'alternate.png')
     check({k: v for k, v in original['camera'].items() if k != 'stamp_ns'}
@@ -79,17 +101,15 @@ def audit_recapture(path, data, low, final_trace, candidate):
           and original['result']['verdict'] == first.verdict
           and point(original['result']) == point(vars(first))
           and (optical or confirm_weak_surface(trace, replay)) and not replay.calls
-          and recapture_block(trace, final_trace, candidate, image, camera) is None,
+          and recapture_block(trace, final_trace, candidate, image, camera, new_image) is None,
           'Unconfirmed recapture')
     check(np.array_equal(trace['roi'], cv2.imread(str(path.with_name('alternate-roi.png')),
                                                   cv2.IMREAD_UNCHANGED)), 'Initial ROI mismatch')
     for key in ('surface_method', 'hold_reason', 'surface_contrast', 'candidates',
                 'initial_candidates', 'confirm_candidates', 'confirm_border_px', 'before_focus'):
         check(original.get(key) == trace.get(key), 'Initial surface replay mismatch: '+key)
-    if optical:
-        for saved, computed in ((original, trace), (data, final_trace)):
-            check('marker_focus' in saved and isclose(saved['marker_focus'], computed['marker_focus'],
-                  abs_tol=1e-5), 'Marker focus mismatch')
+    audit_focus(data, original, trace, optical=optical)
+    audit_focus(data, data, final_trace, optical=optical)
 
 
 def inspect_original(path, obs, low, high, model):
@@ -104,7 +124,9 @@ def inspect_original(path, obs, low, high, model):
     measured = inspect(image, camera, RecordedScores(data), trace)
     if 'recapture' in data or 'alternate' in data or path.with_name('alternate.png').exists():
         check(data.get('recapture') == 'confirmed', 'Unexpected recapture state')
-        audit_recapture(path, data, low, trace, measured)
+        audit_recapture(path, data, low, trace, measured, image)
+    else:
+        audit_focus(data, data, trace)
     crop = trace['roi']
     geometry = data['geometry']
     check(data['calibration']['method'] == 'aruco_solvepnp'

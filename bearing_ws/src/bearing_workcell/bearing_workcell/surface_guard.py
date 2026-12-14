@@ -9,6 +9,10 @@ from .settings import BENCH, CFG
 # marker score (0.663) provide separate trigger and recovery thresholds.
 FOCUS_HOLD = .22
 FOCUS_RECOVERY = .33
+# Native simulated rim. Separate thresholds for the initial and recovery frames.
+RIM_HOLD = .30
+RIM_RECOVERY = .34
+SURFACE_RMS_LIMIT = 6.5
 
 
 def optical_profile(native):
@@ -30,6 +34,61 @@ def marker_focus(image, box):
     steps /= high - low
     edges = steps[steps > .05]
     return float(np.sum(edges*edges) / np.sum(edges)) if edges.size else 0.
+
+
+def rim_focus(gray, centre, radius):
+    """Measure the sharpest step relative to total contrast across the outer rim.
+
+    Sample the original greyscale patch before subpixel centring. The median
+    tolerates local marks. Require at least half the rays to see an edge.
+    """
+    a, b = centre
+    if not np.isfinite([a, b, radius]).all() or radius <= 5:
+        return 0.
+    angles = np.arange(64, dtype=np.float32)[:, None] * (2*np.pi/64)
+    radii = radius + np.arange(-5, 6, dtype=np.float32)
+    x = a + radii*np.cos(angles)
+    y = b + radii*np.sin(angles)
+    if x.min() < 0 or y.min() < 0 or x.max() > gray.shape[1]-1 or y.max() > gray.shape[0]-1:
+        return 0.
+    rays = cv2.remap(gray.astype(np.float32), x, y, cv2.INTER_LINEAR)
+    valid = np.ptp(rays, axis=1) > 10
+    if valid.sum() < len(angles)//2:
+        return 0.
+    deltas = np.abs(np.diff(rays[valid], axis=1))
+    return float(np.median(deltas.max(axis=1) / deltas.sum(axis=1)))
+
+
+def focus_pair_error(first, second, centre, radius):
+    """Compare simulated surfaces in sensor pixels without aligning away movement.
+
+    Fit a blur strength on the outer edge, then score a separate surface band.
+    A low residual cannot prove two visually identical parts are the same item.
+    """
+    if (first.shape != second.shape or not np.isfinite([*centre, radius]).all()
+            or radius <= 5 or radius > min(first.shape[:2])/2):
+        return None
+    u, v = np.rint(centre).astype(int)
+    h = int(np.ceil(radius)) + 9
+    if min(u, v, first.shape[1]-u-1, first.shape[0]-v-1) < h:
+        return None
+    y, x = np.ogrid[-h:h+1, -h:h+1]
+    radial = np.hypot(x+u-centre[0], y+v-centre[1])/radius
+    rim = (radial > .78) & (radial < 1.22)
+    surface = (radial > .47) & (radial < .89)
+    box = np.s_[v-h:v+h+1, u-h:u+h+1]
+    original = first[box]
+    def score(blurred):
+        error = cv2.absdiff(original, blurred).max(axis=2)
+        rms = np.sqrt(np.mean(np.square(error[surface], dtype=np.float64)))
+        return float(error[rim].mean()), float(rms)
+
+    scores = [score(second[box])]
+    for sigma in (.6, .9, 1.2, 1.5, 1.8, 2.1, 2.4, 2.7):
+        scores.append(score(cv2.GaussianBlur(second[box], (0, 0), sigma)))
+    for kernel in ((7, 1), (1, 7)):
+        scores.append(score(cv2.blur(second[box], kernel)))
+    return min(scores)[1]
 
 
 def reflection(roi, gray, radius, band, trace):

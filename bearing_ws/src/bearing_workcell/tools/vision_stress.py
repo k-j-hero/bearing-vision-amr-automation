@@ -215,7 +215,7 @@ def replay(folder, weights):
             fingerprint = sha256(memoryview(frame)).hexdigest()
             observed = inspect(frame, info, classifier, trace)
             details = {k: trace[k] for k in ('hold_reason', 'surface_method', 'surface_contrast',
-                       'marker_focus', 'before_focus',
+                       'marker_focus', 'rim_focus', 'focus_reason', 'before_focus',
                        'surface_evidence', 'reflection_evidence', 'proposed_verdict', 'proposed_method',
                        'candidates', 'initial_candidates', 'pick_center_offset_mm', 'calibration_error') if k in trace}
             samples.append(dict(**row, source_sha256=source_digest, input_sha256=fingerprint,

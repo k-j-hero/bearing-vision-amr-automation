@@ -107,7 +107,7 @@ class InspectionWorker:
         except (TimeoutError, ValueError) as exc:
             details.update(recapture='unavailable', recapture_error=str(exc))
             return result, pair, details
-        block = recapture_block(details, fresh, candidate, original_image, info)
+        block = recapture_block(details, fresh, candidate, original_image, info, image)
         if monotonic() >= limit:
             block = 'budget_expired'
         if block is None:
@@ -197,6 +197,9 @@ def serve(node, camera, worker, writer, checksum, *, debug_image=False):
         if debug and pair is not None:
             debug.submit(pair, trace)
         if writer:
+            if 'marker_focus' in trace:
+                # Local diagnostics only. Applies to both exposures, if present.
+                trace['focus_version'] = 1
             writer.submit(trace, pair, trace.pop('roi', None))
         node.get_logger().info(f'simulated {result}')
         return response

@@ -8,8 +8,9 @@ import numpy as np
 from .calibration import Calibration, CalibrationError
 from .overhead import marker_dictionary
 from .settings import BENCH, CFG, OFFSETS, VISION
-from .surface_guard import (FOCUS_HOLD, FOCUS_RECOVERY, guard_surface,
-                            marker_focus, optical_profile)
+from .surface_guard import (FOCUS_HOLD, FOCUS_RECOVERY, RIM_HOLD, RIM_RECOVERY,
+                            SURFACE_RMS_LIMIT, focus_pair_error, guard_surface,
+                            marker_focus, optical_profile, rim_focus)
 
 P = BENCH['inspection']
 # F-A09 performance target. The configured service timeout remains the hard limit.
@@ -189,6 +190,8 @@ def measure_ring(bgr, camera, trace=None):
             return Inspection(part_type=spec, glare_pixel_ratio=ratio, fail_code='VIS_GLARE_FAIL'), None
         if trace is not None:
             native = bgr.shape[:2] == (VISION['image_height'], VISION['image_width'])
+            if optical_profile(native) and 'marker_focus' in trace:
+                trace['rim_focus'] = rim_focus(gray, (a, b), len(gray)*expected_od/(2*P['roi_m']))
             trace['surface_contrast'] = surface_contrast(
                 gray, band, expected_od*scale, spec == 'DUMMY_608', native=native, trace=trace)
         # Align the classifier crop to the subpixel centre, never the nominal belt stop.
@@ -296,7 +299,7 @@ def common_pose_stop(first, second, original, info):
     return same_stop(dict(geometry=vars(measured), roi=roi), second)
 
 
-def recapture_block(first, second, candidate, original, info):
+def recapture_block(first, second, candidate, original, info, new_image):
     """Return a diagnostic reason, or None if this second exposure is conclusive."""
     if candidate.fail_code != 'NONE' or candidate.verdict not in ('OK', 'NG'):
         return 'second_uncertain'
@@ -306,6 +309,8 @@ def recapture_block(first, second, candidate, original, info):
         return 'weak_retry'
     if not (second.get('marker_focus', 0.) >= FOCUS_RECOVERY):
         return 'focus_not_restored'
+    if 'rim_focus' in first and not (second.get('rim_focus', 0.) >= RIM_RECOVERY):
+        return 'rim_not_restored'
     if first['hold_reason'] == 'focus_uncertain':
         if not common_pose_stop(first, second, original, info):
             return 'stop_mismatch'
@@ -315,6 +320,13 @@ def recapture_block(first, second, candidate, original, info):
         return 'contrast_disagrees'
     if first.get('before_focus') == 'NG' and candidate.verdict == 'OK':
         return 'conflicting_mark'
+    if first['hold_reason'] == 'focus_uncertain':
+        part = '608ZZ' if candidate.part_type == 'DUMMY_608' else candidate.part_type
+        radius = len(second['roi'])*BENCH['bearings'][part][1]/(2*P['roi_m'])
+        error = focus_pair_error(original, new_image, second['ring_center_px'], radius)
+        first['surface_rms'] = error
+        if error is None or not error <= SURFACE_RMS_LIMIT:
+            return 'surface_mismatch'
     return None
 
 
@@ -357,8 +369,10 @@ def inspect(bgr, info, classifier, trace=None):
         native = (info.width, info.height) == (VISION['image_width'], VISION['image_height'])
         proposed = classify_surface(result.part_type, roi, classifier, native, trace)
         result.verdict = guard_surface(result.part_type, roi, proposed, native, trace)
-        if optical_profile(native) and trace.get('marker_focus', 1.) < FOCUS_HOLD:
-            trace.update(hold_reason='focus_uncertain', before_focus=result.verdict)
+        if optical_profile(native) and (trace.get('marker_focus', 1.) < FOCUS_HOLD
+                                        or trace.get('rim_focus', 1.) < RIM_HOLD):
+            trace.update(hold_reason='focus_uncertain', before_focus=result.verdict,
+                         focus_reason='marker' if trace.get('marker_focus', 1.) < FOCUS_HOLD else 'rim')
             result.verdict = 'NONE'
         if result.verdict == 'NONE':
             trace.setdefault('hold_reason', 'surface_uncertain')

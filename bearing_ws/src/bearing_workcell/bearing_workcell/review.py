@@ -26,6 +26,10 @@ def advice(sample):
             return (f"정지 중심 오차 {sample['pick_center_offset_mm']:.3f} mm · "
                     "컨베이어 정지 위치와 카메라 보정값을 확인")
         if sample.get('hold_reason') == 'focus_uncertain':
+            if sample.get('recapture_block') == 'surface_mismatch':
+                return '재촬영 전후 표면이 다름 · 공급을 차단하고 부품 교체와 이동, 표식 변화를 확인'
+            if sample.get('focus_reason') == 'rim':
+                return '베어링 외곽이 흐림 · 공급을 멈추고 벨트 잔류 진동과 검사면 초점을 확인한 뒤 재촬영'
             return '선명도 부족 · 같은 부품을 유지하고 마커와 베어링의 초점, 흔들림, 원본 해상도를 확인'
         if sample.get('hold_reason') == 'reflection_uncertain':
             return '국소 반사 의심 · 공급과 피킹을 보류하고 확산판 또는 노출을 조정한 뒤 같은 부품을 재촬영'

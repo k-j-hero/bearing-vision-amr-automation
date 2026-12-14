@@ -176,7 +176,7 @@ def check_blocked(result):
 
 
 def replay(path, data, low, high):
-    from audit_mixed_hil import RecordedScores, read_capture
+    from audit_mixed_hil import RecordedScores, audit_focus, read_capture
     from bearing_workcell.inspection import inspect
     check(data['recapture'] == 'unconfirmed' and data['recapture_block'] == 'second_uncertain',
           'Expected a second uncertain exposure')
@@ -191,8 +191,8 @@ def replay(path, data, low, high):
         scores = RecordedScores(frame)
         measured = inspect(image, camera, scores, trace)
         check_blocked(vars(measured))
+        audit_focus(data, frame, trace, optical=True)
         check(not scores.calls and trace['hold_reason'] == frame['hold_reason'] == 'focus_uncertain'
-              and isclose(trace['marker_focus'], frame['marker_focus'], abs_tol=1e-5)
               and isclose(measured.glare_pixel_ratio, frame['result']['glare_pixel_ratio'], abs_tol=1e-7),
               'Could not reproduce focus hold')
 

@@ -36,6 +36,36 @@ def test_inspection_audit_includes_empty_and_exact_limit(master, empty, part, ov
     assert result['passed'] is (over == 0)
 
 
+@pytest.mark.parametrize('key', ['marker_focus', 'rim_focus', 'focus_reason', 'surface_rms'])
+def test_recapture_audit_requires_each_replayed_metric(master, key):
+    from audit_mixed_hil import audit_focus
+    trace = dict(marker_focus=.7, rim_focus=.1, focus_reason='rim', surface_rms=2.)
+    original = trace.copy()
+    record = dict(marker_focus=.8, rim_focus=.9, alternate=original)
+    audit_focus(record, original, trace, optical=True)
+    del original[key]
+    with pytest.raises(ValueError, match=key):
+        audit_focus(record, original, trace, optical=True)
+    original[key] = 'marker' if key == 'focus_reason' else .3
+    with pytest.raises(ValueError, match=key):
+        audit_focus(record, original, trace, optical=True)
+
+
+def test_single_frame_focus_audit_and_legacy_records(master):
+    from audit_mixed_hil import audit_focus
+    trace = dict(marker_focus=.7, rim_focus=.8)
+    audit_focus({}, {}, trace)
+    legacy = dict(marker_focus=.7)
+    audit_focus(legacy, legacy, trace, optical=True)
+    current = dict(legacy, focus_version=1)
+    with pytest.raises(ValueError, match='rim_focus'):
+        audit_focus(current, current, trace)
+    current['rim_focus'] = .8
+    audit_focus(current, current, trace)
+    with pytest.raises(ValueError, match='marker_focus'):
+        audit_focus(current, dict(current, marker_focus=True), trace)
+
+
 def test_dummy_capture_has_no_pending_detector_call(master):
     from audit_mixed_hil import RecordedScores
     data = dict(geometry=dict(part_type='DUMMY_608'), surface_method='sim_dummy_contrast',

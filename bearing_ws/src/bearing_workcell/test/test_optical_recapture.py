@@ -13,7 +13,8 @@ from bearing_workcell.camera import Camera
 from bearing_workcell.jetson import InspectionWorker
 from bearing_workcell.review import advice
 from bearing_workcell.settings import CFG, resolution
-from bearing_workcell.surface_guard import FOCUS_HOLD, FOCUS_RECOVERY, marker_focus
+from bearing_workcell.surface_guard import (FOCUS_HOLD, FOCUS_RECOVERY, RIM_HOLD, RIM_RECOVERY,
+                                           SURFACE_RMS_LIMIT, focus_pair_error, marker_focus, rim_focus)
 
 
 def test_marker_focus_responds_to_defocus_and_ignores_background():
@@ -29,6 +30,32 @@ def test_marker_focus_responds_to_defocus_and_ignores_background():
     assert marker_focus(original, box) == pytest.approx(sharp)
     assert marker_focus(original, (0, 0, 10, 10)) == 0
     assert marker_focus(original, (-1, 0, 5, 5)) == 0
+
+
+def test_rim_focus_requires_visible_outer_edges():
+    raw = np.full((88, 88), 40, np.uint8)
+    centre = (44, 44)
+    assert rim_focus(raw, centre, 22) == 0
+    cv2.circle(raw, centre, 22, 160, -1)
+    cv2.circle(raw, centre, 8, 40, -1)
+    assert rim_focus(raw, centre, 22) >= RIM_RECOVERY
+    assert rim_focus(cv2.GaussianBlur(raw, (0, 0), 1.8), centre, 22) < RIM_HOLD
+    assert rim_focus(raw, (20, 44), 22) == 0
+    assert rim_focus(raw, centre, np.nan) == 0
+
+
+@pytest.mark.parametrize('motion', [False, True])
+def test_same_location_changed_surface_rejected(motion):
+    raw = np.full((90, 90, 3), 30, np.uint8)
+    centre = (45, 45)
+    cv2.circle(raw, centre, 22, (150,)*3, -1)
+    cv2.circle(raw, centre, 8, (30,)*3, -1)
+    first = cv2.blur(raw, (7, 1)) if motion else cv2.GaussianBlur(raw, (0, 0), 1.8)
+    assert focus_pair_error(first, raw, centre, 22) <= SURFACE_RMS_LIMIT
+    cv2.line(raw, (38, 31), (52, 31), (255,)*3, 2)
+    assert focus_pair_error(first, raw, centre, 22) > SURFACE_RMS_LIMIT
+    assert focus_pair_error(first, raw, (11, 45), 22) is None
+    assert focus_pair_error(first, raw[:-1], centre, 22) is None
 
 
 def native(stamp, pixel):
@@ -57,6 +84,10 @@ def bench(monkeypatch):
                      ring_center_px=[600., 360.])
         trace.update(marker_focus=settings['first' if initial else 'second'],
                      surface_contrast='OK' if initial else settings['contrast'])
+        if 'rim' in settings:
+            value = settings['rim'][int(not initial)]
+            if value is not None:
+                trace['rim_focus'] = value
         roi = image[:88, :88].copy()
         if initial and settings['reflection']:
             cv2.ellipse(roi, (44, 29), (10, 2), 0, 0, 360, (175, 160, 145), -1)
@@ -68,6 +99,27 @@ def bench(monkeypatch):
     monkeypatch.setattr(inspection, 'measure_ring', lambda image, camera: (
         inspection.Inspection('608ZZ', 'NONE', .01, .195, -.01, .067), image[:88, :88].copy()))
     return worker, camera, pairs, settings
+
+
+@pytest.mark.parametrize('later,changed,block', [
+    (RIM_RECOVERY, False, None), (RIM_HOLD, False, 'rim_not_restored'),
+    (.12, False, 'second_uncertain'), (None, False, 'rim_not_restored'),
+    (.45, True, 'surface_mismatch')])
+def test_sharp_marker_does_not_clear_blurred_ring(bench, later, changed, block):
+    worker, camera, pairs, state = bench
+    state.update(first=.6, rim=(.18, later))
+    if changed:
+        pairs[1] = native(2, 125)
+    result, chosen, trace = worker.capture(camera, monotonic())
+    assert camera.pair.call_count == 2
+    assert (trace if block else trace['alternate'])['focus_reason'] == 'rim'
+    if block:
+        assert trace['recapture_block'] == block
+        assert result.verdict == 'NONE' and result.fail_code == 'VIS_GLARE_FAIL'
+        assert (result.pick_x_m, result.pick_y_m, result.pick_z_m) == (0., 0., 0.)
+        assert chosen is pairs[0]
+    else:
+        assert chosen is pairs[1] and trace['recapture'] == 'confirmed' and result.verdict == 'OK'
 
 
 @pytest.mark.parametrize('reflection', [False, True])
