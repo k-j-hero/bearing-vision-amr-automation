@@ -2,6 +2,8 @@
 
 2026-12-14 · 임나경 · `feat/a-init` · `dev_test` · Ubuntu 노트북과 Jetson Orin Nano
 
+**[첫 검사 지연, ROS 서비스와 18개 연속 시험](JETSON_SERVICE_LINE.md)**에서 예열 조건과 주문 규격 대조, 재촬영 후 보류, 팔 동작 시간을 확인한다. [18개 부품의 검사 사진과 배치 결과](../../../logs/dev/service14-rw7bALOf/report.html)
+
 **[Jetson 원본 수신과 30분 대조 시험 2회](JETSON_RAW_SOAK.md)**에서 임시 8 MiB 수신 조건과 프로세스별 메모리 정책을 비교했다. 영상 54,000쌍 수신, 검사 3,600건 통과. 기본 수신 상한은 복구했다. [분별 그래프](../../../logs/dev/jetson-30m-6N64nKfp/report.html)
 
 **[12월 14일 파트 A 검증](DAY14_VALIDATION.md)**에서 UT-01, 손목과 집게 퇴피, Jetson 재촬영과 메모리 시험을 확인한다. [사진과 지표 비교](../../../logs/dev/part-a-1214-aPO81cGY/report.html) · 파트 B의 정지 후 지연 응답은 통합 전에 재검증해야 한다.
