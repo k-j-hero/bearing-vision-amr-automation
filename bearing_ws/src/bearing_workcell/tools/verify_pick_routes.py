@@ -8,6 +8,7 @@ from time import monotonic
 
 from action_msgs.msg import GoalStatus
 from bearing_interfaces.action import PickPlace
+import cv2
 from gazebo_msgs.srv import SpawnEntity
 import numpy as np
 import rclpy
@@ -18,7 +19,7 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import Bool
 from trajectory_msgs.msg import JointTrajectory
 
-from bearing_workcell.evidence import dump, read_records
+from bearing_workcell.evidence import dev_path, dump, metadata, read_records
 from bearing_workcell.geometry import add_bearing, shape
 from bearing_workcell.hil import spinning
 from bearing_workcell.pick_action import ENDPOINT, record_pick, send_pick, wait
@@ -234,7 +235,39 @@ def check_stop(trial, meshes, mode, stage='approach'):
     print(mode, 'zero velocity hold / stable joints (ms)', holds_ms[0], stable_ms, flush=True)
 
 
-def check_routes(trial, meshes):
+def require_clear_view(angles):
+    from check_route_park import frustum
+    if not frustum(angles)['passed']:
+        raise RuntimeError('Wrist, gripper or work area failed simulated visibility checks')
+
+
+def park_options(parser):
+    park = parser.add_mutually_exclusive_group()
+    park.add_argument('--compact-park', action='store_true', help='Use the original compact return pose')
+    park.add_argument('--clear-park', action='store_true', help='Check wrist and jaw clearance on every return')
+
+
+def park_frame(trial, name, previous_stamp=0):
+    """Observe a fresh image after the motion is over, outside the action clock."""
+    from check_route_park import check_park_frame, frustum
+    trial.require_retracted()
+    bgr, info = trial.camera.read(fresh=True)
+    trial.require_retracted()
+    joints = list(trial.arm.position)
+    camera = metadata(info)
+    check_park_frame(bgr, camera, previous_stamp)
+    projection = frustum(joints)
+    if trial.view_check is not None and not projection['passed']:
+        raise RuntimeError('Park image recorded outside the verified clear pose')
+    frame = dev_path(trial.trace/(name+'.png'))
+    if frame.exists() or not cv2.imwrite(str(frame), bgr):
+        raise OSError('Cannot save park frame')
+    dump(frame.with_suffix('.json'), dict(camera=camera, joints_rad=joints,
+         projection=projection), exclusive=True)
+    return camera['stamp_ns']
+
+
+def check_routes(trial, meshes, *, park_stamp=None):
     rows = []
     expected = {}
     # Ten mixed consecutive requests, followed by the remaining reference pockets.
@@ -247,6 +280,8 @@ def check_routes(trial, meshes):
         goal = make_goal(part, slot, index, verdict)
         result = send_pick(trial.node, goal, trial.arm.interrupt)
         record_pick(trial, result)
+        if park_stamp is not None:
+            park_stamp = park_frame(trial, f'park-{serial:02d}', park_stamp)
         expected[body] = destination(goal) + [0, 0, TABLE]
         errors = {name: float(np.linalg.norm(trial.pos(name)-target)*1000)
                   for name, target in expected.items()}
@@ -261,8 +296,12 @@ def main():
     parser.add_argument('--motion', choices=['routes', 'cancel', 'estop', 'unreachable'], default='routes')
     parser.add_argument('--interrupt-stage', choices=['approach', 'turn', 'lower'],
                         help='Interrupt the observed approach (default), carrying turn or pocket descent')
-    parser.add_argument('--compact-park', action='store_true', help='Use the fixed-tray return pose')
+    park_options(parser)
+    parser.add_argument('--park-frames', action='store_true',
+                        help='Save native PNGs at rest. Launch with native_inspection:=true.')
     args = parser.parse_args()
+    if args.park_frames and args.motion != 'routes':
+        parser.error('--park-frames requires a route run')
     if args.interrupt_stage and args.motion not in ('cancel', 'estop'):
         parser.error('--interrupt-stage requires --motion cancel or estop')
     local_only()
@@ -270,20 +309,23 @@ def main():
         raise RuntimeError('Use the independent Gazebo simulation root')
     rclpy.init()
     node = rclpy.create_node('part_a_route_verification')
-    trial = RouteTrial(node)
+    trial = RouteTrial(node, native=args.park_frames)
     server = None
     trial.calls[SpawnEntity] = node.create_client(SpawnEntity, '/spawn_entity', callback_group=ReentrantCallbackGroup())
     try:
         with spinning(node, multi=True), TemporaryDirectory(prefix='ut-route-mesh-') as temporary:
             meshes = Path(temporary)
             trial.guard()
-            if args.compact_park:
+            initial_stamp = park_frame(trial, 'park-initial') if args.park_frames else None
+            if args.clear_park:
+                trial.prepare_compact_park(view_check=require_clear_view)
+            elif args.compact_park:
                 trial.prepare_compact_park()
             elif not np.allclose(trial.arm.position, BENCH['park_rad'], atol=BENCH['joint_tolerance_rad']):
                 trial.arm.move(BENCH['park_rad'])
             server = RouteServer(trial)
             if args.motion == 'routes':
-                check_routes(trial, meshes)
+                check_routes(trial, meshes, park_stamp=initial_stamp)
             else:
                 check_stop(trial, meshes, args.motion, args.interrupt_stage or 'approach')
     except Exception as exc:

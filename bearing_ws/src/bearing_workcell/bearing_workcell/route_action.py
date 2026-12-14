@@ -5,6 +5,7 @@ from math import ceil, sqrt
 from pathlib import Path
 import re
 from threading import Event
+from time import monotonic
 
 from gazebo_msgs.srv import GetEntityState, GetModelList
 import numpy as np
@@ -22,7 +23,7 @@ from .hil_plan import JetsonPlanner
 from .hil_action import JetsonActions, PARTS, part_height, routed_goal, stopped_belt_goal
 from .kinematics import solve
 from .pick_action import ENDPOINT, PickFailure, PickServer
-from .settings import ARM, BENCH, CFG, OFFSETS, SHARE, local_only
+from .settings import ARM, BENCH, CFG, OFFSETS, SHARE, local_only, timeout
 from .tray import T, TrayProfile
 from .trial import TABLE, Trial
 
@@ -40,15 +41,21 @@ def destination(goal):
     return origin + [dx, dy, T['floor_m'] + part_height(goal.part_type)/2]
 
 
-def compact_park():
+def park_pose(profile):
     """Bench-only return pose. Leave the shared bench and moving tray unchanged."""
     if (CFG['system']['mode'], CFG['system']['exp_tag']) != ('sim', 'dev_test'):
         raise ValueError('Compact park requires the development simulator')
-    pose = yaml.safe_load((SHARE/'config/route_park.yaml').read_text())['compact_rad']
+    if profile not in ('compact', 'clear'):
+        raise ValueError('Unknown fixed-tray park profile')
+    pose = yaml.safe_load((SHARE/'config/route_park.yaml').read_text())[profile+'_rad']
     motion_limits(BENCH['park_rad'], pose, joint_limits())
     if pose[-1] != BENCH['park_rad'][-1]:
         raise ValueError('The parked jaw must remain open')
     return pose
+
+
+def compact_park():
+    return park_pose('compact')
 
 
 def _profile(delta, speeds, acceleration):
@@ -180,7 +187,26 @@ class RouteTrial(Trial):
         self.calls[GetModelList] = node.create_client(GetModelList, '/get_model_list',
                                                        callback_group=ReentrantCallbackGroup())
 
-    def prepare_compact_park(self):
+    view_check = None
+
+    def _park_snapshot(self):
+        self.check_joint_allowed()
+        with self.arm.condition:
+            super().require_retracted()
+            position, received = self.arm.position, self.arm.received
+        if monotonic()-received >= timeout('modbus_io'):
+            raise TimeoutError('COM_TIMEOUT')
+        return position
+
+    def require_retracted(self):
+        if self.view_check is None:
+            return super().require_retracted()
+        # Projection is expensive. Keep joint callbacks live and recheck the
+        # latest position, freshness, stop latch and deadline before returning.
+        self.view_check(self._park_snapshot())
+        self._park_snapshot()
+
+    def prepare_compact_park(self, *, view_check=None):
         """Move once before the first feed, never between action and verification."""
         local_only()
         if not self.guarded or self.planner is not None:
@@ -190,11 +216,15 @@ class RouteTrial(Trial):
         names = self.call(GetModelList, GetModelList.Request()).model_names
         if any(PIECE.fullmatch(name) for name in names):
             raise RuntimeError('Expected an empty fixture for park setup')
-        pose = compact_park()
+        profile = 'compact' if view_check is None else 'clear'
+        pose = park_pose(profile)
+        if view_check is not None:
+            view_check(pose)
         self.arm.move(pose, settle=True)
         self.park_rad = pose
+        self.view_check = view_check
         self.require_retracted()
-        dump(self.trace/'route_park.json', dict(profile='compact', park_rad=pose,
+        dump(self.trace/'route_park.json', dict(profile=profile, park_rad=pose,
              initial_rad=list(self.arm.position)), exclusive=True)
 
     def verify_grid(self, slot):

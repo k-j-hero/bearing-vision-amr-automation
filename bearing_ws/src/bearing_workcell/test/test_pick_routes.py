@@ -193,6 +193,39 @@ def test_loaded_transfer_and_descent_respect_interpolated_limits(monkeypatch):
             change([*end[:-1], h['open_rad']])
 
 
+def test_clear_park_rechecks_actual_joints_before_accepting_retraction(monkeypatch):
+    from bearing_workcell import route_action as route
+    from time import monotonic
+    trial = route.RouteTrial.__new__(route.RouteTrial)
+    pose = route.park_pose('clear')
+    trial.park_rad = pose
+    trial.arm = SimpleNamespace(estop=False, interrupted=False, deadline=float('inf'),
+                                condition=Condition(), position=pose, received=monotonic())
+    trial.view_check = Mock()
+    trial.require_retracted()
+    trial.view_check.assert_called_once_with(pose)
+    trial.arm.received = 0.
+    with pytest.raises(TimeoutError):
+        trial.require_retracted()
+    trial.arm.received = monotonic()
+    trial.arm.interrupted = True
+    with pytest.raises(RuntimeError, match='stop'):
+        trial.require_retracted()
+    trial.arm.interrupted = False
+    trial.view_check.side_effect = RuntimeError('blocked camera')
+    with pytest.raises(RuntimeError, match='blocked camera'):
+        trial.require_retracted()
+    trial.view_check.side_effect = lambda _: setattr(trial.arm, 'position', BENCH['park_rad'])
+    with pytest.raises(RuntimeError, match='not clear'):
+        trial.require_retracted()
+    trial.arm.position = pose
+    trial.view_check.side_effect = lambda _: setattr(trial.arm, 'received', 0.)
+    with pytest.raises(TimeoutError):
+        trial.require_retracted()
+    with pytest.raises(ValueError, match='Unknown'):
+        route.park_pose('other')
+
+
 def test_compact_park_requires_verified_empty_simulator(monkeypatch):
     from bearing_workcell import route_action as route
     from bearing_workcell.trial import Trial

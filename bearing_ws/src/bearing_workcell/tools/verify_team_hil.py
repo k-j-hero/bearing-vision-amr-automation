@@ -27,7 +27,7 @@ from bearing_workcell.trial import TABLE
 from audit_team_hil import central
 from team_test_operator import team_controller
 from verify_mixed_hil import clear_fixture, inspect_stop, order_inputs, retention_mm
-from verify_pick_routes import spawn_part
+from verify_pick_routes import park_options, require_clear_view, spawn_part
 
 
 def events(folder):
@@ -155,7 +155,7 @@ def cycle(trial, actions, operator, meshes, loaded, report, batch, spec, run_id,
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--jetson-plan-socket', type=Path, required=True)
-    parser.add_argument('--compact-park', action='store_true', help='Use the fixed-tray return pose')
+    park_options(parser)
     parser.add_argument('--mock-logistics', action='store_true',
                         help='After both fixed trays, test private local mock batch actions only')
     args = parser.parse_args()
@@ -174,7 +174,9 @@ def main():
             trial.guard()
             if any(PIECE.fullmatch(n) for n in trial.call(GetModelList, GetModelList.Request()).model_names):
                 raise RuntimeError('Start with a fresh, empty test cell')
-            if args.compact_park:
+            if args.clear_park:
+                trial.prepare_compact_park(view_check=require_clear_view)
+            elif args.compact_park:
                 trial.prepare_compact_park()
             loaded = {}
             with JetsonPlanner(args.jetson_plan_socket) as trial.planner, \

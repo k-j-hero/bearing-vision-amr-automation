@@ -21,7 +21,7 @@ from bearing_workcell.hil_plan import urdf_digest, verify_solution
 from bearing_workcell.inspection import (INSPECT_TARGET_MS, confirm_weak_surface,
                                          inspect, optical_retry, recapture_block)
 from bearing_workcell.pick_action import PICK_PHASES
-from bearing_workcell.route_action import compact_park, destination
+from bearing_workcell.route_action import destination, park_pose
 from bearing_workcell.settings import BENCH, CFG, OFFSETS, resolution
 
 
@@ -162,8 +162,11 @@ def recorded_park(trial):
     if not path.exists():
         return BENCH['park_rad']
     data = json.loads(path.read_text())
-    pose = compact_park()
-    check(data['profile'] == 'compact' and data['park_rad'] == pose
+    pose = park_pose(data['profile'])
+    if data['profile'] == 'clear':
+        from check_route_park import frustum
+        check(frustum(pose)['passed'], 'Invalid simulated field of view')
+    check(data['park_rad'] == pose
           and np.shape(data['initial_rad']) == (len(pose),)
           and np.allclose(data['initial_rad'], pose, atol=BENCH['joint_tolerance_rad'], rtol=0),
           'Unverified fixed-tray park pose')

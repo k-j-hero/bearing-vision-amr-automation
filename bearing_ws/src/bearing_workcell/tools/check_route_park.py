@@ -3,16 +3,33 @@ import argparse
 from functools import lru_cache
 import json
 from math import tan
+from pathlib import Path
 from types import SimpleNamespace
+import xml.etree.ElementTree as ET
 
 import cv2
 import numpy as np
 
 from audit_trial import check
+from bearing_workcell.calibration import marker_corners
+from bearing_workcell.fixture import world
 from bearing_workcell.kinematics import _rotation, forward
 from bearing_workcell.overhead import project
 from bearing_workcell.settings import ARM, BENCH, OFFSETS, SHARE, VISION, model, resolution
 from bearing_workcell.tray import T, TrayProfile
+
+
+DISTAL = ('wrist_link', 'gripper_link', 'moving_jaw_so101_v1_link')
+
+
+def check_park_frame(bgr, camera, previous_stamp):
+    """Require a new native frame with the configured worktable marker."""
+    width, height = resolution(False)
+    check(camera['stamp_ns'] > previous_stamp, 'Stale park image')
+    check(camera['frame_id'] == 'camera_d435i_optical_frame'
+          and (camera['width'], camera['height']) == (width, height)
+          and bgr.shape == (height, width, 3), 'Wrong park camera or resolution')
+    marker_corners(bgr)  # Raises CalibrationError on absent or ambiguous markers.
 
 
 def transform(xyz, rpy):
@@ -126,12 +143,97 @@ def compare(candidate):
                 passed=True)
 
 
+def raster_gap(pixels, size):
+    """Signed separating-axis gap between a projected link and the full raster.
+
+    Pixel centres span [0, width-1]. Include the outer half pixel on each edge.
+    A link crossing even one edge cannot pass just because its vertices are outside.
+    """
+    size = np.asarray(size, dtype=float)
+    points = np.asarray(pixels, dtype=float) - (size-1)/2
+    # OpenCV finds potential axes in float32. Recheck the strongest axis using
+    # every original float64 point so rounding cannot hide a protruding tip.
+    indices = cv2.convexHull(points.astype(np.float32), returnPoints=False).ravel()
+    hull = points[indices]
+    edges = np.roll(hull, -1, axis=0) - hull
+    normals = edges[:, ::-1]*[1, -1]
+    lengths = np.linalg.norm(normals, axis=1)
+    check(len(hull) >= 3 and np.all(lengths > 0), 'Degenerate projected link')
+    axes = np.vstack((np.eye(2), normals/lengths[:, None]))
+    span = hull @ axes.T
+    radius = np.abs(axes) @ (size/2)
+    best = np.argmax(np.maximum(span.min(0), -span.max(0))-radius)
+    full = np.einsum('ij,j->i', points, axes[best])
+    return float(max(full.min(), -full.max())-radius[best])
+
+
+@lru_cache(maxsize=1)
+def ng_plate():
+    """Read the entire reject plate footprint from the same fixed fixture SDF."""
+    text = world(False, Path.cwd(), '608ZZ', suction=False, route_fixture=True, route_feed=True)
+    ng = ET.fromstring(text).find("world/model[@name='test_cell']/link/visual[@name='ng']")
+    xyz = np.fromstring(ng.findtext('pose'), sep=' ')
+    width, length, height = np.fromstring(ng.findtext('geometry/box/size'), sep=' ')
+    check(not xyz[3:].any(), 'Unexpected NG plate orientation')
+    return (xyz[0], xyz[1], xyz[2]+height/2-OFFSETS['table_height_abs']), (width, length)
+
+
+def frustum(angles, *, camera_delta_m=(0., 0., 0.)):
+    """Screen all visual meshes against the nominal native RGB field of view.
+
+    Camera offsets are tabletop translations only. The fixed base and proximal
+    links remain in the scene; score the wrist and both jaws separately.
+    """
+    delta = np.asarray(camera_delta_m, dtype=float)
+    check(delta.shape == (3,) and np.isfinite(delta).all(), 'Expected a finite camera offset')
+    size = np.asarray(resolution(False))
+    w, h = size.tolist()
+    f = w/(2*tan(BENCH['camera_hfov_rad']/2))
+    info = SimpleNamespace(width=w, height=h, k=[f, 0., 0., 0., f])
+    camera = np.asarray(OFFSETS['camera_d435i']) + delta
+    tcp, links = pose(angles)
+    margins, visible, hulls = {}, [], []
+    for name, xyz in links.items():
+        check(np.isfinite(xyz).all() and np.all(xyz[:, 2] < camera[2]), 'Invalid projected mesh')
+        uv = project((xyz-delta).T, info).T
+        margins[name] = raster_gap(uv, size)
+        if np.any(((uv >= -.5) & (uv <= size-.5)).all(axis=1)):
+            visible.append(name)
+        rays = (xyz[:, :2]-camera[:2])/(camera[2]-xyz[:, 2:3])
+        hulls.append(cv2.convexHull(rays.astype(np.float32)).reshape(-1, 2))
+    targets = [(key, centre, (side, side)) for key, centre, side in regions()]
+    targets.append(('ng_zone', *ng_plate()))
+    frames, gaps = {}, {}
+    for key, centre, sides in targets:
+        margin = frame_margin(np.asarray(centre)-delta, *sides)
+        frames[key] = min(frames.get(key, float('inf')), margin)
+        # Express each viewing cone on the target's plane, then scale both
+        # axes by the rectangular footprint to reuse the square SAT check.
+        gap = min(separation(hull*(camera[2]-centre[2])/sides,
+                             (centre[:2]-camera[:2])/sides, 1.) for hull in hulls)
+        gaps[key] = min(gaps.get(key, float('inf')), gap)
+    minimum = min(margins[name] for name in DISTAL)
+    targets_clear = min(*gaps.values(), *frames.values()) > 0
+    return dict(distal_clear=minimum > 0, min_distal_px=minimum, link_margins_px=margins,
+                whole_arm_clear=min(margins.values()) > 0, links_with_vertices_in_frame=visible,
+                resolution_px=[w, h], camera_delta_m=delta.tolist(), target_frame_px=frames,
+                targets_clear=targets_clear, tcp_mm=(tcp*1000).tolist(),
+                passed=minimum > 0 and targets_clear)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--candidate', type=float, nargs=len(ARM), required=True)
+    parser.add_argument('--frustum', action='store_true', help='Require entire wrist and jaws outside the RGB raster')
+    parser.add_argument('--camera-delta-m', type=float, nargs=3, metavar=('DX', 'DY', 'DZ'))
     args = parser.parse_args()
+    if args.camera_delta_m is not None and not args.frustum:
+        parser.error('--camera-delta-m requires --frustum')
     try:
         result = compare(args.candidate)
+        if args.frustum:
+            result['frustum'] = frustum(args.candidate, camera_delta_m=args.camera_delta_m or (0., 0., 0.))
+            result['passed'] = result['frustum']['passed']
     except ValueError as exc:
         result = dict(passed=False, reason=str(exc))
     print(json.dumps(result, indent=2, allow_nan=False))
