@@ -111,6 +111,23 @@ class BatchTransferFSM:
         self._accumulated_recovery_ms: int = 0
         self._unload_confirmed = threading.Event()
         self._recovery_confirmed = threading.Event()
+        self._abort_event = threading.Event()
+
+    def abort(self, reason: str = "BATCH_ABORTED") -> None:
+        """Unblock any waiting recovery/manual-unload thread on E-Stop or node shutdown."""
+        self._abort_event.set()
+        self._unload_confirmed.set()
+        self._recovery_confirmed.set()
+        self._logger.log_event(
+            state=self.state.value,
+            event="BATCH_ABORT",
+            step_ms=0,
+            fail_code="COM_TIMEOUT",
+            meta={"reason": reason, "slot": self.active_slot},
+        )
+
+    def reset_abort(self) -> None:
+        self._abort_event.clear()
 
     def confirm_unload(self, note: str = "") -> bool:
         """Called by /cell/operator_cmd CONFIRM_UNLOAD in manual dropoff_mode."""
@@ -160,8 +177,10 @@ class BatchTransferFSM:
         self._recovery_confirmed.clear()
         self._enter_state(error_state, f"FAULT_{error_state.value}", step_ms=step_ms, fail_code=code, meta=meta)
 
-        # Wait for operator CONFIRM_RECOVERY
+        # Wait for operator CONFIRM_RECOVERY or abort
         self._recovery_confirmed.wait()
+        if self._abort_event.is_set():
+            return
         self._enter_state(recovering_state, f"RECOVER_START_{recovering_state.value}", step_ms=0, fail_code=code, meta=meta)
         recovery_ms = max(0, int(round((self._monotonic() - self._error_started_at) * 1000.0)))
         self._accumulated_recovery_ms += recovery_ms
@@ -187,6 +206,8 @@ class BatchTransferFSM:
 
         # 1. Dock at handover station for LOAD_TO_AMR
         while self.state == BatchState.TRAY_FULL:
+            if self._abort_event.is_set():
+                return False
             dock_res = self._gateway.precision_dock("HANDOVER_LOAD")
             if not dock_res.success:
                 self._handle_fault(
@@ -232,24 +253,44 @@ class BatchTransferFSM:
             self._slots.mark_loaded_on_amr(slot_name)
             self._enter_state(BatchState.TRAY_LOADED, "TRAY_LOADED_ON_AMR", step_ms=load_res.step_ms, meta={"slot": slot_name})
 
-        # 3. Navigate to drop_off, unload, and navigate back to handover_pre_dock
-        nav_out = self._gateway.navigate_to("drop_off")
-        self._enter_state(
-            BatchState.MOVING_NEXT,
-            "MOVING_TO_DROPOFF",
-            step_ms=nav_out.step_ms,
-            fail_code=nav_out.fail_code if not nav_out.success else "NONE",
-            meta={"slot": slot_name, "dropoff_mode": self.dropoff_mode},
-        )
+        # 3. Navigate to drop_off (retry on fault via LOAD_ERROR -> TRAY_LOADED), unload, then return
+        while self.state == BatchState.TRAY_LOADED:
+            if self._abort_event.is_set():
+                return False
+            nav_out = self._gateway.navigate_to("drop_off")
+            if not nav_out.success:
+                self._handle_fault(
+                    BatchState.LOAD_ERROR,
+                    BatchState.RECOVERING_LOAD,
+                    BatchState.TRAY_LOADED,
+                    nav_out.fail_code,
+                    nav_out.step_ms,
+                    {"phase": "NAV_DROPOFF", "slot": slot_name},
+                )
+                continue
+            self._enter_state(
+                BatchState.MOVING_NEXT,
+                "MOVING_TO_DROPOFF",
+                step_ms=nav_out.step_ms,
+                fail_code="NONE",
+                meta={"slot": slot_name, "dropoff_mode": self.dropoff_mode},
+            )
+
+        if self._abort_event.is_set():
+            return False
 
         if self.dropoff_mode == "timer":
             if self.dropoff_dwell_ms > 0:
                 self._sleep(self.dropoff_dwell_ms / 1000.0)
         else:
             self._unload_confirmed.wait()
+            if self._abort_event.is_set():
+                return False
 
         # 4. Return to handover_pre_dock & precision dock (RETURN_DOCK_ERROR -> MOVING_NEXT)
         while self.state == BatchState.MOVING_NEXT:
+            if self._abort_event.is_set():
+                return False
             nav_back = self._gateway.navigate_to("handover_pre_dock")
             if not nav_back.success:
                 self._handle_fault(
@@ -286,6 +327,8 @@ class BatchTransferFSM:
 
         # 5. Dobot RETURN_TO_SLOT under CorridorMutex (RETURN_HANDOVER_ERROR -> RETURN_DOCKED)
         while self.state == BatchState.RETURN_DOCKED:
+            if self._abort_event.is_set():
+                return False
             with self._corridor.acquire("DOBOT", slot_name, timeout_s=self._corridor_timeout_s):
                 ret_res = self._gateway.handover_tray("RETURN_TO_SLOT", slot_name)
 

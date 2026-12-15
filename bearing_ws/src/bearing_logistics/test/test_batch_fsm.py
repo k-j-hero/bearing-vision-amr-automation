@@ -175,3 +175,44 @@ def test_batch_fsm_three_way_recovery_and_manual_unload(tmp_path: Path) -> None:
     assert done.wait(timeout=3.0)
     assert fsm.state == BatchState.WAIT_TRAY
     assert sm.get_slot_state("SLOT_A") == SlotState.READY_EMPTY
+
+
+def test_batch_fsm_nav_out_retry_and_abort_unblocks(tmp_path: Path) -> None:
+    clock = FakeClock()
+    sm = _make_full_slot_manager("SLOT_A")
+    corridor = CorridorMutex()
+    logger = EdgeLogger(tmp_path / "logs" / "dev", run_id="r_batch_abort", mode="mock", now_fn=_fixed_now)
+    gw = ScriptedBatchGateway(
+        dock_results=[DockResult(True, 2.0, 0.5, 0, 150, "NONE")],
+        handover_results=[HandoverResult(True, 300, "NONE")],
+        nav_results=[
+            NavResult(False, 400, "COM_TIMEOUT"),  # nav_out fails -> LOAD_ERROR -> TRAY_LOADED
+            NavResult(True, 450, "NONE"),          # retry nav_out succeeds -> MOVING_NEXT (manual wait)
+        ],
+    )
+    fsm = BatchTransferFSM(
+        sm, corridor, logger, gw,
+        dropoff_mode="manual",
+        monotonic_fn=clock, sleep_fn=clock.sleep,
+    )
+
+    results = []
+    done = threading.Event()
+
+    def _runner() -> None:
+        results.append(fsm.run_single_batch())
+        done.set()
+
+    t = threading.Thread(target=_runner, daemon=True)
+    t.start()
+
+    while fsm.state != BatchState.LOAD_ERROR:
+        threading.Event().wait(0.005)
+    assert fsm.confirm_recovery("obstacle cleared")
+
+    while fsm.state != BatchState.MOVING_NEXT:
+        threading.Event().wait(0.005)
+    fsm.abort("E-Stop during manual unload")
+
+    assert done.wait(timeout=2.0)
+    assert results == [False]

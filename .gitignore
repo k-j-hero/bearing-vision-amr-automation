@@ -81,5 +81,6 @@ Desktop.ini
 .idea/
 .gemini/
 .codex/
+study_notes/
 *.tmp
 *.bak

@@ -21,6 +21,8 @@ ament_python_install_package(bearing_logistics_py)
 install(PROGRAMS
   scripts/orchestrator_node.py
   scripts/twist_mux_node.py
+  scripts/dobot_handover_node.py
+  scripts/precision_dock_node.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
