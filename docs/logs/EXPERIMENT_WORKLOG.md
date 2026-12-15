@@ -126,3 +126,22 @@
 - **관련 증빙**: 브랜치 `feat/b-day1-core`, `bearing_ws/src/bearing_logistics/test/`, `bearing_ws/src/bearing_description/meshes/`
 
 
+
+### [2026-12-15] [담당: 강주호(B)] Gate 2 파트 B ROS 2 액션 노드 통합, Mock E2E 및 Gazebo Classic 11 ArUco 정밀 도킹 폐루프 검증
+- **태그 / 환경**: `Phase=Gate 2 Part B 완료 (branch: feat/b-day2-core)`
+- **대상 영역**: `bearing_ws/src/bearing_logistics/`, `bearing_ws/src/bearing_description/`(`models/`, `worlds/`, `CMakeLists.txt`), `docs/images/`, `.gitignore` *(파트 A `bearing_workcell/` 및 `bearing_interfaces/` 미수정)*
+- **현상 / 문제 (근거)**:
+  1. 2일차 순수 Python 코어를 ROS 2 Action/Node에 연결한 뒤 실제 Gazebo Classic 11 Waffle Pi(`640×480`, `0.007` 가우시안 노이즈) 환경에서 테스트한 결과, ① OpenCV 기본 `CORNER_REFINE_NONE`에서 각도 오차 `3.36°` 발생, ② `compressed_image_transport` 미설치 환경에서 `/camera/image_raw/compressed` 발행 `0건`, ③ 직진 접근 + `50ms` 3회 재시도 도킹 제어기가 `dx=318mm, dy=-85mm` 초기 오차에서 `144.70mm / 4.55°`(`DOCK_TOL_EXCEED`)로 실패, ④ `1.0m` 원거리에서 단일 미검출 프레임에 즉시 중단되는 현상 확인.
+  2. 4노드 Mock E2E 중 E-Stop 주입 시 `BatchTransferFSM`의 `MOVING_NEXT` 대기/재주행 예외 처리 보강 필요 확인.
+- **조치 / 변경 내용 (이유)**:
+  - `dobot_handover_node.py`(`HandoverTray.action` · E-Stop 시 파지 유지 및 해제 시 알람만 해제), `precision_dock_node.py`(`PrecisionDock.action`), `orchestrator_node.py`(`Ros2BatchGateway` · 병렬 `_batch_loop` 연결) 및 `batch_fsm.py`(`abort()`, `nav_out` 재시도) 구현
+  - `aruco_pose_core.py`(`CORNER_REFINE_SUBPIX` 활성화 + `target_dx_m` 차감) 및 `aruco_dock_detector_node.py`(압축/원본 `Image` 자동 분기 구독) 구현
+  - `precision_dock_core.py`를 **Stanley 중앙선 곡선 추종 + EMA 노이즈 평활화 + Slew-rate 제한 + 연속 3프레임(`80%` 허용치) 진입 확인 + 후진 재정렬 + 일시 깜빡임(`1.0s`) 허용** 알고리즘으로 고도화
+  - `bearing_description/`에 Gazebo 테스트용 `aruco_dock_marker`(ID 10, `80×80mm`, `Z=110mm`), `docking_test.world` 및 `gazebo_dock_demo.launch.py` 구성
+- **결과 / 지표 변화**:
+  - **단위 테스트 & 빌드**: `bearing_logistics` `pytest` **23/23 통과**, `colcon build` 0에러 통과
+  - **4노드 Mock E2E**: 2-Slot 교대 적재(`handover_wait_ms` 계측) + `CYCLE`/`BATCH` 동시 로깅 + `ESTOP → CLEAR_ESTOP → CONFIRM_RECOVERY → START` 복구(`recovery_ms=37629`) 실측 확인
+  - **Gazebo Classic 11 폐루프 도킹 (Before → After)**:
+    - *Before*: `144.70mm / 4.55°` (`DOCK_TOL_EXCEED` 실패)
+    - *After (6개 초기 위치·각도 전수 통과)*: 기본(`0.70m, +4.6°`) **`8.39mm / 0.34°`**, Case A(`0.80m, -10.3°`) **`9.29mm / 1.08°`**, Case B(`0.85m, +12.6°`) **`8.19mm / 0.01°`**, Case C 엇각(`0.80m, +8.6°`) **`7.00mm / 1.76°`**, Case D(`1.00m, -9.2°`) **`6.53mm / 0.83°` (`retries=1` 후진 재정렬 작동)**, Case E(`1.15m, +10.3°`) **`7.26mm / 0.79°`**
+- **관련 증빙**: `bearing_ws/src/bearing_logistics/test/test_aruco_pose.py`, `test_precision_dock.py`, `bearing_ws/src/bearing_logistics/launch/gazebo_dock_demo.launch.py`
