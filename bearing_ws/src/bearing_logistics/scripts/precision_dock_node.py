@@ -73,11 +73,13 @@ class PrecisionDockNode(Node):
         super().__init__("tb3_precision_dock")
         self.declare_parameter("config_path", "")
         self.declare_parameter("mode", "")
+        self.declare_parameter("target_dx_m", 0.30)
 
         cfg_path = self.get_parameter("config_path").get_parameter_value().string_value
         cfg = load_config(cfg_path or None)
         mode_override = self.get_parameter("mode").get_parameter_value().string_value
         self._mode = mode_override or str(cfg["system"]["mode"])
+        self._target_dx_m = float(self.get_parameter("target_dx_m").get_parameter_value().double_value)
 
         self._dock_cfg = cfg.get("docking", {})
         self._tmo_cfg = cfg.get("timeouts_ms", {})
@@ -198,6 +200,8 @@ class PrecisionDockNode(Node):
             yaw_tol_deg=yaw_tol_deg,
             settle_ms=settle_ms,
             timeout_s=float(self._tmo_cfg.get("docking_action", 30000)) / 1000.0,
+            target_dx_m=self._target_dx_m,
+            align_timeout_s=7.0 if self._mode != "mock" else 0.5,
         )
         self._active_ctrl = ctrl
         if self._mode == "mock":

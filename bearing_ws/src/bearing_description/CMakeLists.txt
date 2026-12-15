@@ -6,7 +6,9 @@ find_package(ament_cmake REQUIRED)
 install(DIRECTORY
   config
   meshes
+  models
   urdf
+  worlds
   DESTINATION share/${PROJECT_NAME}
 )
 
