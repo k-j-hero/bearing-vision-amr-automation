@@ -324,3 +324,54 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
 - **현상·조치** · 임나경, `feat/a-init`. 검사 도구가 내부 시간 500 ms 이상을 표시해도 성공 종료할 수 있었다. 서비스 제공자와 타입을 확인하고 목표를 벗어나면 30건 기록을 보존한 채 실패 종료하도록 바꿨다. 로컬 ROS 모의 서비스에서 제공자 확인을 시험했다. 실물 Jetson 측정은 위 회차 자료를 사용했다.
 - **검증** · [개인 브랜치 시험](../../logs/dev/push-1214-yaOqSRa8/partA-test/results.log)에서 파트 A 614 → 616건, 파트 B 11건 통과. [파트 B 2일차 코드 포함 시험](../../logs/dev/push-1214-yaOqSRa8/joint-test/results.log)에서 파트 A 616건과 파트 B 19건이 통과했다. 팀원 파일 8개는 별도 시험용 복사본에서만 사용했다.
 - **남은 통합 문제** · 패키지 시험 외 [지연 응답 모의 시험](../../logs/dev/push-1214-yaOqSRa8/joint-src/logs/dev/stop/checks.json)은 직전 푸시 `ec59118`, 이번 변경, 팀원 코드 포함 조건 모두 정지 후 완료 16건, 추가 피킹 요청 8건이었다. 파트 B의 `CycleOrchestrator.run_one_cycle`에서 늦은 응답에 의한 상태 변경과 새 피킹 요청을 차단한 뒤 전체 공정 통합 전에 재시험해야 한다.
+
+## 2026-12-15 · 파트 A 실측 3규격과 트레이의 모의 재시험
+
+- **현상과 조치** · 임나경, `feat/a-init`, `sim/dev_test`. 608ZZ와 607ZZ 외경을 각각 22.0 → 21.9 mm, 19.0 → 18.9 mm로 바꾸고 606ZZ는 17.0 mm를 유지했다. 세 두께는 각각 0.1 mm 줄였다. 검출에서 그립 중심·상면·목적지까지 같은 치수를 쓴다. 17.9~20.4 mm를 양끝 포함 607ZZ로 분류한다.
+- **트레이** · 흡착형 벽 10 → 5.9 mm, 고정 모의 지그 벽 7 → 5.9 mm. 608ZZ의 한쪽 여유는 0.50 → 0.55 mm다. [출력 형상 검사](../../logs/dev/part-a-measured-1215-WbStJt4A/outputs.log)에서 6구와 시험편의 3MF·STL 일치 및 닫힘을 확인했다.
+- **노트북 재시험** · [파트 A pytest](../../logs/dev/part-a-measured-1215-WbStJt4A/results.log) 616 → 649건 통과. 새 Gazebo 720p 정지 장면 [20장](../../logs/dev/part-a-measured-1215-WbStJt4A/geometry.log)에서 실측 규격별 4장씩과 더미 4장, 빈 화면 4장을 구분했다. 같은 장면에 조명·가상 표식 등을 적용한 [132건](../../logs/dev/part-a-measured-1215-WbStJt4A/scene/mixed-results.json)은 기존 합성 모델에서 기대 결과와 일치했다. 촬영 종료 시 전용 gzserver가 응답하지 않아 해당 인스턴스만 종료했다.
+- **적용 한계** · [고정 지그 경로 비교](../../logs/dev/part-a-measured-1215-WbStJt4A/route-check.log)에서 기존 단순 이동 468건 중 간격 0 이하 216건, 현행 경로 0건, 최소 수직 간격 8.0431 mm. 부착한 베어링의 상승 후 이송만 계산했다. 두 경로 모두 이번 치수를 사용했다. 로봇 전체 충돌, 실제 불량 판별, 프린터 출력·흡착 및 이송은 미검증이다. 실물 Jetson 배포와 재시험도 별도다.
+
+## 2026-12-15 · 파트 A 팀 좌표와 개방형 트레이의 노트북 연속 시험
+
+- **현상과 조치** · 임나경, `feat/a-init`, `sim/dev_test`. 고정·이동 지그와 출력물, SO-101 목표 및 영상 확인을 32 × 32 mm로 통일했다. 기존 작업대·데크 198·218 mm, 공통 이동 높이 273 mm에서 각각 파지 210·230 mm, 접근·후퇴 250·270 mm로 바꿨다. 과거 기록은 저장된 설정으로 분리했다.
+- **코드 대조** · [파트 B 기본 좌표 비교](../../logs/dev/part-a-team-tray-1215-FczYXIWk/waypoints.log)는 `origin/feat/b-day2-core`의 `f2df97d` 모의 제어기에서 슬롯 A·B의 상차와 복귀, 총 24개 목표가 일치했다. 두봇 모의 역기구학 2,020개 표본이 관절 범위 안이다. [고정 지그](../../logs/dev/part-a-team-tray-1215-FczYXIWk/route.json)는 상승 후 이송하는 베어링과 고정 구조물만 계산했다. 현행 경로 468건에서 최소 수직 간격 8.0431 mm, 간격 0 이하 0건이다. 로봇 전체 충돌 검증은 별도다.
+- **연속 공정** · [Gazebo 회차](../../logs/dev/part-a-team-tray-1215-FczYXIWk/team-report.html)에서 `tray:=team trial_picks:=6`, `--local-geometry-only --action --dobot-hil`로 109.477초에 608ZZ 6개를 빈 슬롯 A에 적재한 뒤 고정 조인트로 모의 데크까지 이송했다. [저장 화면 6장](../../logs/dev/part-a-team-tray-1215-FczYXIWk/optical.json)에서 순차 적재와 빈 칸을 재확인했다. 슬롯 B와 복귀는 경로 대조만 했다. 실물 Jetson, 품질 판정, 실제 흡착과 TB3 주행은 이 회차에 포함하지 않았다.
+- **오차 해석** · [모의 좌표 재계산](../../logs/dev/part-a-team-tray-1215-FczYXIWk/trial_summary.json)에서 고정 목표 대비 최대 오차 0.662 mm였다. 움직이는 포켓의 중심을 기준으로 수평 오차는 집게 해제 직전 최대 0.191 mm, 퇴피 후 최대 0.533 mm였다. 설계상 한쪽 여유 0.55 mm에 가까워 출력 시험편으로 공차를 측정해야 한다. 데크에 놓인 트레이의 중심 오차는 0.158 mm다.
+- **회귀 검증** · [파트 A 빌드와 테스트](../../logs/dev/part-a-team-tray-1215-FczYXIWk/results.log)에서 pytest 649 → 657건 통과, 실패·건너뜀 0건. 12월 12일 지그의 저장 기록 12회와 안착 사진 72장도 대조했다. 실측값과 검출 설정이 다른 이전 Jetson 원본의 전체 재평가는 포함하지 않았다. [출력 형상 검사](../../logs/dev/part-a-team-tray-1215-FczYXIWk/print.log)에서 6구와 2구 도안의 STL·3MF 치수 일치와 닫힌 메시를 확인했다.
+
+## 2026-12-15 · 팀 좌표로 실물 Jetson 연속 공정 재시험
+
+- **환경과 변경** · 임나경, `feat/a-init`, 파트 A 독립 지그, `sim/dev_test`. 보드에 남은 36 × 58 mm 격자와 10 mm 깊이를 [DEC-035](DECISION_LOG.md)의 32 × 32 mm와 5.9 mm로 맞췄다. 보드에서 파트 A 소스를 먼저 백업하고 실행 파일과 설정 52개를 해시로 대조했다. 변경 40개 전송 후 작업 셀만 다시 빌드했다. [동기화 목록](../../logs/dev/part-a-team-hil-1215-rr9FphNO/sync.log) · [보드 빌드](../../logs/dev/part-a-team-hil-1215-rr9FphNO/board-build.log) · [보드 설치본 확인](../../logs/dev/part-a-team-hil-1215-rr9FphNO/installed.log)
+- **분담과 방법** · 노트북의 Gazebo가 1280 × 720 PNG와 CameraInfo를 보내고 Jetson Orin Nano가 검증된 과거 모의 이미지로 예열 후 `/cell/inspect`에서 OpenCV와 모의 표식 YOLO를 실행했다. `/cell/pick_place` 액션과 9개 관절 경유점 계산, 팔 퇴피 후 사진 판독은 Jetson이 담당했다. 노트북은 SO-101 가상 관절을 구동하고 슬롯 A의 트레이를 가상 두봇으로 고정 데크에 옮겼다.
+- **결과** · [회차별 원본과 분석](../../bearing_ws/src/bearing_workcell/HIL_RETEST.md). 노트북 단독 109.477초 회차 이후 보드의 검사·액션·재확인을 포함한 두 회차는 122.612초와 122.705초였다. 수행 항목이 달라 단순 시간 차를 USB 지연으로 해석하지 않는다. 보드의 검사와 안착 사진 총 24장, 액션 식별자 12건과 경유점 108개를 대조했다. 모의 608ZZ 양품 12/12개 적재, 검사 평균 203.3 ms, 최대 232 ms다. 모의 영상 외경은 22.059~22.142 mm로 기준 21.9 mm보다 컸다.
+- **추가 관측** · 둘째 회차에서 [데크 오차](../../logs/dev/part-a-team-hil-1215-rr9FphNO/batch-64pzybdc/settling.json)는 인계 직후 0.263 mm에서 약 45초와 62초 뒤 4.242 mm로 증가했다. 모의 인계 직후의 2 mm 기준을 계속 만족하지 못한다. 트레이 원점과 각 포켓을 분리해 측정했다. 다음 검증은 빈 트레이와 만재 트레이의 시간별 위치 비교다.
+- **한계** · 둘째 회차의 보조 기록 프로세스가 중단돼 USB 카운터는 첫 회차만 확보했다. 공정은 두 회차 모두 완료됐고 실물 보드의 검사·계획·안착 기록은 회수해 교차 검증했다. 실물 카메라와 로봇, 흡착, 실제 불량 판별, 파트 B와 TB3 주행은 미검증이다. [두 회차 비교 화면](../../logs/dev/part-a-team-hil-1215-rr9FphNO/team-jetson-two-batches.html)
+
+## 2026-12-15 · 트레이 이탈 원인 분리와 외경 개선 후 Jetson 재시험
+
+- **현상과 조건** · 임나경, `feat/a-init`, 파트 A `sim/dev_test`. 이전 배치의 중심 오차 4.242 mm와 모의 608ZZ 외경 과대 측정을 [DEC-036](DECISION_LOG.md)에 따라 조사했다. [방법과 재현 명령](../../bearing_ws/src/bearing_workcell/HIL_RETEST.md) · [그래프와 검사 사진](../../logs/dev/part-a-drift-1215-z7m4WbEo/report.html)
+- **데크 대조** · 한 배치에서 가져온 초기 자세 3개로 [6조건 × 60초](../../logs/dev/part-a-drift-1215-z7m4WbEo/ablation.json)를 비교했다. 빈 트레이와 동일 질량 고정은 2 mm 이내였다. 베어링 6개 자유 접촉에서 최대 중심 오차는 기존 평판 5.438 → 가이드만 추가 1.754 → 가이드와 바닥 접촉 조정 0.388 mm였다. 바닥만 조정해도 0.388 mm였다. [300초 추가 모의 시험 3회](../../logs/dev/part-a-drift-1215-z7m4WbEo/endurance.json)는 중심 최대 0.389 mm였다. 포켓 내 수평 거리는 최대 0.576 mm로 설계 여유 0.55 mm를 넘었다. 포켓 벽은 단순화한 형상이며 출력 공차 시험이 남았다.
+- **외경 비교** · [이전 보드 원본 12장 재생](../../logs/dev/vision-diameter-1215-fPRPU1Lu/comparison.json)에서 평균 절대오차 0.2034 → 0.0467 mm. 별도 정지 영상까지 28장 모두 피킹 좌표·규격·분류용 영상이 동일했다. [혼합 시나리오](../../logs/dev/vision-diameter-1215-fPRPU1Lu/mixed-results.json) 132/132건 일치. [합성 경계 시험](../../logs/dev/part-a-drift-1215-z7m4WbEo/boundaries.json)은 경계에서 0.05 mm 떨어진 72건 중 11건을 잘못 분류했다. 실물에서는 위치·조명별 기준물 검사가 필요하다.
+- **보드 연동** · 백업 후 3개 파일 전송, 52개 해시 대조와 작업 셀 재빌드를 마쳤다. 실물 Jetson 검사·피킹 계획·안착 판독, 노트북 Gazebo 적재와 모의 인계까지 [6/6개 통과](../../logs/dev/part-a-drift-1215-z7m4WbEo/batch-8vd6werm/audit.json), 122.807초. [새 영상 6장](../../logs/dev/part-a-drift-1215-z7m4WbEo/batch-8vd6werm/od-and-hold.json)의 평균 절대오차 0.2025 → 0.0385 mm. 인계 확인 후 60초간 중심 오차 최대 0.00364 mm, 744회 관측. [간격 검사](../../logs/dev/part-a-drift-1215-z7m4WbEo/batch-8vd6werm/hold-coverage.json)와 [작업 셀 pytest 685건](../../logs/dev/part-a-drift-1215-z7m4WbEo/results.log) 통과. 실제 카메라, 로봇과 흡착, 운반차 주행 및 실물 불량 분류는 미검증이다.
+
+## 2026-12-15 · 파트 A와 중앙 제어기 호환성 재검토
+
+- **대상과 절차** · 임나경, `feat/a-init`, `dev_test`. 원격 main `9e49d8e` 기준 푸시본 `b729df8`, 현재 파트 A 후보, B 2일차 `f2df97d` 8개 파일을 추가한 별도 사본에서 ROS 패키지 4개씩 빌드했다. pytest는 각각 A 616·685·685건, B 11·11·19건 통과했다. [검토 보고서와 기능별 근거](../../logs/dev/part-a-review-1215-B1eS02hd/review.md)
+- **정상과 재시작 비교** · [노트북 내부 모의 Modbus](../../logs/dev/part-a-review-1215-B1eS02hd/feed.json)에서 B 클라이언트의 공급 100회 모두 순번이 1씩 증가하고 IDLE로 돌아왔다. 검사 전 DONE이 남은 [레지스터 재시작 비교](../../logs/dev/part-a-review-1215-B1eS02hd/contracts.json)에서는 A 시험기 순번이 1을 유지하고 B 클라이언트는 2로 증가했다. 미검사품 확인 절차가 필요하다. 기존 개발용 중앙 기록 8,122건은 B 수집기 형식 변환을 통과했다.
+- **오류 주입** · [모의 재현 결과](../../logs/dev/part-a-review-1215-B1eS02hd/cross-checks.json)에서 세 사본 모두 비상정지 후 지연 응답 0/16건 통과, 추가 피킹 요청 8건, 완료 처리 16건, 만재 이벤트 4건이었다. B 2일차 운반 실패가 BATCH 성공으로 끝나는 경로와 적재 중 주문 규격 혼합을 확인했다. A 고정판에서는 608ZZ 퇴피 후 수평 오차 1 mm와 높이 오차 2.5 mm를 따로 넣었을 때 모두 성공 처리됐다. 포켓 진입과 착좌 기준을 분리해 재검증한다.
+- **범위** · 노트북의 모의 오류 주입과 과거 기록 대조다. 실물 장비와 전체 물류 연동은 실행하지 않았다. 중앙 제어·배치·공동 모델 수정과 정지 후 복구 검증, 공식 `baseline_sim` 확보가 남았다.
+
+## 2026-12-15 · 안착 판정, 연속 배출과 빈 작업 셀 복구
+
+- **확인과 조치** · 임나경, `feat/a-init`. [고정 지그 13경로](../../logs/dev/part-a-gate2-1215-UH5QH96p/routes-second/trial.log)를 다시 실행했다. 608ZZ 가로 1 mm와 높이 2.5 mm 오류가 성공으로 처리되던 현상을 포켓 기준 해제·안착 검증으로 차단했다. 목적지에서 12 mm 떨어진 기존 부품과의 겹침도 구동 전에 거부한다.
+- **배출과 복구** · [배출판 시험](../../logs/dev/part-a-gate2-1215-UH5QH96p/rejects-final/trial.log)에서 세 부품을 남겨 두고 네 번째 요청을 차단했다. 실제 이동 명령 0건, 유지 명령 1건. 모의 접근 중 정지·취소 후 관절 안정까지 81.1 ms와 80.0 ms였다. 빈 셀에서 [팀 제어기 복구](../../logs/dev/part-a-gate2-1215-UH5QH96p/idle.log) 후 새 지그·정지 상태를 확인했다. 작업 중단 배치의 재개는 검증되지 않았다.
+- **기구** · [팀 손잡이 시험편](../../bearing_ws/src/bearing_workcell/TEAM_TRAY.md)에서 42 mm 이송 후보 36경로 중 4건이 손잡이 영역과 겹쳤고, 48 mm 후보는 0건이었다. 집게 개방 후보 0.120→0.105 rad에서 이웃 영역과의 최소 여유가 −0.662→+0.491 mm가 됐다. 기구 계산 결과이며 구동값은 유지했다.
+
+## 2026-12-15 · 외경 경계와 소형 베어링 오판, 실물 Jetson 재시험
+
+- **외경 보류** · 원통·타원 측정의 개발용 경계 보류와 복합 초점 오류 재확인을 적용했다. 합성 경계 504건에서 오분류 53→0, 확정 235건과 보류 269건. 세 실측 규격 모의 입력 27건은 모두 확정했다. [실험 조건과 해석](../../bearing_ws/src/bearing_workcell/GATE2_RETEST.md).
+- **실패와 수정** · 최초 연속 시험의 14번째 정상 606ZZ가 NG로 처리됐다. 표면 검출기의 작은 링 입력을 정규화해 동일 원본을 재추론했고 기존 정적 변형 132건과 얇은 표식 108건 모두 일치했다. 기존 60장 두 세트는 과거 재생 이력이 있어 회귀 자료로 분류했다.
+- **팀 제어기와 실물 Jetson** · [재시험 감사](../../logs/dev/part-a-gate2-1215-UH5QH96p/batch-wwbiphwq/audit.json)에서 중앙 제어기 18사이클, 2슬롯 12개 적재, 표식 NG 4개·규격 불일치 2개 배출, 마지막 상태 WAIT_AVAILABLE_SLOT. 최초 빈 벨트 포함 검사 19회의 중앙값 198 ms, 최대 250 ms. 모의 카메라와 모의 팔을 사용했다.
+- **독립 지그** · 회귀 작업과 동시 실행 중 이동 트레이 세 번째 피킹에서 COM_TIMEOUT이 발생했다. 동시 작업을 분리한 [별도 시험](../../logs/dev/part-a-gate2-1215-UH5QH96p/batch-8fec4o0j/audit.json)은 제한 완화 없이 6/6 적재 및 가상 인계를 마쳤다. 원인 단정은 보류한다. 포켓 상대 반경 최대 0.533 mm, [인계 후 60초](../../logs/dev/part-a-gate2-1215-UH5QH96p/batch-8fec4o0j/hold.json) 동안 데크 중심 편차 최대 0.004 mm. 실물 그리퍼·주행 데크에서는 재검증이 필요하다.
+- **통합 판정** · 원격 main `9e49d8e`, 개인 작업 기준 `b729df8`. [작업본](../../logs/dev/part-a-gate2-1215-UH5QH96p/verified-units-results) colcon 집계 799건과 팀원 `f2df97d` 8개 파일을 [별도 사본](../../logs/dev/part-a-gate2-1215-UH5QH96p/verified-combined-results)에 적용한 807건은 오류·실패·건너뜀 0건. [별도 모의 오류 주입](../../logs/dev/part-a-gate2-1215-UH5QH96p/cross-checks.json)에서는 두 사본 모두 정지 16건 중 16건 완료 처리, 추가 목표 8건, 만재 전이 4건이 확인됐다. 이동 실패 후 성공 기록과 주문 전환 시 규격 혼입도 재현됐다. 팀 담당자 수정 후 재검증 전까지 전체 물류 통합과 `baseline_sim`은 보류한다.
