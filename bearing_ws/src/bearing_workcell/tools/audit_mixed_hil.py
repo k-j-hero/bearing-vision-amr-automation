@@ -63,6 +63,15 @@ def read_capture(path, data, low, high, filename):
 
 def audit_focus(record, saved, computed, *, optical=False):
     """Check both exposures against replay, including missing diagnostic fields."""
+    if 'diameter_guard_m' in BENCH['inspection']:
+        for key in ('diameter_method', 'model_border_px', 'diameter_uncertain', 'before_diameter'):
+            check((key in saved) == (key in computed) and saved.get(key) == computed.get(key),
+                  'Size replay mismatch: '+key)
+        for key in ('measured_od_mm', 'cutoff_distance_mm', 'diameter_guard_mm'):
+            check((key in saved) == (key in computed)
+                  and (key not in saved or (type(saved[key]) in (int, float) and isfinite(saved[key])
+                                            and isclose(saved[key], computed[key], abs_tol=1e-5))),
+                  'Size replay mismatch: '+key)
     if 'focus_version' in record:
         check(type(record['focus_version']) is int and record['focus_version'] == 1,
               'Unknown focus diagnostics version')

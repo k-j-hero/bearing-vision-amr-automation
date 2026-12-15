@@ -24,6 +24,22 @@ def test_detect_repeated_model_inputs_across_scales(tool):
                                  ['b', 'retry_candidate', 'train', 'old.png']]
 
 
+def test_first_606_crop_matches_training_and_other_model_inputs(tool, monkeypatch):
+    from types import SimpleNamespace
+    pixels = np.arange(86*86*3, dtype=np.uint8).reshape(86, 86, 3)
+    ring = SimpleNamespace(part_type='606ZZ')
+    monkeypatch.setattr(tool, 'estimate', lambda frame, info: (ring, frame))
+    keys = tool.scene(pixels, None)
+    cropped = tool.model_pixels(pixels[10:-10, 10:-10])
+    assert cropped not in (keys['model'], keys['retry_candidate'])
+    rows = {'first': {'model': cropped}, 'second': keys}
+    result = tool.compare(rows, {'train': {cropped: 'old.png'}})
+    assert result['repeats'] == [['second', 'crop_candidate', 'first']]
+    assert ['second', 'crop_candidate', 'train', 'old.png'] in result['matches']
+    ring.part_type = '607ZZ'
+    assert 'crop_candidate' not in tool.scene(pixels, None)
+
+
 def test_history_excludes_entire_experiment_and_detects_reencoding(tmp_path, tool, monkeypatch):
     current = tmp_path/'current'
     current.mkdir()
@@ -67,6 +83,7 @@ def test_duplicate_file_also_indexes_retry_pixels(tmp_path, tool, stem):
     retry = tool.model_pixels(tool.scaled_surface('606ZZ', pixels)[0])
     assert not skipped and counts['saved_roi'] == 1
     assert index['scaled_roi'][retry] == stem+'.png'
+    assert index['cropped_roi'][tool.model_pixels(pixels[2:-2, 2:-2])] == stem+'.png'
     assert ['new', 'retry_candidate', 'scaled_roi', stem+'.png'] in tool.compare(
         {'new': {'retry_candidate': retry}}, index)['matches']
 

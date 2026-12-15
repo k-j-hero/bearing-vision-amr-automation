@@ -76,6 +76,23 @@ def test_colour_alone_cannot_override_diameter(monkeypatch, part, colour):
     classifier.classify.assert_called_once()
 
 
+@pytest.mark.parametrize('native,method,contrast,expected', [
+    (True, 'cylinder', 'OK', 'OK'), (True, 'cylinder', 'NG', 'NG'),
+    (True, 'ellipse', 'OK', 'OK'), (False, 'ellipse', 'OK', 'OK')])
+def test_small_ring_detector_scale_preserves_raw_surface(native, method, contrast, expected):
+    roi = np.arange(86*86*3, dtype=np.uint8).reshape(86, 86, 3)
+    before = roi.copy()
+    classifier = Mock(scores=[(0, .89)])
+    classifier.classify.return_value = 'OK'
+    trace = dict(surface_contrast=contrast, diameter_method=method)
+    assert classify_surface('606ZZ', roi, classifier, native, trace) == expected
+    classifier.classify.assert_called_once()
+    b = trace.get('model_border_px', 0)
+    assert b == (10 if native and method == 'cylinder' else 0)
+    np.testing.assert_array_equal(classifier.classify.call_args.args[0], before[b:86-b, b:86-b])
+    np.testing.assert_array_equal(roi, before)
+
+
 def test_mark_detected_on_unfiltered_image_prevents_false_ok(monkeypatch):
     classifier = Mock(scores=[(0, .83)])
     classifier.classify.return_value = 'OK'

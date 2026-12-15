@@ -71,6 +71,18 @@ def test_reduced_resolution_retains_legacy_measurement():
     assert trace['measured_od_mm'] == trace['ellipse_od_mm']
 
 
+@pytest.mark.parametrize('cutoff', [17.9, 20.4])
+@pytest.mark.parametrize('method,width', [('cylinder', .10), ('ellipse', .40)])
+@pytest.mark.parametrize('side', [-1, 1])
+def test_guard_is_inclusive_without_changing_catalogue(cutoff, method, width, side):
+    trace = dict(diameter_method=method, measured_od_mm=cutoff+width*side)
+    assert inspection.near_diameter_cutoff(trace)
+    assert trace['diameter_guard_mm'] == pytest.approx(width)
+    trace['measured_od_mm'] += .001*side
+    assert not inspection.near_diameter_cutoff(trace)
+    assert inspection.classify_outer_diameter(cutoff/1000) == '607ZZ'
+
+
 def test_fit_declines_flat_border_and_unrepresentative_shape():
     image, pose = render(21.9, 6.9, (.09, .135))
     contour = np.int32([[5, 5], [50, 5], [50, 35], [5, 35]]).reshape(-1, 1, 2)

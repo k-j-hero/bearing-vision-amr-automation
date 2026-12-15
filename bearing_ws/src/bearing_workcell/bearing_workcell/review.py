@@ -20,6 +20,8 @@ def advice(sample):
     if code == 'CAL_MARKER_MISS':
         return '마커 가림과 ID, 카메라 고정, 해상도 및 외부 보정 순으로 확인'
     if code == 'VIS_GLARE_FAIL':
+        if sample.get('hold_reason') == 'diameter_uncertain':
+            return '외경이 규격 경계에 가까움 · 피킹을 보류하고 외경 실측값, 마커 축척과 영상 초점을 확인'
         if sample.get('hold_reason') == 'geometry_uncertain':
             return '윤곽 불확실 · 벨트에 물체가 보이므로 추가 공급을 멈추고 가림과 외경을 확인'
         if sample.get('hold_reason') == 'pick_center_outside_tolerance':

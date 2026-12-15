@@ -1,7 +1,7 @@
 """Compare the rendered holdout against local history without reading its predictions.
 
-Hashes cover exact BGR pixels. Both possible YOLO scales are checked, even
-if no retry is needed. This does not detect visually similar scenes.
+Hashes cover exact BGR pixels. Check the raw ROI, possible unfiltered 606
+crop and blurred retry, even if unused. This does not detect similar scenes.
 """
 import argparse
 from collections import Counter, defaultdict
@@ -13,7 +13,7 @@ import re
 import cv2
 
 from bearing_workcell.evidence import dev_path, dump
-from bearing_workcell.inspection import P, estimate, scaled_surface
+from bearing_workcell.inspection import P, estimate, model_crop, scaled_surface
 from bearing_workcell.settings import BENCH
 from check_mixed_vision import load_source, stimulus, trials
 
@@ -33,6 +33,9 @@ def scene(image, info):
         keys['roi'] = digest(roi.tobytes())
         if result.part_type in BENCH['bearings']:
             keys['model'] = model_pixels(roi)
+            # Include both first-pass inputs across old and new detector versions.
+            if result.part_type == '606ZZ':
+                keys['crop_candidate'] = model_pixels(model_crop('606ZZ', roi)[0])
             keys['retry_candidate'] = model_pixels(scaled_surface(result.part_type, roi)[0])
     return keys
 
@@ -71,6 +74,8 @@ def history(root, exclude):
                 old['square_resized'].setdefault(model_pixels(image), name)
                 if new_roi:
                     counts['saved_roi'] += 1
+                    # Historical crops may have no part or preprocessing metadata.
+                    old['cropped_roi'].setdefault(model_pixels(model_crop('606ZZ', image)[0]), name)
                     for part in BENCH['bearings']:
                         old['scaled_roi'].setdefault(model_pixels(scaled_surface(part, image)[0]), name)
         # Identical PNGs in the board archive can also seed a later study.
@@ -101,7 +106,7 @@ def compare(samples, old):
     repeats, matches = [], []
     for name, keys in samples.items():
         for key, value in keys.items():
-            group = 'model' if key == 'retry_candidate' else key
+            group = 'model' if key in ('crop_candidate', 'retry_candidate') else key
             first = seen[group].setdefault(value, name)
             if first != name:
                 repeats.append([name, key, first])

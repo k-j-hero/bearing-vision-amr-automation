@@ -235,3 +235,42 @@ def test_sharp_pose_requires_a_second_valid_measurement(bench, monkeypatch):
     result, chosen, trace = worker.capture(camera, monotonic())
     assert chosen is pairs[0] and result.fail_code == 'VIS_GLARE_FAIL'
     assert trace['recapture_block'] == 'stop_mismatch'
+
+
+@pytest.mark.parametrize('second,method,verdict,block', [
+    (20.48, 'cylinder', 'OK', 'second_uncertain'),
+    (20.55, 'cylinder', 'OK', None),
+    (20.90, 'ellipse', 'OK', 'diameter_mismatch'),
+    (21.90, 'cylinder', 'OK', 'diameter_mismatch'),
+    (20.55, 'cylinder', 'NG', 'conflicting_mark'),
+])
+@pytest.mark.parametrize('blurred', [False, True])
+def test_size_boundary_needs_consistent_fresh_measurement(bench, monkeypatch, second, method,
+                                                          verdict, block, blurred):
+    worker, camera, pairs, state = bench
+    state.update(first=.15 if blurred else .6, rim=(.5, .5))
+    worker.classifier.classify.side_effect = [verdict, 'OK']
+    estimate = inspection.estimate
+
+    def measure(image, info, trace):
+        first = info.header.stamp.sec == 1
+        trace.update(measured_od_mm=20.45 if first else second,
+                     diameter_method='cylinder' if first else method)
+        return estimate(image, info, trace)
+
+    monkeypatch.setattr(inspection, 'estimate', measure)
+    result, chosen, trace = worker.capture(camera, monotonic())
+    assert camera.pair.call_count == 2
+    first = trace if block else trace['alternate']
+    assert first['hold_reason'] == ('focus_uncertain' if blurred else 'diameter_uncertain')
+    assert first['diameter_uncertain']
+    assert first['before_diameter'] == verdict
+    if block:
+        assert trace['recapture_block'] == block and chosen is pairs[0]
+        assert result.fail_code == 'VIS_GLARE_FAIL' and result.verdict == 'NONE'
+        assert (result.pick_x_m, result.pick_y_m, result.pick_z_m) == (0., 0., 0.)
+        if not blurred:
+            assert '외경' in advice(dict(trace, result=vars(result)))
+    else:
+        assert trace['recapture'] == 'confirmed' and chosen is pairs[1]
+        assert result.verdict == 'OK' and result.fail_code == 'NONE'

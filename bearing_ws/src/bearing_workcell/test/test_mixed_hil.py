@@ -51,6 +51,22 @@ def test_recapture_audit_requires_each_replayed_metric(master, key):
         audit_focus(record, original, trace, optical=True)
 
 
+@pytest.mark.parametrize('key', ['diameter_method', 'model_border_px', 'measured_od_mm',
+                                 'cutoff_distance_mm', 'diameter_guard_mm'])
+def test_replay_checks_detector_scale_and_od(master, key):
+    from audit_mixed_hil import audit_focus
+    source = dict(diameter_method='cylinder', model_border_px=10, measured_od_mm=17.02,
+                  cutoff_distance_mm=.88, diameter_guard_mm=.1)
+    saved = source.copy()
+    audit_focus(saved, saved, source)
+    del saved[key]
+    with pytest.raises(ValueError, match=key):
+        audit_focus(saved, saved, source)
+    saved[key] = 0
+    with pytest.raises(ValueError, match=key):
+        audit_focus(saved, saved, source)
+
+
 def test_single_frame_focus_audit_and_legacy_records(master):
     from audit_mixed_hil import audit_focus
     trace = dict(marker_focus=.7, rim_focus=.8)

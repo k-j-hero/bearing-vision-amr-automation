@@ -331,10 +331,14 @@ class SimulationModel:
         return 'NG' if accepted[0] == 1 else 'OK'
 
 
-def scaled_surface(part, roi):
+def model_crop(part, roi):
     scale = BENCH['bearings'][part][1] / BENCH['bearings']['608ZZ'][1]
     border = round((1 - scale) * roi.shape[0] / 2)
-    crop = roi[border:-border, border:-border] if border else roi
+    return (roi[border:-border, border:-border] if border else roi), border
+
+
+def scaled_surface(part, roi):
+    crop, border = model_crop(part, roi)
     return cv2.GaussianBlur(crop, (3, 3), 0.8), border
 
 
@@ -366,12 +370,23 @@ def same_stop(first, second):
     return bool(np.linalg.norm(delta) <= min(P['roi_m']/len(roi), BENCH['pick_tolerance_m']))
 
 
+def near_diameter_cutoff(trace):
+    """Keep the raw size, but defer decisions within the simulated fit error."""
+    if 'measured_od_mm' not in trace:
+        return False
+    distance = min(abs(trace['measured_od_mm'] - cutoff * 1000)
+                   for cutoff in P['diameter_607_range_m'])
+    guard = P['diameter_guard_m'][trace['diameter_method']] * 1000
+    trace.update(cutoff_distance_mm=distance, diameter_guard_mm=guard)
+    return not distance > guard + 1e-9
+
+
 def optical_retry(trace):
     """Only retry measured, native simulated rings inside a single service call."""
     # The focus measurement is emitted only for the native simulation profile.
     return (optical_profile('marker_focus' in trace) and trace.get('roi') is not None
             and trace.get('hold_reason') in
-            ('focus_uncertain', 'reflection_uncertain'))
+            ('focus_uncertain', 'reflection_uncertain', 'diameter_uncertain'))
 
 
 def common_pose_stop(first, second, original, info):
@@ -404,6 +419,16 @@ def recapture_block(first, second, candidate, original, info, new_image):
     """Return a diagnostic reason, or None if this second exposure is conclusive."""
     if candidate.fail_code != 'NONE' or candidate.verdict not in ('OK', 'NG'):
         return 'second_uncertain'
+    # A simultaneous focus, reflection or weak-score hold must not bypass OD checks.
+    if first.get('diameter_uncertain'):
+        if first['before_diameter'] != candidate.verdict:
+            return 'conflicting_mark'
+        if second.get('diameter_method') != first['diameter_method'] or 'measured_od_mm' not in second:
+            return 'diameter_mismatch'
+        # Both observations must be consistent with the same physical OD.
+        drift = abs(first['measured_od_mm'] - second['measured_od_mm'])
+        if not drift <= 2 * first['diameter_guard_mm']:
+            return 'diameter_mismatch'
     if not optical_retry(first):
         if candidate.verdict == second.get('surface_contrast') == 'OK' and same_stop(first, second):
             return None
@@ -421,7 +446,7 @@ def recapture_block(first, second, candidate, original, info, new_image):
         return 'contrast_disagrees'
     if first.get('before_focus') == 'NG' and candidate.verdict == 'OK':
         return 'conflicting_mark'
-    if first['hold_reason'] == 'focus_uncertain':
+    if first['hold_reason'] in ('focus_uncertain', 'diameter_uncertain'):
         part = '608ZZ' if candidate.part_type == 'DUMMY_608' else candidate.part_type
         radius = len(second['roi'])*BENCH['bearings'][part][1]/(2*P['roi_m'])
         error = focus_pair_error(original, new_image, second['ring_center_px'], radius)
@@ -436,7 +461,13 @@ def classify_surface(part, roi, classifier, native, trace):
         # The steel-only model was never trained on flat yellow plastic.
         trace.update(surface_method='sim_dummy_contrast', candidates=[])
         return trace['surface_contrast']
-    verdict = classifier.classify(roi)
+    # Match the 608 image scale using only the measured class. Keep the
+    # unfiltered original for all optical and contrast checks.
+    model_roi = roi
+    if (optical_profile(native) and part == '606ZZ'
+            and trace.get('diameter_method') == 'cylinder'):
+        model_roi, trace['model_border_px'] = model_crop(part, roi)
+    verdict = classifier.classify(model_roi)
     trace.update(surface_method='sim_yolo', candidates=classifier.scores)
     if not native or verdict == 'NG':
         return verdict
@@ -470,10 +501,15 @@ def inspect(bgr, info, classifier, trace=None):
         native = (info.width, info.height) == (VISION['image_width'], VISION['image_height'])
         proposed = classify_surface(result.part_type, roi, classifier, native, trace)
         result.verdict = guard_surface(result.part_type, roi, proposed, native, trace)
+        if optical_profile(native) and near_diameter_cutoff(trace):
+            trace.update(diameter_uncertain=True, before_diameter=result.verdict)
         if optical_profile(native) and (trace.get('marker_focus', 1.) < FOCUS_HOLD
                                         or trace.get('rim_focus', 1.) < RIM_HOLD):
             trace.update(hold_reason='focus_uncertain', before_focus=result.verdict,
                          focus_reason='marker' if trace.get('marker_focus', 1.) < FOCUS_HOLD else 'rim')
+            result.verdict = 'NONE'
+        elif trace.get('diameter_uncertain') and result.verdict in ('OK', 'NG'):
+            trace.update(hold_reason='diameter_uncertain')
             result.verdict = 'NONE'
         if result.verdict == 'NONE':
             trace.setdefault('hold_reason', 'surface_uncertain')

@@ -51,6 +51,8 @@ inspection:
   max_saturation: 45
   diameter_607_range_m: [0.0179, 0.0204]  # Inclusive at both ends.
   diameter_tolerance_m: 0.00095  # Reject implausible contours beyond the outermost sizes.
+  # Native sim/dev_test only. Bounds for a single exposure, not new size thresholds.
+  diameter_guard_m: {cylinder: 0.00010, ellipse: 0.00040}
   min_confidence: 0.55
   model_pixels: 128
 # Part A's stationary deck surrogate only. Opening, lip and 45° entry per docs/06 §7.2.
