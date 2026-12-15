@@ -132,11 +132,98 @@ def _geometry_hold(ratio, trace):
     return Inspection(glare_pixel_ratio=ratio, fail_code='VIS_GLARE_FAIL'), None
 
 
+def classify_outer_diameter(od_m):
+    """Classify an unrounded, calibrated ring diameter. Both cutoffs belong to 607ZZ."""
+    if not np.isfinite(od_m) or od_m <= 0:
+        raise ValueError('Expected a finite, positive outer diameter in metres')
+    lower, upper = P['diameter_607_range_m']
+    if od_m < lower:
+        return '606ZZ'
+    if od_m > upper:
+        return '608ZZ'
+    return '607ZZ'
+
+
+def _subpixel_outline(gray, contour):
+    """Estimate edge crossings from fractional coverage in adjacent pixels."""
+    silhouette = np.zeros_like(gray)
+    cv2.drawContours(silhouette, [contour], -1, 1, cv2.FILLED)
+    crossings = []
+    for axis in (0, 1):
+        # Scan both axes. Take two samples inside and two outside each edge.
+        row, col = np.nonzero(np.diff(silhouette, axis=axis))
+        points = np.column_stack((col, row))
+        inward = silhouette[row, col] == 0
+        points[inward, 1-axis] += 1
+        step = np.zeros_like(points)
+        step[:, 1-axis] = np.where(inward, -1, 1)
+        pixels = points[:, None, :] + step[:, None, :]*np.arange(-1, 3)[None, :, None]
+        valid = ((pixels >= 0) & (pixels < gray.shape[::-1])).all(axis=(1, 2))
+        x, y = pixels[valid].T
+        inside, first, second, outside = gray[y, x].astype(float)
+        contrast = inside - outside
+        # Ignore tangencies, dark occlusions and weak local transitions.
+        if not len(contrast):
+            continue
+        good = (contrast > 0) & (contrast >= np.median(contrast)/2)
+        # Sum the two fractional pixels, measured from the inner pixel's left edge.
+        coverage = (np.stack((first, second))[:, good] - outside[good])/contrast[good]
+        offset = np.clip(coverage, 0., 1.).sum(axis=0) - .5
+        crossings.append(points[valid][good] + step[valid][good]*offset[:, None])
+    return np.concatenate(crossings) if crossings else np.empty((0, 2))
+
+
+def _silhouette_diameter(gray, contour, camera, corner, plane_z, scale):
+    """Fit the projected cylinder, keeping its apparent thickness independent of OD."""
+    pixels = _subpixel_outline(gray, contour)
+    if len(pixels) < max(5, len(contour)//2):
+        return None
+    points = camera.intersect(pixels + corner, plane_z)[:, :2]
+    if not np.isfinite(points).all():
+        return None
+    # On the work plane an oblique view of a short cylinder is approximately
+    # two half circles joined by straight sides in the direction of the view.
+    axis = points.mean(axis=0) - camera.origin[:2]
+    length = np.linalg.norm(axis)
+    if length == 0:
+        return None
+    ux, uy = axis/length
+    xy = points @ np.array([[ux, -uy], [uy, ux]])
+    centre = (xy.max(axis=0) + xy.min(axis=0))/2
+    major, radius = np.ptp(xy, axis=0)/2
+    extent = max(0., major-radius)
+    # A boundary point's distance to the segment [-extent, extent] is the
+    # radius. Jointly refine the centre, half-segment and radius by least squares.
+    for _ in range(4):
+        delta = xy - centre
+        delta[:, 0] -= np.clip(delta[:, 0], -extent, extent)
+        distance = np.linalg.norm(delta, axis=1)
+        if np.any(distance == 0):
+            return None
+        normals = delta / distance[:, None]
+        design = np.column_stack((normals, abs(normals[:, 0]), np.ones(len(xy))))
+        try:
+            change, _, rank, _ = np.linalg.lstsq(design, distance-radius, rcond=None)
+        except np.linalg.LinAlgError:
+            return None
+        if rank < 4 or not np.isfinite(change).all():
+            return None
+        centre += change[:2]
+        extent = max(0., extent + change[2])
+        radius += change[3]
+    # Keep the original ellipse measurement for a poor fit (over half a pixel RMS).
+    dx, dy = (xy-centre).T
+    distance = np.hypot(np.maximum(np.abs(dx)-extent, 0.), dy)
+    if np.sqrt(np.mean((distance-radius)**2))*scale > .5:
+        return None
+    return 2*radius
+
+
 def measure_ring(bgr, camera, trace=None):
     x, y, z = OFFSETS['conveyor_pick_zone']
     # A side silhouette spans both faces. Recover its centre on the midplane,
     # then translate vertically to return the top-face pick datum.
-    estimate_z = z + VISION['bearing_height_m']/2
+    estimate_z = z + BENCH['bearings']['608ZZ'][2]/2
     scale = camera.scale_at((x, y, estimate_z))
     origin = camera.project((x, y, estimate_z))
     u, v = np.rint(origin).astype(int)
@@ -150,6 +237,9 @@ def measure_ring(bgr, camera, trace=None):
     glare = (hsv[..., 2] >= P['saturated_value']) & (hsv[..., 1] <= P['max_saturation'])
     mask = _ring_mask(gray, glare)
     edges, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    native = bgr.shape[:2] == (VISION['image_height'], VISION['image_width'])
+    margin = P['diameter_tolerance_m']
+    lower, upper = BENCH['bearings']['606ZZ'][1]-margin, BENCH['bearings']['608ZZ'][1]+margin
     for contour in sorted(edges, key=cv2.contourArea, reverse=True):
         if len(contour) < 5:
             continue
@@ -159,16 +249,28 @@ def measure_ring(bgr, camera, trace=None):
         row, col = round(b), round(a)
         if not (0 <= row < mask.shape[0] and 0 <= col < mask.shape[1]):
             continue
-        od = min(axes)/scale
-        spec = min(BENCH['bearings'], key=lambda k: abs(BENCH['bearings'][k][1]-od))
-        inner, expected_od, height, _ = BENCH['bearings'][spec]
-        if abs(od-expected_od) > P['diameter_tolerance_m']:
+        ellipse_od = min(axes)/scale
+        # Keep the outer contour sanity check without creating gaps between sizes.
+        if not lower <= ellipse_od <= upper:
             continue
+        # Preserve the original pick centre and classifier crop. Only refine size
+        # when full-resolution pixels and calibrated world rays are available.
+        diameter = None
+        if native and isinstance(camera, Calibration):
+            diameter = _silhouette_diameter(gray, contour, camera, (u-half, v-half), estimate_z, scale)
+        od = ellipse_od if diameter is None else diameter
+        if not lower <= od <= upper:
+            continue
+        spec = classify_outer_diameter(od)
+        inner, expected_od, height, _ = BENCH['bearings'][spec]
         # The denominator is the whole OD disk at the fitted centre, even
         # if glare covers the bore. Never use the launch-time part label.
         radius = np.hypot(xx-a, yy-b) / scale
         ratio = float(glare[radius <= expected_od/2].mean())
         if trace is not None:
+            trace['ellipse_od_mm'] = float(ellipse_od * 1000)
+            trace['diameter_method'] = 'ellipse' if diameter is None else 'cylinder'
+            trace['measured_od_mm'] = float(od * 1000)
             trace['glare_roi_diameter_mm'] = round(expected_od * 1000, 3)
         if ratio > VISION['glare_threshold'] or mask[row, col]:
             return _geometry_hold(ratio, trace)
@@ -189,7 +291,6 @@ def measure_ring(bgr, camera, trace=None):
                 trace['hold_reason'] = 'pick_center_outside_tolerance'
             return Inspection(part_type=spec, glare_pixel_ratio=ratio, fail_code='VIS_GLARE_FAIL'), None
         if trace is not None:
-            native = bgr.shape[:2] == (VISION['image_height'], VISION['image_width'])
             if optical_profile(native) and 'marker_focus' in trace:
                 trace['rim_focus'] = rim_focus(gray, (a, b), len(gray)*expected_od/(2*P['roi_m']))
             trace['surface_contrast'] = surface_contrast(

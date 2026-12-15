@@ -64,6 +64,6 @@ def test_footprint_must_overlap_before_height_can_block(tool):
     for part in tool.PARTS:
         clearance, item = tool.clearance(points, axes, part, [base, side])
         if part in ('608ZZ', 'DUMMY_608'):
-            assert item == 'gate' and clearance == pytest.approx(-.5)
+            assert item == 'gate' and clearance == pytest.approx(-.45)
         else:
             assert item == 'table' and clearance > 0

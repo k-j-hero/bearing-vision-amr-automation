@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from bearing_workcell.inspection import measure_ring
+from bearing_workcell.inspection import classify_outer_diameter, measure_ring
 from bearing_workcell.settings import BENCH, OFFSETS, VISION, resolution
 
 
@@ -85,3 +85,51 @@ def test_isolated_hot_pixel_on_empty_belt_is_not_a_ring():
     result, crop = measure_ring(image, camera)
     assert (result.part_type, result.verdict, result.fail_code) == ('UNKNOWN', 'NONE', 'NONE')
     assert crop is None
+
+
+@pytest.mark.parametrize('od_m,expected', [
+    (np.nextafter(.0179, 0.), '606ZZ'), (.0179, '607ZZ'),
+    (np.nextafter(.0179, 1.), '607ZZ'), (np.nextafter(.0204, 0.), '607ZZ'),
+    (.0204, '607ZZ'), (np.nextafter(.0204, 1.), '608ZZ'),
+])
+def test_unrounded_diameter_cutoffs(od_m, expected):
+    assert classify_outer_diameter(od_m) == expected
+
+
+@pytest.mark.parametrize('od_m', [0., -1., np.nan, np.inf])
+def test_invalid_diameter_is_never_a_part(od_m):
+    with pytest.raises(ValueError):
+        classify_outer_diameter(od_m)
+
+
+@pytest.mark.parametrize('part,od_mm,thickness_mm', [
+    ('606ZZ', 17.0, 5.9), ('607ZZ', 18.9, 5.9), ('608ZZ', 21.9, 6.9),
+])
+def test_measured_size_propagates_to_camera_and_pick(part, od_mm, thickness_mm):
+    assert np.array(BENCH['bearings'][part][1:3])*1000 == pytest.approx([od_mm, thickness_mm])
+    image, camera, _, _ = scene(part)
+    trace = {}
+    result, crop = measure_ring(image, camera, trace)
+    assert result.part_type == part and crop is not None
+    assert trace['measured_od_mm'] == pytest.approx(od_mm, abs=.6)
+    assert result.pick_z_m == pytest.approx(OFFSETS['conveyor_pick_zone'][2] + thickness_mm/1000)
+
+
+@pytest.mark.parametrize('od_mm,expected', [
+    (17.89, '606ZZ'), (17.9, '607ZZ'), (20.1, '607ZZ'),
+    (20.4, '607ZZ'), (20.41, '608ZZ'), (20.8, '608ZZ'),
+])
+def test_no_dead_band_after_ellipse_fit(monkeypatch, od_mm, expected):
+    # Isolate the sizing rule from pixel quantization of the OpenCV ellipse.
+    image, camera, _, _ = scene('607ZZ')
+    monkeypatch.setattr('cv2.fitEllipse', lambda contour: ((44., 44.), (2*od_mm, 2*od_mm), 0.))
+    result, crop = measure_ring(image, camera)
+    assert result.part_type == expected and crop is not None
+
+
+@pytest.mark.parametrize('od_mm', [10., 30.])
+def test_implausible_contours_remain_blocked(monkeypatch, od_mm):
+    image, camera, _, _ = scene('607ZZ')
+    monkeypatch.setattr('cv2.fitEllipse', lambda contour: ((44., 44.), (2*od_mm, 2*od_mm), 0.))
+    result, crop = measure_ring(image, camera)
+    assert result.fail_code == 'VIS_GLARE_FAIL' and crop is None

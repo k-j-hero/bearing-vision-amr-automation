@@ -10,11 +10,11 @@ poll_ms: 50
 # Simulated reference acceleration, not a hardware calibration.
 joint_acc_rad_s2: 4.0
 joint_tolerance_rad: 0.001
-# Inner diameter, outer diameter, height (m), nominal kg. From pick_lab/assets.py.
+# Bore (nominal), OD and thickness (measured 2026-12-15), nominal mass. m, kg.
 bearings:
-  606ZZ: [0.006, 0.017, 0.006, 0.00689]
-  607ZZ: [0.007, 0.019, 0.006, 0.00824]
-  608ZZ: [0.008, 0.022, 0.007, 0.01290]
+  606ZZ: [0.006, 0.0170, 0.0059, 0.00689]
+  607ZZ: [0.007, 0.0189, 0.0059, 0.00824]
+  608ZZ: [0.008, 0.0219, 0.0069, 0.01290]
 belt_end_margin_m: 0.024
 pick_tolerance_m: 0.003
 base_yaw_rad: 3.141592653589793
@@ -51,7 +51,8 @@ inspection:
   marker_max_rms_px: 1.0
   saturated_value: 245
   max_saturation: 45
-  diameter_tolerance_m: 0.00095
+  diameter_607_range_m: [0.0179, 0.0204]  # Inclusive at both ends.
+  diameter_tolerance_m: 0.00095  # Reject implausible contours beyond the outermost sizes.
   min_confidence: 0.55
   model_pixels: 128
 handoff:
