@@ -101,7 +101,7 @@ def test_handover_deadline_blocks_attachment_and_restores_arm_budget(joint_trial
     handover.trial = joint_trial
     handover.before = dobot_hil.SLOT.copy()
     handover.node, handover.segment = Mock(), Mock()
-    handover.high, handover.park = .3, dobot_hil.MOUNT.copy()
+    handover.park = dobot_hil.MOUNT.copy()
     goal = Mock()
     clock = SimpleNamespace(now=monotonic())
     monkeypatch.setattr(dobot_hil, 'monotonic', lambda: clock.now)

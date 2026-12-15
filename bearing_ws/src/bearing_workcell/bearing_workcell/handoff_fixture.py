@@ -1,6 +1,6 @@
 """Independent, opt-in A test. No /cell/handover_tray server and no Part B code."""
 import xml.etree.ElementTree as ET
-from math import cos, dist, sin, pi
+from math import asin, atan2, cos, dist, hypot, sin, pi
 
 from .geometry import add_bearing, shape, tag, vec
 from .settings import BENCH, OFFSETS
@@ -13,22 +13,22 @@ RADIAL_GAP = (T['pocket_diameter_m'] - BENCH['bearings']['608ZZ'][1])/2
 STOP_GAP = RADIAL_GAP / 4
 
 
-def verify_suction_datums(pos, origin):
-    """Check Gazebo's actual pad and all six pocket links before authorizing a lift."""
+def verify_team_datums(pos, origin):
+    """Check the virtual grip frame and all six pockets before a simulated lift."""
     x, y, z = origin
     plane = z + T['floor_m'] + BENCH['bearings']['608ZZ'][2]/2
-    expected = {'pad': (x, y, z + TrayProfile.SUCTION.contact_m)}
-    for i, (dx, dy) in enumerate(TrayProfile.SUCTION.pockets()):
+    expected = {'pad': (x, y, z + TrayProfile.TEAM.contact_m)}
+    for i, (dx, dy) in enumerate(TrayProfile.TEAM.pockets()):
         expected[f'pocket_{i}'] = (x+dx, y+dy, plane)
     for link, goal in expected.items():
         error = dist(pos('trial_slot_a::' + link), goal)
         if not error <= H['pad_tolerance_m']:
-            raise RuntimeError(f'Suction datum {link} off by {error*1000:.2f} mm')
+            raise RuntimeError(f'Team datum {link} off by {error*1000:.2f} mm')
 
 
-def collision(link, name, size, z):
+def collision(link, name, size, z, *, xy=(0, 0), yaw=0):
     child = ET.SubElement(link, 'collision', name=name)
-    tag(child, 'pose', vec((0, 0, z, 0, 0, 0)))
+    tag(child, 'pose', vec((*xy, z, 0, 0, yaw)))
     geom = ET.SubElement(child, 'geometry')
     if len(size) == 3:
         tag(ET.SubElement(geom, 'box'), 'size', vec(size))
@@ -52,17 +52,27 @@ def datum(tray, name, xyz):
     tag(joint, 'child', name)
 
 
-def pocket_walls(base, centres, floor, *, height=0.007):
-    # Segmented pocket walls constrain a 608ZZ without closing the finger openings.
+def pocket_walls(base, centres, floor, *, prefix='', color=None):
+    """Use the printable pocket depth above the bearing seat on both fixtures."""
+    height = T['collar_height_m']
+    inner = T['pocket_diameter_m']/2
+    radius = inner + T['wall_m']/2
+    span = 0.004
+    # The innermost box corner must clear the same finger slot as the mesh.
+    start = atan2(span/2, inner) + asin(T['slot_width_m']/2 / hypot(inner, span/2))
     for i, (dx, dy) in enumerate(centres):
-        radius = T['pocket_diameter_m']/2 + T['wall_m']/2
         for j in range(12):
-            angle = (j%6-2.5)*pi/10 + pi/2 + (j//6)*pi
-            stop = ET.SubElement(base, 'collision', name=f'guide_{i}_{j}')
-            tag(stop, 'pose', vec((dx+cos(angle)*radius, dy+sin(angle)*radius,
-                                   floor+height/2, 0, 0, angle)))
-            box = ET.SubElement(ET.SubElement(stop, 'geometry'), 'box')
-            tag(box, 'size', vec((T['wall_m'], 0.004, height)))
+            angle = start + (j%6)*(pi-2*start)/5 + (j//6)*pi
+            xy = (dx+cos(angle)*radius, dy+sin(angle)*radius)
+            name = f'{prefix}guide_{i}_{j}'
+            size = (T['wall_m'], span, height)
+            if color is None:  # The open tray already has a visual mesh.
+                collision(base, name, size, floor+height/2, xy=xy, yaw=angle)
+            else:
+                shape(base, name, (*xy, floor+height/2), size, color, rpy=(0, 0, angle))
+
+
+def tray_inertia(base, floor):
     mass = H['dry_mass_kg']
     inertial = ET.SubElement(base, 'inertial')
     tag(inertial, 'mass', mass)
@@ -95,11 +105,13 @@ def add_handoff(root, directory, mesh, count):
     shape(base, 'print', (0, 0, 0), mesh.as_uri(), '0.04 0.42 0.78', False)
     floor = T['floor_m']
     collision(base, 'floor', (T['width_m'], T['depth_m'], floor), floor/2)
-    collision(base, 'suction', (T['pad_diameter_m']/2, T['height_m']), T['height_m']/2)
-    centres = TrayProfile.SUCTION.pockets()
-    pocket_walls(base, centres, floor, height=T['collar_height_m'])
+    centres = TrayProfile.TEAM.pockets()
+    pocket_walls(base, centres, floor)
+    tray_inertia(base, floor)
     height = BENCH['bearings']['608ZZ'][2]
-    datum(tray, 'pad', (0, 0, TrayProfile.SUCTION.contact_m))
+    # The legacy 'pad' link is only a target frame. No physical surface or vacuum.
+    contact = TrayProfile.TEAM.contact_m
+    datum(tray, 'pad', (0, 0, contact))
     for i, (dx, dy) in enumerate(centres):
         datum(tray, f'pocket_{i}', (dx, dy, floor + height/2))
         if i == 0:
@@ -111,7 +123,7 @@ def add_handoff(root, directory, mesh, count):
         add_bearing(root, '608ZZ', directory, f'piece_{i}', pos)
     tool = ET.SubElement(world, 'model', name='handoff_test_cup')
     # The parked tool sits off to the side, clear of both the arm and camera rays.
-    tag(tool, 'pose', vec((x-H['transport_m'], y, z+T['height_m']+H['cup_clearance_m'], 0, 0, 0)))
+    tag(tool, 'pose', vec((x-H['transport_m'], y, z+contact+H['cup_clearance_m'], 0, 0, 0)))
     tag(tool, 'allow_auto_disable', 'false')
     cup = ET.SubElement(tool, 'link', name='tip')
     tag(cup, 'gravity', 'false')

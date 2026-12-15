@@ -13,23 +13,24 @@ from types import SimpleNamespace
 
 import cv2
 import numpy as np
+import yaml
 
 from bearing_workcell.inspection import marker_center
 from bearing_workcell.calibration import Calibration, CalibrationError
 from bearing_workcell.evidence import dev_path, read_records
 from bearing_workcell.settings import BENCH, OFFSETS, timeout
+from bearing_workcell.tray import pockets
 
 
-def pocket(image_hsv, info, idx, pose):
-    tray = BENCH['tray']
-    diameter = BENCH['bearings']['608ZZ']
-    x = (idx % 3 - 1) * tray['suction_col_pitch_m']
-    y = (idx // 3 - .5) * tray['suction_row_pitch_m']
+def pocket(image_hsv, info, idx, pose, *, xy=None, bench=BENCH):
+    tray = bench['tray']
+    diameter = bench['bearings']['608ZZ']
+    x, y = pockets()[idx] if xy is None else xy
     xyz = np.array(OFFSETS['slot_a_origin']) + [x, y, tray['floor_m'] + diameter[2]]
     expected = pose.project(xyz)
     scale = pose.scale_at(xyz)
     # Include room for a ring whose centre is outside the 3 mm seating tolerance.
-    radius = round(scale * (diameter[1] / 2 + 2 * BENCH['handoff']['part_tolerance_m']))
+    radius = round(scale * (diameter[1] / 2 + 2 * bench['handoff']['part_tolerance_m']))
     x, y = np.rint(expected).astype(int)
     if min(x, y, info.width - 1 - x, info.height - 1 - y) < radius:
         raise ValueError('Projected tray pocket lies outside the image')
@@ -57,7 +58,13 @@ def pocket(image_hsv, info, idx, pose):
     return dict(idx=idx, expected_xy_px=expected.tolist(), candidates=candidates)
 
 
-def verify(payload, name, metadata, count, *, archive_pose=None):
+def verify(payload, name, metadata, count, *, archive_pose=None, archive_bench=None):
+    if archive_bench is None:
+        bench, centres = BENCH, pockets()
+    else:
+        # Keep replay-only dependencies out of the live Jetson worker.
+        from audit_trial import recorded_layout
+        bench, centres = archive_bench, recorded_layout(archive_bench).pockets
     data = metadata.get('camera', metadata)
     info = SimpleNamespace(**data)
     checksum = sha256(payload).hexdigest()
@@ -82,16 +89,17 @@ def verify(payload, name, metadata, count, *, archive_pose=None):
         origin = (0., 0., 0.)
         marker = marker_center(image)
         marker_error = None if marker is None else float(np.linalg.norm(marker-pose.project(origin)))
-        if marker_error is None or marker_error > BENCH['pick_tolerance_m'] * pose.scale_at(origin):
+        if marker_error is None or marker_error > bench['pick_tolerance_m'] * pose.scale_at(origin):
             failures.append('marker reference missing or moved')
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-    measurements = [pocket(hsv, info, i, pose) for i in range(6)] if pose is not None else []
+    measurements = [pocket(hsv, info, i, pose, xy=xy, bench=bench)
+                    for i, xy in enumerate(centres)] if pose is not None else []
     for cell in measurements:
         i, candidates = cell['idx'], cell['candidates']
         if i < count:
             if len(candidates) != 1:
                 failures.append(f'pocket {i}: expected one ring, found {len(candidates)}')
-            elif candidates[0]['offset_mm'] > BENCH['handoff']['part_tolerance_m']*1000:
+            elif candidates[0]['offset_mm'] > bench['handoff']['part_tolerance_m']*1000:
                 failures.append(f'pocket {i}: center offset exceeds fixture tolerance')
         elif candidates:
             failures.append(f'pocket {i}: expected empty')
@@ -101,8 +109,9 @@ def verify(payload, name, metadata, count, *, archive_pose=None):
                 passed=not failures, failures=failures)
 
 
-def file_frame(path, meta, count, *, archive_pose=None):
-    return verify(path.read_bytes(), path.name, meta, count, archive_pose=archive_pose)
+def file_frame(path, meta, count, *, archive_pose=None, archive_bench=None):
+    return verify(path.read_bytes(), path.name, meta, count, archive_pose=archive_pose,
+                  archive_bench=archive_bench)
 
 
 @contextmanager
@@ -225,7 +234,15 @@ def main():
         checks = [e for e in events if e['phase']=='verify'][:6]
         if [e['idx'] for e in checks] != list(range(6)):
             parser.error('Need one verification frame after each of the six placements')
-        rows = [file_frame(args.trial/f'seated-{i}.png', check['camera'], i+1) for i, check in enumerate(checks)]
+        snapshot = args.trial/'bench.yaml'
+        bench = yaml.safe_load(snapshot.read_text()) if snapshot.is_file() else None
+        archive_pose = None
+        if bench is not None and 'marker_surface_z_m' not in bench:
+            from archive_projection import ArchivedTopView
+            archive_pose = ArchivedTopView
+        rows = [file_frame(args.trial/f'seated-{i}.png', check['camera'], i+1,
+                           archive_pose=archive_pose, archive_bench=bench)
+                for i, check in enumerate(checks)]
         stamps = [r['sim_stamp_ns'] for r in rows]
         if not all(a < b for a,b in zip(stamps, stamps[1:])):
             parser.error('Expected six chronologically ordered camera frames')

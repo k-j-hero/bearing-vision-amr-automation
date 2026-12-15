@@ -6,7 +6,7 @@ import numpy as np
 from sensor_msgs.msg import CompressedImage
 
 from .calibration import Calibration, CalibrationError, marker_corners
-from .settings import BENCH, OFFSETS, VISION
+from .settings import BENCH, OFFSETS
 
 
 CYAN = (250, 218, 72)
@@ -27,7 +27,7 @@ def draw_geometry(image, info, geometry):
     try:
         camera = Calibration.from_corners(corners, info)
         x, y, z = OFFSETS['conveyor_pick_zone']
-        nominal = (x, y, z + VISION['bearing_height_m']/2)
+        nominal = (x, y, z + BENCH['bearings']['608ZZ'][2]/2)
         half = round(BENCH['inspection']['roi_m'] * camera.scale_at(nominal) / 2)
         u, v = np.rint(camera.project(nominal)).astype(int)
         if half < 1 or min(u, v, width-u, image.shape[0]-v) < half:

@@ -45,9 +45,10 @@ def setup(context):
         raise ValueError('Mixed conveyor requires route_fixture and native_inspection')
     if route_fixture and (mode != 'sim' or count or not hil):
         raise ValueError('Route fixture requires sim, hil:=true and trial_picks:=0')
-    if count and (mode != 'sim' or part != '608ZZ' or not hil or
-                  LaunchConfiguration('tray').perform(context) != 'suction'):
-        raise ValueError('Handoff trial needs sim, 608ZZ, hil:=true and a suction tray')
+    # 'suction' is retained as a launch alias only. All modes share the team grid.
+    use_mesh = LaunchConfiguration('tray').perform(context) != 'reference'
+    if count and (mode != 'sim' or part != '608ZZ' or not hil or not use_mesh):
+        raise ValueError('Handoff trial needs sim, 608ZZ, hil:=true and tray:=team')
     cell = Node(package='bearing_workcell', executable='cell', output='screen',
                 parameters=[{'use_sim_time': mode == 'sim', 'mode': mode, 'compressed': hil, 'part': part,
                              'trial_picks': count, 'route_feed': route_feed}],
@@ -58,10 +59,9 @@ def setup(context):
         raise ValueError('Unsupported mode or disabled compressed transport')
     temp = TemporaryDirectory(prefix='bearing-bench-')
     scene = Path(temp.name) / 'bench.world'
-    suction = LaunchConfiguration('tray').perform(context) == 'suction'
     loaded = LaunchConfiguration('loaded').perform(context) == 'true'
     closeup = LaunchConfiguration('closeup').perform(context) == 'true'
-    scene.write_text(world(hil and not native, Path(temp.name), part, suction, loaded, closeup,
+    scene.write_text(world(hil and not native, Path(temp.name), part, use_mesh, loaded, closeup,
                            count, belt_camera=belt, route_fixture=route_fixture, route_feed=route_feed))
     path = Path(temp.name) / 'so101.urdf'
     path.write_text(robot(gazebo=True))
@@ -100,7 +100,8 @@ def generate_launch_description():
         DeclareLaunchArgument('route_feed', default_value='false', choices=['true','false']),
         DeclareLaunchArgument('trial_picks', default_value='0', choices=['0', '1', '6']),
         DeclareLaunchArgument('mode', default_value=CFG['system']['mode'], choices=['sim', 'mock']),
-        DeclareLaunchArgument('tray', default_value='suction', choices=['suction', 'reference']),
+        DeclareLaunchArgument('tray', default_value='team', choices=['team', 'reference', 'suction'],
+                              description='Open team mesh or reference boxes. Handover is virtual.'),
         DeclareLaunchArgument('loaded', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('belt_camera', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('closeup', default_value='false', choices=['true', 'false']),

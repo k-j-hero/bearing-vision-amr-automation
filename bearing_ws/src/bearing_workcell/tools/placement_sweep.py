@@ -22,7 +22,7 @@ import numpy as np
 from bearing_workcell.calibration import Calibration, CalibrationError
 from bearing_workcell.evidence import dev_path, dump
 from bearing_workcell.kinematics import forward, solve
-from bearing_workcell.settings import BENCH, CFG, OFFSETS, VISION, resolution
+from bearing_workcell.settings import BENCH, CFG, OFFSETS, resolution
 from bearing_workcell.tray import T, TrayProfile
 
 # docs/08 F-A07, F-A14. The fixture's physical radial clearance is stricter.
@@ -88,7 +88,7 @@ def sample(pixels, step_px, info, label):
 
 def roi_contains(pose, zone, rim_pixels, info):
     """Match the full inspection window and check both circular silhouette edges."""
-    centre = zone + [0., 0., VISION['bearing_height_m']/2]
+    centre = zone + [0., 0., HEIGHT/2]
     xy = np.rint(pose.project(centre))
     half = round(pose.scale_at(centre)*BENCH['inspection']['roi_m']/2)
     lo, hi = xy-half, xy+half

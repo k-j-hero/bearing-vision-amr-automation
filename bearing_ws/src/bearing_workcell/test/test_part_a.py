@@ -55,7 +55,8 @@ def test_conveyor_fault():
 def test_vertical_targets(slot, idx):
     dx, dy = pockets()[idx]
     x, y, _ = OFFSETS[slot]
-    for z in [0.0074, BENCH['handoff']['pre_place_m']]:
+    release = BENCH['tray']['floor_m'] + BENCH['bearings']['608ZZ'][2]/2 + BENCH['handoff']['drop_clearance_m']
+    for z in [release, BENCH['handoff']['pre_place_m']]:
         p = [x+dx, y+dy, z]
         q = solve(*p)
         xyz, _ = forward(q)
@@ -82,7 +83,7 @@ def test_assets_and_tray():
         assert hashlib.sha256((directory/item).read_bytes()).hexdigest() == sha
     for coupon, w in [(True,38), (False,125)]:
         mesh = blank(coupon)
-        assert np.allclose(np.ptp(mesh.reshape(-1,3), axis=0)*1000, (w,90,18))
+        assert np.allclose(np.ptp(mesh.reshape(-1,3), axis=0)*1000, (w,90,8.3))
 
 
 def test_measurement_bias():
@@ -106,7 +107,7 @@ def test_optical_faults():
     img[v-21:v+21,u-21:u+21] = marker[:,:,None]
     assert estimate(img, info)[0].part_type == 'UNKNOWN'
     x,y,z = OFFSETS['conveyor_pick_zone']
-    u,v = np.rint(project((x,y,z+0.0035),info)).astype(int)
+    u,v = np.rint(project((x,y,z+BENCH['bearings']['608ZZ'][2]/2),info)).astype(int)
     img[v-18:v+18,u-18:u+18] = 255
     assert estimate(img, info)[0].fail_code == 'VIS_GLARE_FAIL'
 
@@ -119,7 +120,7 @@ def test_inspection_integrity(tmp_path):
 
 def test_action_guard():
     g = PickPlace.Goal(part_type='608ZZ', verdict='OK', target_slot='SLOT_A', pocket_idx=0,
-                       pick_x_m=0.195, pick_y_m=-0.01, pick_z_m=0.067, pick_mode='DETERMINISTIC')
+                       pick_x_m=0.195, pick_y_m=-0.01, pick_z_m=0.0669, pick_mode='DETERMINISTIC')
     assert supported(g)
     for attr, value in [('verdict','NG'), ('target_slot','SLOT_B'), ('pocket_idx',6),
                         ('pick_x_m',float('nan')), ('pick_z_m',0.06), ('pick_mode','PAI_STATIC')]:

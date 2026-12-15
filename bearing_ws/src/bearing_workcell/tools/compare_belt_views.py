@@ -37,7 +37,7 @@ def optical_projection(point, camera, rotation, intrinsics, shape):
                      (height - 1)/2 - intrinsics[4]*up/forward])
 
 
-def analyse(path, camera, rotation, top, crop_size):
+def analyse(path, camera, rotation, top, crop_size, diameter_m):
     data, image = load_capture(path)
 
     def project(point):
@@ -64,9 +64,10 @@ def analyse(path, camera, rotation, top, crop_size):
     if not candidates:
         raise ValueError(f"No 608ZZ outline near projected centre in {data['image']}")
     _, (centre_rel, diameters, _) = max(candidates, key=lambda fit: fit[0])
-    # Fit the projection of the flat 22 mm physical circle, independent of its visible wall.
+    # Use the dimensions of the captured scene, including pre-measurement recordings.
     angles = np.linspace(0, 2*np.pi, 360, endpoint=False)
-    perimeter = [project(top + [.011*np.cos(a), .011*np.sin(a), 0.]) for a in angles]
+    radius = diameter_m / 2
+    perimeter = [project(top + [radius*np.cos(a), radius*np.sin(a), 0.]) for a in angles]
     predicted_diameter = sorted(cv2.fitEllipse(np.asarray(perimeter, np.float32))[1])
     row = dict(image=data["image"], sha256=data["sha256"],
                crop_left_top_px=[int(left), int(upper)], crop_width_height_px=[crop_size]*2,
@@ -76,7 +77,7 @@ def analyse(path, camera, rotation, top, crop_size):
                projected_top_face_axes_px=predicted_diameter,
                principal_px_per_mm=principal.tolist(), principal_mm_per_px=(1/principal).tolist(),
                sampling_px_for_mark={str(mm): (principal*mm).tolist() for mm in (.2, .5)},
-               camera_center_m=camera.tolist(), bearing_top_center_m=top.tolist(),
+               camera_center_m=camera.tolist(), bearing_top_center_m=top.tolist(), bearing_od_m=diameter_m,
                rotation_world_from_forward_left_up=rotation.tolist(),
                angle_from_vertical_deg=math.degrees(math.acos(np.clip(-rotation[2,0],-1,1))),
                focal_lengths_px=[data['k'][0], data['k'][4]])
@@ -118,7 +119,8 @@ def main():
     system = common['system']
     figures = dev_path(args.folder/'belt-view-comparison.png', system=system)
     report = dev_path(args.folder/'belt-view-comparison.json', system=system)
-    bench = yaml.safe_load((package/'config/bench.yaml').read_text())
+    snapshot = args.folder/'bench.yaml'
+    bench = yaml.safe_load((snapshot if snapshot.exists() else package/'config/bench.yaml').read_text())
     side = json.loads((args.folder / args.side).read_text())
     native = json.loads((args.folder / args.overhead).read_text())
     if (native['width'], native['height']) != (1920,1080) or (side['width'],side['height']) != (1920,1080):
@@ -128,11 +130,14 @@ def main():
     rotation = np.array([[0., -math.sin(yaw), math.cos(yaw)],
                          [0., math.cos(yaw), math.sin(yaw)], [-1.,0.,0.]])
     top = np.asarray(side["plane_target_m"])
+    # Original 60 mm belt + 7 mm 608ZZ captures have no saved fixture file.
+    legacy = not snapshot.exists() and math.isclose(top[2], .067)
+    diameter = side.get('bearing_od_m', .022 if legacy else bench['bearings']['608ZZ'][1])
     overhead = analyse(args.folder / args.overhead,
                        np.array(common['workspace_offsets_m']['camera_d435i']),
-                       rotation, top, 144)
+                       rotation, top, 144, diameter)
     oblique = analyse(args.folder / args.side, np.asarray(side["camera_center_m"]),
-                      np.asarray(side["rotation_world_from_forward_left_up"]), top, 144)
+                      np.asarray(side["rotation_world_from_forward_left_up"]), top, 144, diameter)
     rows, views = zip(overhead, oblique)
     make_figure(rows, views, figures)
     results = dict(overhead=rows[0], oblique=rows[1],

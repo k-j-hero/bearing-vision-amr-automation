@@ -15,7 +15,7 @@ from bearing_workcell.calibration import marker_corners
 from bearing_workcell.fixture import world
 from bearing_workcell.kinematics import _rotation, forward
 from bearing_workcell.overhead import project
-from bearing_workcell.settings import ARM, BENCH, OFFSETS, SHARE, VISION, model, resolution
+from bearing_workcell.settings import ARM, BENCH, OFFSETS, SHARE, model, resolution
 from bearing_workcell.tray import T, TrayProfile
 
 
@@ -92,12 +92,13 @@ def separation(hull, centre, side):
 
 def regions():
     x, y, z = OFFSETS['conveyor_pick_zone']
-    yield 'inspection', (x, y, z+VISION['bearing_height_m']/2), BENCH['inspection']['roi_m']
+    height = BENCH['bearings']['608ZZ'][2]
+    yield 'inspection', (x, y, z+height/2), BENCH['inspection']['roi_m']
     yield 'marker', (0, 0, BENCH['marker_surface_z_m']), BENCH['marker_side_m']
     for slot in ('slot_a', 'slot_b'):
         x, y, z = OFFSETS[slot+'_origin']
         for dx, dy in TrayProfile.TEAM.pockets():
-            yield slot, (x+dx, y+dy, z+T['floor_m']+VISION['bearing_height_m']), T['pocket_diameter_m']
+            yield slot, (x+dx, y+dy, z+T['floor_m']+height), T['pocket_diameter_m']
 
 
 def frame_margin(centre, width, length):

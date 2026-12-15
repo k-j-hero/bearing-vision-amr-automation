@@ -7,7 +7,7 @@ from .settings import ARM, BENCH, OFFSETS, SHARE, model, resolution
 
 from .belt_view import add_belt_camera
 from .overhead import add_overhead, camera_frames
-from .handoff_fixture import add_handoff, pocket_walls
+from .handoff_fixture import add_handoff, collision, pocket_walls
 from .tray import T, TrayProfile, save_tray
 from .geometry import NG_PLATE_HEIGHT_M, add_bearing, conveyor, shape, tag, vec
 
@@ -17,7 +17,7 @@ def world(compressed, directory, part, suction=True, loaded=False, closeup=False
     if route_fixture and (suction or trial_count or loaded):
         raise ValueError('The route fixture requires empty team trays (tray:=reference)')
     if trial_count and not suction:
-        raise ValueError('The moving handoff fixture requires tray:=suction')
+        raise ValueError('The moving handoff fixture requires tray:=team')
     w, h = resolution(compressed)
     table = OFFSETS['table_height_abs']
     cx, cy, cz = OFFSETS['camera_d435i']
@@ -55,7 +55,7 @@ def world(compressed, directory, part, suction=True, loaded=False, closeup=False
     if closeup:
         sx, sy, sz = OFFSETS['slot_a_origin']
         root.find('world/gui/camera/pose').text = vec((sx+0.066, sy-0.124, table+0.140, 0, 0.76, 2.06))
-    mesh = directory / 'vacuum.stl'
+    mesh = directory / 'team-open.stl'
     if suction:
         save_tray(mesh)
     shape(link, 'table', (0.06, 0.05, table/2), (0.60, 0.80, table), '0.34 0.43 0.48')
@@ -72,28 +72,26 @@ def world(compressed, directory, part, suction=True, loaded=False, closeup=False
             base = ET.SubElement(tray, 'link', name='plate')
             floor = T['floor_m']
             shape(base, 'base', (0, 0, floor/2), (T['width_m'], T['depth_m'], floor), color)
-            pocket_walls(base, TrayProfile.TEAM.pockets(), floor)
+            pocket_walls(base, TrayProfile.TEAM.pockets(), floor, color=color)
             continue
         if slot == 'slot_a_origin' and trial_count:
             add_handoff(root, directory, mesh, trial_count)
             continue
         sx, sy, sz = OFFSETS[slot]
+        floor = T['floor_m']
+        base_z = table+sz
+        size = (T['width_m'], T['depth_m'], floor)
+        centres = [(sx+dx, sy+dy) for dx, dy in TrayProfile.TEAM.pockets()]
+        pocket_walls(link, centres, base_z+floor, prefix=slot+'_', color=None if suction else color)
         if suction:
             shape(link, slot, (sx, sy, table+sz), mesh.as_uri(), color, False)
-            floor = T['floor_m']
-            shape(link, slot+'_base', (sx, sy, table+sz+floor/2-0.0001),
-                  (T['width_m']-0.004, T['depth_m']-0.004, floor-0.0002), color)
-            shape(link, slot+'_pad', (sx, sy, table+sz+T['height_m']/2),
-                  (T['pad_diameter_m']/2-0.0001, T['height_m']-0.0001), color)
+            collision(link, slot+'_base', size, base_z+floor/2, xy=(sx, sy))
             if loaded and slot == 'slot_b_origin':
-                for i, (dx, dy) in enumerate(TrayProfile.SUCTION.pockets()):
-                    z = table+sz+floor+BENCH['bearings']['608ZZ'][2]/2
-                    add_bearing(root, '608ZZ', directory, f'load_{i}', (sx+dx, sy+dy, z))
+                for i, (x, y) in enumerate(centres):
+                    z = base_z+floor+BENCH['bearings']['608ZZ'][2]/2
+                    add_bearing(root, '608ZZ', directory, f'load_{i}', (x, y, z))
         else:
-            shape(link, slot, (sx, sy, table+sz+0.009), (T['width_m'], T['depth_m'], 0.018), color)
-            for i, (dx, dy) in enumerate(TrayProfile.TEAM.pockets()):
-                shape(link, slot+str(i), (sx+dx, sy+dy, table+sz+0.018),
-                      (T['pocket_diameter_m']/2, 0.001), '0.03 0.04 0.06', False)
+            shape(link, slot, (sx, sy, base_z+floor/2), size, color)
     nx, ny, nz = OFFSETS['ng_zone']
     shape(link, 'ng', (nx, ny, table+nz+NG_PLATE_HEIGHT_M/2),
           (0.085, 0.08, NG_PLATE_HEIGHT_M), '0.8 0.16 0.09')

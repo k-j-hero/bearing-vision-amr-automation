@@ -1,4 +1,4 @@
-"""Team and suction tray datums in metres. Only the trial suction tray is printable."""
+"""One team grid in metres. The open print omits the virtual handover target."""
 from collections import Counter
 from enum import Enum
 from math import asin, cos, isfinite, pi, sin
@@ -15,35 +15,36 @@ T = BENCH['tray']
 
 
 class TrayProfile(Enum):
+    """The legacy launch names select fixtures, never different coordinates."""
     TEAM = 'reference'
     SUCTION = 'suction'
 
     @property
     def contact_m(self):
         """Contact height above the support plane. Absolute heights use shared offsets."""
-        pad, handle = T['height_m'], T['handle_contact_m']
-        if not 0 < pad < handle or not isfinite(handle):
-            raise ValueError('The team handle must sit above the suction pad')
-        return handle if self is TrayProfile.TEAM else pad
+        handle = T['handle_contact_m']
+        if not 0 < T['height_m'] < handle or not isfinite(handle):
+            raise ValueError('The team handle datum must sit above the tray body')
+        return handle
 
     def pockets(self):
         if CFG['system']['tray_capacity'] != 6:
             raise ValueError('Expected the 3 x 2 tray')
-        if self is TrayProfile.TEAM:
-            dx = dy = BENCH['pocket_pitch_m']
-        else:
-            dx, dy = T['suction_col_pitch_m'], T['suction_row_pitch_m']
+        if not 0 < T['chamfer_m'] < min(T['wall_m'], T['collar_height_m']):
+            raise ValueError('Pocket chamfer must leave a straight wall and top rim')
+        if not 0 < T['slot_width_m'] < T['pocket_diameter_m']:
+            raise ValueError('Invalid pocket finger slot')
+        pitch = BENCH['pocket_pitch_m']
+        if any(key in T for key in ('suction_col_pitch_m', 'suction_row_pitch_m', 'pad_diameter_m')):
+            raise ValueError('Legacy suction tray settings conflict with the open team tray')
         outer = T['pocket_diameter_m']/2 + T['wall_m']
-        if not (2*outer < dx < T['width_m']/2-outer and
-                2*outer < dy < T['depth_m']-2*outer):
+        if not 2*outer < pitch < min(T['width_m']/2-outer, T['depth_m']-2*outer):
             raise ValueError('Pocket walls overlap or leave the tray')
-        if self is TrayProfile.SUCTION and dy/2 <= outer + T['pad_diameter_m']/2:
-            raise ValueError('Suction pad interferes with pockets')
-        return [((i%3-1)*dx, (i//3-0.5)*dy) for i in range(6)]
+        return [((i%3-1)*pitch, (i//3-0.5)*pitch) for i in range(6)]
 
 
-def pockets(suction=True):
-    """Keep the existing boolean API for the trial scripts and saved-run audits."""
+def pockets(suction=False):
+    """Both legacy boolean options use the same current team grid."""
     if not isinstance(suction, bool):
         raise ValueError('Pass a boolean or use TrayProfile.pockets()')
     return (TrayProfile.SUCTION if suction else TrayProfile.TEAM).pockets()
@@ -56,7 +57,6 @@ def blank(coupon=False):
     outer = inner + T['wall_m']
     height = floor + T['collar_height_m']
     bevel = T['chamfer_m']
-    pad = T['pad_diameter_m']/2
     width, depth = T['width_m']/2, T['depth_m']/2
     if coupon:
         width = 0.019
@@ -81,17 +81,13 @@ def blank(coupon=False):
     cap(rectangle(0), (0, 0, 0), True)
     connect(rectangle(0), boundary)
 
-    def disk(z):
-        return [(pad*cos(a), pad*sin(a), z) for a in np.arange(96)*pi/48]
-
-    connect(disk(floor), disk(T['height_m']))
-    cap(disk(T['height_m']), (0, 0, T['height_m']))
-    cutouts = [disk(floor)]
-    for x, y in TrayProfile.SUCTION.pockets():
+    # A central pad would block vertical loading of pockets 1 and 4.
+    cutouts = []
+    for x, y in pockets():
         if coupon and x != 0:
             continue
         for side in (-1, 1):
-            # Two open sectors per pocket leave an X-axis jaw path clear of the centre pad.
+            # Two open sectors per pocket leave an X-axis jaw path.
             def arc(radius, z):
                 start = asin(T['slot_width_m']/(2*radius))
                 return [(x+side*radius*cos(a), y+side*radius*sin(a), z)
@@ -143,7 +139,7 @@ def save_tray(path, *, print_mm=False, coupon=False):
     if print_mm:
         faces = faces*1000
     with Path(path).open('wb') as stream:
-        stream.write(struct.pack('<80sI', b'Part A vacuum tray, units='+unit, len(faces)))
+        stream.write(struct.pack('<80sI', b'Part A open team tray, units='+unit, len(faces)))
         for normal, tri in zip(normals/lengths[:, None], faces):
             stream.write(struct.pack('<12fH', *normal, *tri.flatten(), 0))
     return volume
@@ -159,7 +155,7 @@ def save_3mf(path, coupon=False):
     model = ET.Element('model', unit='millimeter',
                        xmlns='http://schemas.microsoft.com/3dmanufacturing/core/2015/02')
     obj = ET.SubElement(ET.SubElement(model, 'resources'), 'object', id='1', type='model',
-                        name='Dobot Magician suction fit test' if coupon else 'Dobot Magician 6 x 608ZZ')
+                        name='Team open fit test' if coupon else 'Team open tray 6 x 608ZZ')
     mesh = ET.SubElement(obj, 'mesh')
     points = ET.SubElement(mesh, 'vertices')
     for x, y, z in vertices:
@@ -187,7 +183,12 @@ if __name__ == '__main__':
     if dest.parent != Path('logs/dev') or not Path('bearing_ws/src/bearing_workcell').is_dir():
         raise RuntimeError('Run from repository root in dev_test')
     dest.mkdir(exist_ok=True, parents=True)
-    for sample, name in [(False, 'Dobot-608ZZ-125x90x18'), (True, 'Dobot-fit-test-38x90x18')]:
+    dimensions = f"-D{T['pocket_diameter_m']*1000:g}-H{T['collar_height_m']*1000:g}"
+    for sample, base in [(False, 'Team-open-608ZZ'), (True, 'Team-open-fit-test')]:
+        width = 38 if sample else T['width_m']*1000
+        height = (T['floor_m'] + T['collar_height_m'])*1000
+        name = (f"{base}-{width:g}x{T['depth_m']*1000:g}x{height:g}"
+                f"-P{BENCH['pocket_pitch_m']*1000:g}" + dimensions)
         volume = save_tray(dev_path(dest / (name+'-mm.stl')), print_mm=True, coupon=sample)
         save_3mf(dev_path(dest / (name+'.3mf')), sample)
         print(name, f'{volume*1e6:.2f} cm³')

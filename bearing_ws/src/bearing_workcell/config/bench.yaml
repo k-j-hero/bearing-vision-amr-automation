@@ -21,21 +21,18 @@ base_yaw_rad: 3.141592653589793
 park_rad: [-1.89, -0.72, 0.42, 0.99, -1.40, 0.31]
 # Restored pick_lab/arm.py vertical TCP at 80 mm over the table, open jaw.
 approach_rad: [-1.69634867, -0.14183101, 0.08315570, 1.62948119, -1.64767550, 0.31]
-# The team grid uses pocket_pitch_m on both axes. Vacuum dimensions are trial-only.
+# All fixtures use pocket_pitch_m on both axes. The printed insert has no handle.
 tray:
   width_m: 0.125
   depth_m: 0.090
-  height_m: 0.018
-  handle_contact_m: 0.030  # Team T-handle grip above the support plane, docs/06 §7.1
+  height_m: 0.018  # Nominal team body envelope, not the height of the open insert.
+  handle_contact_m: 0.030  # Virtual grip above the support plane, docs/06 §7.1
   floor_m: 0.0024
-  suction_row_pitch_m: 0.058
-  suction_col_pitch_m: 0.036
   corner_m: 0.005
   cup_diameter_m: 0.020
-  pad_diameter_m: 0.028
   pocket_diameter_m: 0.023
   slot_width_m: 0.014
-  collar_height_m: 0.010
+  collar_height_m: 0.0059  # Pocket floor to lip. 608ZZ protrudes 1 mm.
   wall_m: 0.0018
   chamfer_m: 0.001
 # RGB optical centre is at the shared camera_d435i offset, facing down.
@@ -55,11 +52,19 @@ inspection:
   diameter_tolerance_m: 0.00095  # Reject implausible contours beyond the outermost sizes.
   min_confidence: 0.55
   model_pixels: 128
+# Part A's stationary deck surrogate only. Opening, lip and 45° entry per docs/06 §7.2.
+deck_fixture:
+  opening_m: [0.128, 0.093]
+  lip_m: 0.012
+  bevel_m: 0.002  # Assumed run and rise. Wall thickness is twice this value.
+  # Gazebo ODE contact tuning on the support only. Not measured material properties.
+  support_kp: 1000000.0
+  support_kd: 10.0
 handoff:
   # Local fixtures only. Cup reference is its bottom centre.
   dry_mass_kg: 0.052
   cup_clearance_m: 0.080
-  lift_m: 0.055
+  lift_m: 0.040  # Relative to each end of the transfer, docs/06 §7.1
   transport_m: 0.065
   pad_tolerance_m: 0.002
   part_tolerance_m: 0.003

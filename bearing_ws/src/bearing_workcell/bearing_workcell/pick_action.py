@@ -1,4 +1,4 @@
-"""Part A contract adapter for the isolated suction-tray fixture only."""
+"""Part A contract adapter for the isolated moving team tray only."""
 from math import isfinite
 from subprocess import TimeoutExpired
 from threading import Event, Lock

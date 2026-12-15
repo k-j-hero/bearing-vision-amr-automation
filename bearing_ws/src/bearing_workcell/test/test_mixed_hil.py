@@ -76,19 +76,24 @@ def test_dummy_capture_has_no_pending_detector_call(master):
         RecordedScores(dict(data, candidates=[[0, .8]]))
 
 
-def test_old_fixture_missing_only_unused_handle_datum(master, tmp_path):
+def test_only_archived_suction_fixture_can_omit_unused_handle(master, tmp_path):
     from audit_jetson_trial import recorded_bench
     path = tmp_path/'bench.yaml'
     fixture = dict(master.BENCH, tray=master.BENCH['tray'].copy())
     height = fixture['tray'].pop('handle_contact_m')
     path.write_text(yaml.safe_dump(fixture))
-    assert recorded_bench(path) == master.BENCH
+    with pytest.raises(ValueError, match='Missing team handle'):
+        recorded_bench(path)
+    fixture['tray'].update(suction_col_pitch_m=.036, suction_row_pitch_m=.058)
+    path.write_text(yaml.safe_dump(fixture))
+    assert recorded_bench(path)['tray']['handle_contact_m'] == height
     fixture['tray']['handle_contact_m'] = height + .001
     path.write_text(yaml.safe_dump(fixture))
-    assert recorded_bench(path) != master.BENCH
-    del fixture['tray']['handle_contact_m'], fixture['tray']['height_m']
+    assert recorded_bench(path)['tray']['handle_contact_m'] == height + .001
+    del fixture['tray']['suction_row_pitch_m']
     path.write_text(yaml.safe_dump(fixture))
-    assert recorded_bench(path) != master.BENCH
+    with pytest.raises(ValueError, match='Incomplete archived'):
+        recorded_bench(path)
 
 
 def test_feed_rejects_missing_stale_and_ambiguous_models():

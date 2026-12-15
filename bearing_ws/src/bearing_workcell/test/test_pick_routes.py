@@ -24,6 +24,21 @@ def goal(part='608ZZ', slot='SLOT_A', idx=0, verdict='OK'):
                           pick_x_m=x, pick_y_m=y, pick_z_m=z+part_height(part), pick_mode='DETERMINISTIC')
 
 
+@pytest.mark.parametrize('part,od_mm,h_mm', [
+    ('606ZZ', 17.0, 5.9), ('607ZZ', 18.9, 5.9), ('608ZZ', 21.9, 6.9),
+])
+def test_gazebo_and_pick_share_the_measured_top_surface(tmp_path, part, od_mm, h_mm):
+    root = ET.fromstring('<sdf><world/></sdf>')
+    add_bearing(root, part, tmp_path)
+    ring = root.find('world/model')
+    cylinder = ring.find('link/collision/geometry/cylinder')
+    assert float(cylinder.findtext('radius'))*2000 == pytest.approx(od_mm)
+    assert float(cylinder.findtext('length'))*1000 == pytest.approx(h_mm)
+    centre_z = float(ring.findtext('pose').split()[2]) - OFFSETS['table_height_abs']
+    assert centre_z - h_mm/2000 == pytest.approx(OFFSETS['conveyor_pick_zone'][2])
+    assert goal(part).pick_z_m == pytest.approx(centre_z + h_mm/2000)
+
+
 @pytest.mark.parametrize('part', PARTS)
 @pytest.mark.parametrize('slot', ['SLOT_A', 'SLOT_B'])
 def test_frozen_six_pocket_centres(part, slot):
@@ -174,7 +189,7 @@ def test_loaded_transfer_and_descent_respect_interpolated_limits(monkeypatch):
             continue
         arm.position = target
         slot, idx = key.split('/')
-        for part in ('608ZZ', '606ZZ'):
+        for part in ('608ZZ', '607ZZ', '606ZZ'):
             gx, gy, gz = destination(goal(part, slot, int(idx)))
             low = gz+h['drop_clearance_m']
             middle = solve(gx, gy, (h['pre_place_m']+low)/2, h['hold_rad'])

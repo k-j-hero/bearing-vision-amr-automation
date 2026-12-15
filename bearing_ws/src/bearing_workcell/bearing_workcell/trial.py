@@ -21,7 +21,7 @@ from .arm import SO101
 from .evidence import DiagnosticSeries, new_run, metadata
 from .camera import Camera
 from .check import feed
-from .handoff_fixture import H, RADIAL_GAP, verify_suction_datums
+from .handoff_fixture import H, RADIAL_GAP, verify_team_datums
 from .hardware import handoff_check, cup_seconds
 from .hil import spinning
 from .hil_plan import JetsonPlanner
@@ -155,7 +155,7 @@ class Trial:
         self.guarded = True
 
     def place(self, idx, xyz, feedback=lambda phase, progress: None):
-        dx, dy = TrayProfile.SUCTION.pockets()[idx]
+        dx, dy = TrayProfile.TEAM.pockets()[idx]
         dst = SLOT + [dx, dy, T['floor_m'] + HEIGHT/2]
         def check_pocket(stage):
             # This moving Gazebo tray carries an independent datum at each pocket centre.
@@ -310,7 +310,7 @@ class Trial:
         hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
         offsets = {}
         for idx in indices:
-            dx, dy = TrayProfile.SUCTION.pockets()[idx]
+            dx, dy = TrayProfile.TEAM.pockets()[idx]
             centre = SLOT+[dx, dy, T['floor_m']+HEIGHT]
             expected = pose.project(centre)
             scale = pose.scale_at(centre)
@@ -356,25 +356,25 @@ class Trial:
     def handoff(self):
         ids = range(CFG['system']['tray_capacity'])
         started = monotonic()
-        self.record('handoff', before_m=[self.pos(name(j)).tolist() for j in ids])
+        self.record('handoff', virtual_grip=True, before_m=[self.pos(name(j)).tolist() for j in ids])
         frame, _ = self.verify_frame(ids)
         if not cv2.imwrite(str(self.trace/'filled.png'), frame):
             raise OSError('Cannot record the filled tray')
         tray = self.pos('trial_slot_a')
         if np.linalg.norm(tray-(SLOT+[0,0,TABLE])) > H['pad_tolerance_m']:
             raise RuntimeError('Tray off datum')
-        verify_suction_datums(self.pos, tray)
+        verify_team_datums(self.pos, tray)
         for i in ids:
-            dx, dy = TrayProfile.SUCTION.pockets()[i]
+            dx, dy = TrayProfile.TEAM.pockets()[i]
             if np.linalg.norm(self.pos(name(i))-tray-[dx,dy,T['floor_m']+HEIGHT/2]) > H['part_tolerance_m']:
                 raise RuntimeError(f'Pocket {i} not seated')
-        top = tray + [0, 0, TrayProfile.SUCTION.contact_m]
+        top = tray + [0, 0, TrayProfile.TEAM.contact_m]
         self.cup_move(top+[0, 0, H['cup_clearance_m']])
         self.cup_move(top)
         if np.linalg.norm(self.pos('handoff_test_cup')-top) > H['pad_tolerance_m']:
             raise RuntimeError('Cup alignment')
-        print('HANDOFF_TEST: six seated, arm clear, cup aligned', flush=True)
-        # Test jig only: fixed joints represent the retaining pockets and cup vacuum.
+        print('HANDOFF_TEST: six seated, arm clear, virtual grip aligned', flush=True)
+        # This open tray has no physical grip. Fixed joints only test motion.
         for i in ids:
             self.join('trial_slot_a', f'pocket_{i}', name(i), 'body', f'seat_{i}')
         self.join('handoff_test_cup', 'tip', 'trial_slot_a', 'pad', 'suction')
@@ -386,13 +386,13 @@ class Trial:
         if np.linalg.norm(after-tray-[-H['transport_m'],0,H['lift_m']]) > H['pad_tolerance_m']:
             raise RuntimeError('Mock handoff failed')
         for i in ids:
-            dx, dy = TrayProfile.SUCTION.pockets()[i]
+            dx, dy = TrayProfile.TEAM.pockets()[i]
             if np.linalg.norm(self.pos(name(i))-after-[dx,dy,T['floor_m']+HEIGHT/2]) > H['part_tolerance_m']:
                 raise RuntimeError('Part slipped during simulated handoff')
         if monotonic()-started > timeout('handover_action'):
             raise TimeoutError('COM_TIMEOUT')
-        self.record('transfer', delta_mm=((after-tray)*1000).tolist())
-        print('PASS: independent handoff fixture, 6/6 retained', flush=True)
+        self.record('transfer', virtual_grip=True, delta_mm=((after-tray)*1000).tolist())
+        print('PASS: virtual grip only, 6/6 retained by simulated joints', flush=True)
 
 
 def main():

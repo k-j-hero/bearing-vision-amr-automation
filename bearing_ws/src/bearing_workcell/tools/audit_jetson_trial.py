@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 import yaml
 
-from audit_trial import audit, check
+from audit_trial import audit, check, recorded_layout
 from archive_projection import ArchivedTopView
 from verify_seating import file_frame
 from bearing_workcell.arm import joint_limits
@@ -82,15 +82,16 @@ def verify_inspection(matches, low_stamp, high_stamp, weight):
     return path, original
 
 
-def expected_targets(obs, index):
-    h = BENCH['handoff']
+def expected_targets(obs, index, *, archive_bench=None):
+    bench = BENCH if archive_bench is None else archive_bench
+    h = bench['handoff']
     x, y, top = point(obs)
-    part_height = BENCH['bearings'][obs['part_type']][2]
+    part_height = bench['bearings'][obs['part_type']][2]
     z = top-part_height/2
-    dx,dy = pockets()[index]
+    dx,dy = (pockets() if archive_bench is None else recorded_layout(bench).pockets)[index]
     sx,sy,sz = OFFSETS['slot_a_origin']
     u,v = sx+dx,sy+dy
-    destination_z = sz+BENCH['tray']['floor_m']+part_height/2
+    destination_z = sz+bench['tray']['floor_m']+part_height/2
     low = destination_z + h['drop_clearance_m']
     high, safe = h['lift_pose_m'],h['pre_place_m']
     opened, grip = h['open_rad'], h['hold_rad']
@@ -98,7 +99,7 @@ def expected_targets(obs, index):
             (u,v,safe,grip),(u,v,low,grip),(u,v,low,opened),(u,v,safe,opened)), [u,v,destination_z]
 
 
-def verify_seat(row, index, trial, board):
+def verify_seat(row, index, trial, board, *, archive_bench=None):
     count = index+1
     relative = Path(trial.name+'-seats') / f'pocket-{count}'
     check(Path(row['saved']) == Path('logs/dev')/relative, 'Unexpected board seating path')
@@ -113,7 +114,8 @@ def verify_seat(row, index, trial, board):
     source = folder/source_filename(camera)
     method = frame.get('calibration_method')
     check(method in (None, 'aruco_solvepnp'), 'Unexpected seat calibration method')
-    replay = file_frame(source, camera, count, archive_pose=ArchivedTopView if method is None else None)
+    replay = file_frame(source, camera, count, archive_pose=ArchivedTopView if method is None else None,
+                        archive_bench=archive_bench)
     check(replay['sha256'] == frame['sha256'] and replay['passed'] is True, 'Board seating image/hash mismatch')
     check(len(frame['pockets']) == 6 and not frame['failures'], 'Incomplete pocket evidence')
     for idx, (pocket, actual) in enumerate(zip(frame['pockets'],replay['pockets'])):
@@ -139,11 +141,27 @@ def check_goal(goal, pick, obs, plan, index, seen):
 
 
 def recorded_bench(path):
-    """Early fixed-grid and suction trials predate the independent T-handle datum."""
+    """Only archived suction fixtures predate the independent T-handle datum."""
     fixture = yaml.safe_load(path.read_text())
-    if 'handle_contact_m' in BENCH['tray']:
+    if recorded_layout(fixture).legacy:
         fixture['tray'].setdefault('handle_contact_m', BENCH['tray']['handle_contact_m'])
     return fixture
+
+
+def check_fixture(fixture):
+    """Allow archived pitch and lift only when the recorded motions use that layout."""
+    legacy = recorded_layout(fixture).legacy
+    tray, handoff = fixture['tray'].copy(), fixture['handoff'].copy()
+    if legacy:
+        for key in ('suction_col_pitch_m', 'suction_row_pitch_m', 'pad_diameter_m'):
+            tray.pop(key, None)
+        # The archived lift is checked against its own transfer in audit_trial.
+        handoff['lift_m'] = BENCH['handoff']['lift_m']
+    else:
+        check(fixture['pocket_pitch_m'] == BENCH['pocket_pitch_m'], 'Team pocket pitch mismatch')
+    check(tray == BENCH['tray'], 'Installed tray differs from recorded fixture')
+    check(handoff == BENCH['handoff'], 'Installed handoff differs from recorded fixture')
+    return fixture if legacy else None
 
 
 def verify_trial(trial, board, weights):
@@ -153,7 +171,8 @@ def verify_trial(trial, board, weights):
     check(any(line.split()==[model_sha,weights.name] for line in manifest), 'Unknown local model hash')
     config = yaml.safe_load((trial/'config.yaml').read_text())
     fixture = recorded_bench(trial/'bench.yaml')
-    for key in ('tray','camera_yaw_rad','marker_id','marker_side_m','pick_tolerance_m','handoff'):
+    archive_bench = check_fixture(fixture)
+    for key in ('camera_yaw_rad','marker_id','marker_side_m','pick_tolerance_m'):
         check(fixture[key]==BENCH[key], f'Installed {key} differs from recorded fixture')
     for group in ('inspection', 'bearings'):
         installed = BENCH[group].copy()
@@ -197,10 +216,10 @@ def verify_trial(trial, board, weights):
         previous_host = plan['host']
         check(0 < plan['solve_ms'] and 0 < plan['roundtrip_ms'] and 0 < seat['roundtrip_ms'],
               'Invalid board timing')
-        targets, destination = expected_targets(obs, i)
+        targets, destination = expected_targets(obs, i, archive_bench=archive_bench)
         if any(r['stage'] == 'at_entry' and r['idx'] == i for r in stages['TrayDatum']):
-            entry = (*destination[:2], destination[2]+BENCH['tray']['collar_height_m'],
-                     BENCH['handoff']['hold_rad'])
+            entry = (*destination[:2], destination[2]+fixture['tray']['collar_height_m'],
+                     fixture['handoff']['hold_rad'])
             targets = (*targets[:5], entry, *targets[5:])
         check(np.allclose(targets, plan['targets_m_rad'], rtol=0, atol=1e-7)
               and dist(destination, stages['APPROACH_PICK'][i]['target_m']) < 1e-7,
@@ -229,7 +248,7 @@ def verify_trial(trial, board, weights):
                   'Next feed preceded board seat confirmation or action result')
         if action_goals:
             check_goal(action_goals[i],pick,obs,plan,i,seen_uuids)
-        frame = verify_seat(seat, i, trial, board)
+        frame = verify_seat(seat, i, trial, board, archive_bench=archive_bench)
         check(placed_stamp < frame['sim_stamp_ns'], 'Board seating frame is not fresh')
         if stages['SeatVerificationReady']:
             offset = frame['pockets'][i]['candidates'][0]['offset_mm']

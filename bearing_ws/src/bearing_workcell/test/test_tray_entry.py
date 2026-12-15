@@ -1,4 +1,4 @@
-"""Moving suction tray insertion, independent of the fixed mixed-size plate."""
+"""Insertion into the moving team tray with a virtual handover datum."""
 from unittest.mock import Mock
 
 import numpy as np
@@ -51,7 +51,9 @@ def test_measured_release_and_interpolated_entry_stay_inside_collar(idx, monkeyp
 
 
 def test_moving_tray_plan_cannot_omit_entry():
-    target = (.045, .124, .0159, H['hold_rad'])
+    x, y, z = trial.SLOT
+    dx, dy = pockets()[1]
+    target = (x+dx, y+dy, z+T['floor_m']+trial.HEIGHT/2+T['collar_height_m'], H['hold_rad'])
     q = solve(*target)
     assert verify_solution([target]*9, [q]*9, arm.joint_limits()) < .3
     with pytest.raises(ValueError, match='joint array'):

@@ -46,9 +46,11 @@ def trial(folder):
     if not rows:
         raise ValueError('No completed diagnostic records')
     samples, steps = [], {}
+    released = None
     for row in rows:
         p = row['phase']
         if p == 'feed':
+            released = None
             i = row['idx']
             steps = dict(name=f'포켓 {i}', feed=None, before=picture(folder/f'inspect-{i}.png'),
                          after=picture(folder/f'seated-{i}.png'))
@@ -73,6 +75,13 @@ def trial(folder):
             steps['result'] = row['response']
         if p == 'RELEASE':
             steps.update(arm=row['step_ms'], physical=row['centre_err_mm'])
+            released = row
+        if (p == 'TrayDatum' and row.get('stage') == 'after_retract' and released
+                and row['idx'] == released.get('idx') and 0 <= row['idx'] < len(released.get('parts_world_m', []))):
+            # A moving tray can shift. Compare XY in the same world frame after retraction.
+            part = released['parts_world_m'][row['idx']]
+            steps['pocket_xy_mm'] = 1000 * float(np.linalg.norm(
+                np.array(part[:2]) - row['datum_world_m'][:2]))
         if p == 'verify' and len(samples) > row['idx']:
             samples[row['idx']].setdefault('optical', row['optical_mm'])
         if p == 'joint_request':
@@ -91,6 +100,7 @@ def trial(folder):
         samples.append(dict(name='초기화', error=rows[-1].get('reason', '기록 부족')))
     total = rows[-1]['t_ms']
     return dict(label=folder.name, samples=samples, total=total, passed=rows[-1]['phase']=='PASS',
+                virtual_grip=any(r['phase']=='handoff' and r.get('virtual_grip') is True for r in rows),
                 controller_fault=first_controller_fault(folder),
                 feed=sum(feed_times) if feed_times else None,
                 feed_measured=len(feed_times), feed_missing=feed_missing,

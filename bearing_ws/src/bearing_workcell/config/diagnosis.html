@@ -35,6 +35,7 @@ function tab(name,fn){btn(nav,name,()=>{main.replaceChildren();fn(el(main,'secti
 function select(box,labels,fn){let s=el(box,'select');s.setAttribute('aria-label','기록 선택');labels.forEach(l=>el(s,'option',l));let d=el(box,'article');s.onchange=()=>{d.replaceChildren();fn(d,s.selectedIndex)};s.onchange()}
 if(data.trials.length)tab('공정별 소요 시간',box=>select(box,data.trials.map(t=>(t.passed?'통과':'중단')+' · '+t.label), (b,index)=>{
  const t=data.trials[index], partial=t.feed_missing>0
+ if(t.virtual_grip)el(b,'p','개방형 트레이 · 가상 파지점과 고정 조인트로만 인계했습니다. 실물의 손잡이와 흡착 성능은 검증하지 않았습니다.')
  const fault=t.controller_fault
  if(fault){
   el(b,'h2','중앙 제어기 최초 오류 · '+fault.event+' · '+fault.fail_code)
@@ -47,14 +48,15 @@ if(data.trials.length)tab('공정별 소요 시간',box=>select(box,data.trials.
  el(b,'hr');const list=el(b,'div',null,'strip'), d=el(b,'div');d.setAttribute('aria-live','polite')
  t.samples.forEach(s=>btn(list,s.name+(s.error?' · 중단':''),()=>{d.replaceChildren()
  if(s.target)el(d,'h2',s.serial+'번째 공급 · 주문 '+s.target+' · 검사 '+(s.result?.part_type??'미확인')+' '+(s.result?.verdict??'')+' → '+(s.route??'보류'))
- stats(d,[[s.recovered?'공급 (재접속 복구)':'공급',s.feed===null?'미측정':sec(s.feed)],['검사',sec(s.result?.step_ms)],['팔 동작',sec(s.arm)],['적재 직후 영상 오차',mm(s.optical)],[s.retracted_mm==null?'해제 시 위치 오차':'퇴피 후 위치 오차',mm(s.retracted_mm??s.physical)]])
+ stats(d,[[s.recovered?'공급 (재접속 복구)':'공급',s.feed===null?'미측정':sec(s.feed)],['검사',sec(s.result?.step_ms)],['팔 동작',sec(s.arm)],['적재 직후 영상 오차',mm(s.optical)],[s.retracted_mm==null?'목표 위치 오차':'퇴피 후 위치 오차',mm(s.retracted_mm??s.physical)]])
+ if(s.pocket_xy_mm!=null)el(d,'p','퇴피 후 모의 포켓 중심 기준 수평 오차 '+s.pocket_xy_mm.toFixed(3)+' mm')
  if(s.error){el(d,'h2','시험 도구 중단 · '+s.stage+' · '+s.error)
  if(s.joint)el(d,'p','마지막 요청 '+s.joint+' · 조인트 응답, /clock, Gazebo 로그 순으로 확인')
  if(!s.after)el(d,'p','실패 시점 사진이 없습니다. 직전 공급 사진과 카메라 송신 시각, /clock 및 서비스 응답 기록을 대조하세요.')}
  if(s.action)el(d,'p','액션 진행 · '+s.action.feedback.join(' → ')+'　'+s.action.fail_code)
  if(s.before_feed)el(d,'p','공급 전 사진은 시각 대조용입니다. 판정에 사용한 원본은 Jetson 검사 기록에서 확인하세요.')
  let row=el(d,'div',null,'figure');photo(row,s.before_feed?'공급 직전 · 노트북':'공급 직후 · 노트북',s.before);photo(row,s.error?'실패 시점':'팔 회피 후 · 상단 카메라',s.after)}))
- if(t.transfer)btn(list,'모의 인수 후',()=>{d.replaceChildren();photo(d,'시험용 흡착컵 이송 · 고정 조인트 사용',t.transfer)})
+ if(t.transfer)btn(list,'모의 인수 후',()=>{d.replaceChildren();photo(d,'모의 이송 · 고정 조인트 사용',t.transfer)})
  list.children[t.samples.length-1].click()
 }))
 const labels={clear:'일반 조명',bright_mark:'밝은 선',fine_mark:'가는 선',dark_mark:'어두운 선',dim:'어두운 조명',glare:'난반사',no_marker:'마커 가림',empty:'빈 벨트'}

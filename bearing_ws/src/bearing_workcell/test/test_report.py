@@ -9,6 +9,19 @@ import pytest
 from bearing_workcell.report import inspection, render, trial
 
 
+def test_open_tray_report_distinguishes_pocket_xy_from_fixed_target(tmp_path):
+    rows = [dict(phase='feed', idx=0),
+            dict(phase='RELEASE', idx=0, step_ms=9000, centre_err_mm=.67,
+                 parts_world_m=[[.013, .0796, .18585]]),
+            dict(phase='TrayDatum', idx=0, stage='after_retract', datum_world_m=[.013, .0791, .18584]),
+            dict(phase='handoff', virtual_grip=True), dict(phase='PASS', t_ms=10100)]
+    (tmp_path/'telemetry.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in rows))
+    report = trial(tmp_path)
+    assert report['virtual_grip'] is True
+    assert report['samples'][0]['physical'] == .67
+    assert report['samples'][0]['pocket_xy_mm'] == pytest.approx(.5)
+
+
 def test_report_keeps_first_controller_fault_and_later_observer_timeout(tmp_path):
     rows = [dict(phase='feed', idx=0),
             dict(phase='failed', t_ms=8000, during='inspect-0', reason='COM_TIMEOUT')]

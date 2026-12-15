@@ -5,6 +5,7 @@ import json
 from math import dist, isfinite
 from pathlib import Path
 import sys
+from typing import NamedTuple
 
 import yaml
 
@@ -17,6 +18,54 @@ from bearing_workcell.evidence import read_records
 def check(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+class RecordedLayout(NamedTuple):
+    pockets: tuple
+    contact_m: float
+    legacy: bool
+
+
+def recorded_layout(bench):
+    """Reconstruct the moving fixture from the run snapshot, without loading ROS."""
+    tray = bench['tray']
+    axes = ('suction_col_pitch_m', 'suction_row_pitch_m')
+    legacy = any(key in tray for key in axes)
+    if legacy:
+        check(all(key in tray for key in axes), 'Incomplete archived suction pitch')
+        dx, dy = (tray[key] for key in axes)
+        contact = tray['height_m']
+    else:
+        dx = dy = bench['pocket_pitch_m']
+        check('handle_contact_m' in tray, 'Missing team handle datum')
+        contact = tray['handle_contact_m']
+        check(contact > tray['height_m'] > 0, 'Handle datum must be above the tray body')
+    check(all(isfinite(v) and v > 0 for v in (dx, dy, contact)), 'Invalid recorded tray layout')
+    centres = tuple((col * dx, row * dy) for row in (-.5, .5) for col in (-1, 0, 1))
+    return RecordedLayout(centres, contact, legacy)
+
+
+def check_handover_poses(poses, bench, slot, deck, before):
+    """Check planned world coordinates separately from simulated tracking errors."""
+    layout = recorded_layout(bench)
+    tolerance = bench['handoff']['pad_tolerance_m']
+    lift = bench['handoff']['lift_m']
+    start = before if layout.legacy else slot
+    touch = [*start[:2], start[2] + layout.contact_m]
+    drop = [*deck[:2], deck[2] + layout.contact_m]
+    # Archived suction trials crossed the cell at a single deck-based height.
+    top = [*start[:2], (drop if layout.legacy else touch)[2] + lift]
+    over = [*deck[:2], drop[2] + lift]
+    stages = ['park', 'approach', 'touch_pad', 'lift', 'above_deck', 'deck_contact', 'retreat']
+    check([p['stage'] for p in poses] == stages, 'Missing measured Dobot poses')
+    for pose, goal in zip(poses, (None, top, touch, top, over, drop, over)):
+        if goal is not None:
+            check(dist(pose['goal_m'], goal) <= 1e-8, 'Wrong simulated handover waypoint')
+        check(dist(pose['goal_m'], pose['cup_m']) <= tolerance, 'Tool missed waypoint')
+        if pose['stage'] in ('touch_pad', 'lift', 'above_deck', 'deck_contact'):
+            tray_top = list(pose['tray_m'])
+            tray_top[2] += layout.contact_m
+            check(dist(pose['cup_m'], tray_top) <= tolerance, 'Tray did not follow tool')
 
 
 def audit_dobot(folder, cfg, bench, transfer, handoff, actions, poses):
@@ -38,7 +87,9 @@ def audit_dobot(folder, cfg, bench, transfer, handoff, actions, poses):
     check(0 < action['result']['step_ms'] < cfg['timeouts_ms']['handover_action'],
           'Dobot action duration')
     before, after = transfer['tray_before_m'], transfer['tray_after_m']
+    slot_world = [slot[0], slot[1], offsets['table_height_abs'] + slot[2]]
     dock_world = [dock[0], dock[1], offsets['table_height_abs'] + dock[2]]
+    check(dist(before, slot_world) <= fixture['pad_tolerance_m'], 'Tray missed slot target')
     delta_mm = [1000*(b-a) for a,b in zip(before, after)]
     check(dist(transfer['deck_target_m'], dock_world) <= 1e-8, 'Wrong dock target')
     check(dist(after, dock_world) <= fixture['pad_tolerance_m'], 'Tray missed deck target')
@@ -50,15 +101,7 @@ def audit_dobot(folder, cfg, bench, transfer, handoff, actions, poses):
     errors = transfer['part_error_mm']
     check(len(errors) == cfg['system']['tray_capacity']
           and all(0 <= err <= fixture['part_tolerance_m']*1000 for err in errors), 'Dobot tray retention')
-    check([p['stage'] for p in poses] ==
-          ['park','approach','touch_pad','lift','above_deck','deck_contact','retreat'],
-          'Missing measured Dobot poses')
-    for pose in poses:
-        check(dist(pose['goal_m'], pose['cup_m']) <= fixture['pad_tolerance_m'], 'Cup missed waypoint')
-        if pose['stage'] in ('lift','above_deck','deck_contact'):
-            tray_top = list(pose['tray_m'])
-            tray_top[2] += bench['tray']['height_m']
-            check(dist(pose['cup_m'], tray_top) <= fixture['pad_tolerance_m'], 'Tray did not follow cup')
+    check_handover_poses(poses, bench, slot_world, dock_world, before)
     commands = json.loads((folder/'dobot-commands.json').read_text())
     check(isinstance(commands, list) and len(commands) == action['motor_commands'] > 0,
           'Dobot motor command evidence')
@@ -93,6 +136,12 @@ def audit(folder):
     vision = actions('Jetson')
     arm = actions('PickPlace')
     targets = actions('APPROACH_PICK')
+    layout = recorded_layout(bench)
+    sx, sy, sz = cfg['workspace_offsets_m']['slot_a_origin']
+    centre_z = sz + bench['tray']['floor_m'] + bench['bearings']['608ZZ'][2]/2
+    for target, (dx, dy) in zip(targets, layout.pockets):
+        check(dist(target['target_m'], (sx+dx, sy+dy, centre_z)) < 1e-7,
+              'PickPlace target differs from recorded tray layout')
     seats = actions('RELEASE')
     datums = select('TrayDatum')
     if datums:
@@ -146,12 +195,17 @@ def audit(folder):
     check(len(moved)==1 and len(select('handoff'))==1, 'Missing handoff')
     check(moved[0]['t_ms']-select('handoff')[0]['t_ms'] < limits['handover_action'], 'Handoff timeout')
     transfer = moved[0]
+    if not layout.legacy:
+        check(transfer.get('virtual_grip') is True and select('handoff')[0].get('virtual_grip') is True,
+              'Missing virtual grip evidence')
     if transfer.get('method') == 'dobot_hil':
         audit_dobot(folder, cfg, bench, transfer, select('handoff')[0], select('DobotHandover'), select('DobotPose'))
     else:
         check(dist(transfer['delta_mm'], [-1000*fixture['transport_m'], 0, 1000*fixture['lift_m']])
               <= fixture['pad_tolerance_m']*1000, 'Transport mismatch')
     return dict(run=folder.name, total_ms=rows[-1]['t_ms'],
+                simulated_contact='legacy_suction' if layout.legacy else 'virtual_handle',
+                contact_above_support_mm=layout.contact_m*1000,
                 feed_ms=[r['step_ms'] for r in feeds], inspect_ms=[r['response']['step_ms'] for r in vision],
                 action_ms=[r['step_ms'] for r in arm], arm_ms=[r['step_ms'] for r in seats],
                 release_mm=[round(r['place_err_mm'],3) for r in arm],

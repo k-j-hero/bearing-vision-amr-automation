@@ -20,7 +20,7 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from bearing_interfaces.action import HandoverTray
 from .evidence import dump
 from .geometry import shape, tag, vec
-from .handoff_fixture import verify_suction_datums
+from .handoff_fixture import verify_team_datums
 from .hardware import cup_seconds, handoff_check, MAGICIAN
 from .pick_action import wait
 from .settings import BENCH, CFG, OFFSETS, timeout
@@ -94,10 +94,42 @@ def arm_model():
 
 
 def deck_model():
+    """Fixed test deck. The tray remains a free body after the virtual release."""
     doc, model = make_model('part_a_tb3_deck_hil', stationary=True)
     link = ET.SubElement(model, 'link', name='support')
-    # Only a fixed, level, tray-sized support at the team deck centre and height.
-    shape(link, 'deck', (0,0,-.003), (T['width_m']+.012,T['depth_m']+.012,.006), '.22 .32 .29')
+    deck = BENCH['deck_fixture']
+    opening = np.asarray(deck['opening_m'], dtype=float)
+    tray = np.array([T['width_m'], T['depth_m']])
+    lip, bevel = deck['lip_m'], deck['bevel_m']
+    kp, kd = deck['support_kp'], deck['support_kd']
+    # Preserve the independent fixture's original base footprint and support Z.
+    footprint = tray + .012
+    if (opening.shape != (2,) or not np.all(np.isfinite([lip, bevel, kp, kd]))
+            or not 0 < 2*bevel < lip or min(kp, kd) <= 0 or not np.all(
+                (opening > tray) & (opening + 4*bevel <= footprint))):
+        raise ValueError('Invalid deck opening, bevel or support contact')
+    color = '.22 .32 .29'
+    shape(link, 'deck', (0, 0, -.003), (*footprint, .006), color)
+    # Limit ODE contact chatter at the loaded tray/deck interface. Leave the
+    # conveyor, bearing contacts, joint solver and friction settings unchanged.
+    floor = link.find("collision[@name='deck']")
+    ode = ET.SubElement(ET.SubElement(ET.SubElement(floor, 'surface'), 'contact'), 'ode')
+    tag(ode, 'kp', kp)
+    tag(ode, 'kd', kd)
+    # The upper half of a rotated square provides a 45° entry. Its inner
+    # corner touches the vertical wall at lip - bevel, never inside the opening.
+    for axis in range(2):
+        span = opening[1-axis]
+        for sign in (-1, 1):
+            xy = [0., 0.]
+            xy[axis] = sign * (opening[axis]/2 + bevel)
+            yaw = axis*pi/2
+            wall = f'rail_{axis}_{sign}'
+            shape(link, wall, (*xy, (lip-bevel)/2), (2*bevel, span, lip-bevel),
+                  color, rpy=(0, 0, yaw))
+            side = np.sqrt(2)*bevel
+            shape(link, wall+'_entry', (*xy, lip-bevel), (side, span, side),
+                  color, rpy=(0, pi/4, yaw))
     return ET.tostring(doc, encoding='unicode')
 
 
@@ -109,6 +141,14 @@ def coordinates(xyz):
 def cartesian(polar):
     r, yaw, h = polar
     return MOUNT + [r*cos(yaw), r*sin(yaw), h]
+
+
+def handover_targets(source, destination):
+    """Team waypoints in Gazebo world metres, measured from each support plane."""
+    grip = np.array([0., 0., TrayProfile.TEAM.contact_m])
+    lift = np.array([0., 0., H['lift_m']])
+    start, end = source + grip, destination + grip
+    return start + lift, start, start + lift, end + lift, end, end + lift
 
 
 def solve(xyz):
@@ -134,7 +174,6 @@ class DobotHIL:
         self.trial = trial
         self.node = trial.node
         self.require_free_endpoint()
-        self.high = max(SLOT[2], DECK[2]) + TrayProfile.SUCTION.contact_m + H['lift_m']
         self.group = ReentrantCallbackGroup()
         self.commands = []
         self.before = None
@@ -214,7 +253,7 @@ class DobotHIL:
         tray = self.trial.pos('trial_slot_a')
         self.trial.record('DobotPose', stage=label, goal_m=target.tolist(), cup_m=actual.tolist(),
                           tray_m=tray.tolist())
-        if carrying and np.linalg.norm(tray + [0,0,TrayProfile.SUCTION.contact_m] - actual) > H['pad_tolerance_m']:
+        if carrying and np.linalg.norm(tray + [0,0,TrayProfile.TEAM.contact_m] - actual) > H['pad_tolerance_m']:
             raise RuntimeError('Tray did not follow the cup at '+label)
 
     def segment(self, start, end, label, carrying=False):
@@ -241,11 +280,7 @@ class DobotHIL:
             goal.publish_feedback(HandoverTray.Feedback(phase=PHASES[k], progress_ratio=progress))
         try:
             from .trial import name
-            contact = TrayProfile.SUCTION.contact_m
-            pad = self.before + [0,0,contact]
-            drop = DECK + [0,0,contact]
-            top = np.array([pad[0],pad[1],self.high])
-            over = np.array([drop[0],drop[1],self.high])
+            top, pad, lifted, over, drop, retreat = handover_targets(SLOT, DECK)
             feedback(0,0.)
             self.segment(self.park,top,'approach')
             self.segment(top,pad,'touch_pad')
@@ -253,15 +288,15 @@ class DobotHIL:
             for idx in range(CFG['system']['tray_capacity']):
                 self.trial.join('trial_slot_a', f'pocket_{idx}', name(idx),'body', f'seat_{idx}')
             self.trial.join(MODEL,'tip','trial_slot_a','pad','dobot_suction_hil')
-            self.segment(pad,top,'lift',True)
+            self.segment(pad,lifted,'lift',True)
             feedback(2,.5)
-            self.segment(top,over,'above_deck',True)
+            self.segment(lifted,over,'above_deck',True)
             self.segment(over,drop,'deck_contact',True)
             feedback(3,.9)
             self.trial.release(MODEL,'trial_slot_a','dobot_suction_hil')
             for idx in range(CFG['system']['tray_capacity']):
                 self.trial.release('trial_slot_a',name(idx), f'seat_{idx}')
-            self.segment(drop,over,'retreat')
+            self.segment(drop,retreat,'retreat')
             sleep(.20)
             self.after=self.trial.pos('trial_slot_a')
             if np.linalg.norm(self.after-DECK)>H['pad_tolerance_m']:
@@ -292,7 +327,7 @@ class DobotHIL:
     def measure_parts(self, tray):
         from .trial import HEIGHT, name
         errors=[]
-        for i,(dx,dy) in enumerate(TrayProfile.SUCTION.pockets()):
+        for i,(dx,dy) in enumerate(TrayProfile.TEAM.pockets()):
             err=float(np.linalg.norm(self.trial.pos(name(i))-tray-[dx,dy,T['floor_m']+HEIGHT/2]))
             if err>H['part_tolerance_m']:
                 raise RuntimeError(f'Pocket {i} centre error {err*1000:.2f} mm')
@@ -303,14 +338,14 @@ class DobotHIL:
         from .trial import name
         trial=self.trial
         indices=range(CFG['system']['tray_capacity'])
-        trial.record('handoff',method='dobot_hil',before_m=[trial.pos(name(i)).tolist() for i in indices])
+        trial.record('handoff', virtual_grip=True, method='dobot_hil',before_m=[trial.pos(name(i)).tolist() for i in indices])
         frame,_=trial.verify_frame(indices)
         if not cv2.imwrite(str(trial.trace/'filled.png'),frame):
             raise OSError('Could not write filled tray frame')
         before = trial.pos('trial_slot_a')
         if np.linalg.norm(before-SLOT)>H['pad_tolerance_m']:
             raise RuntimeError('Tray off datum')
-        verify_suction_datums(trial.pos, before)
+        verify_team_datums(trial.pos, before)
         self.measure_parts(before)
         handoff_check(before, H['dry_mass_kg']+len(indices)*BENCH['bearings']['608ZZ'][3])
         feedback=[]
@@ -331,12 +366,12 @@ class DobotHIL:
             if response.status!=GoalStatus.STATUS_SUCCEEDED or not result.success or feedback!=PHASES:
                 raise RuntimeError('Dobot HIL action failed: '+str(result))
             cup=trial.pos(TOOL)
-            trial.record('transfer',method='dobot_hil',delta_mm=((self.after-self.before)*1000).tolist(),
+            trial.record('transfer', virtual_grip=True, method='dobot_hil',delta_mm=((self.after-self.before)*1000).tolist(),
                          expected_delta_mm=((DECK-SLOT)*1000).tolist(),tray_before_m=self.before.tolist(),
                          tray_after_m=self.after.tolist(),deck_target_m=DECK.tolist(),
-                         cup_clearance_m=float(cup[2]-self.after[2]-TrayProfile.SUCTION.contact_m),
+                         cup_clearance_m=float(cup[2]-self.after[2]-TrayProfile.TEAM.contact_m),
                          part_error_mm=self.part_errors,retention_released=True)
-            print('PASS: same-world articulated handover, released 6/6 on deck',flush=True)
+            print('PASS: virtual grip only, released 6/6 on simulated deck',flush=True)
         finally:
             dump(trial.trace/'dobot-commands.json',self.commands)
             self.client.destroy()
