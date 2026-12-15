@@ -21,7 +21,7 @@ from .arm import SO101
 from .evidence import DiagnosticSeries, new_run, metadata
 from .camera import Camera
 from .check import feed
-from .handoff_fixture import H, RADIAL_GAP, verify_team_datums
+from .handoff_fixture import H, verify_team_datums
 from .hardware import handoff_check, cup_seconds
 from .hil import spinning
 from .hil_plan import JetsonPlanner
@@ -39,6 +39,26 @@ HEIGHT = BENCH['bearings']['608ZZ'][2]
 
 def name(i):
     return f'piece_{i}' if i else 'bearing'
+
+
+def check_fit(record, part_type, idx, delta, *, releasing):
+    """Compare actual centre with the seated centre in the pocket frame, in metres."""
+    spec = '608ZZ' if part_type == 'DUMMY_608' else part_type
+    gap = (T['pocket_diameter_m'] - BENCH['bearings'][spec][1])/2
+    target_z = H['drop_clearance_m'] if releasing else 0.
+    radial = float(np.linalg.norm(delta[:2]))
+    dz = float(delta[2] - target_z)
+    stage = 'before_detach' if releasing else 'after_retract'
+    if not np.isfinite([radial, dz, gap]).all() or gap <= 0:
+        raise PickFailure('JIG_GRASP_FAIL', 'Invalid pocket geometry')
+    # Loaded parts may touch the wall. At entry they must still have free clearance.
+    fits = radial < gap - 1e-12 if releasing else radial <= gap + 1e-12
+    accepted = fits and abs(dz) <= H['seat_z_tolerance_m']
+    record('PocketFit', idx=idx, part_type=part_type, stage=stage, accepted=accepted,
+           radial_mm=radial*1000, gap_mm=gap*1000, dz_mm=dz*1000, reference_z_mm=target_z*1000)
+    if not accepted:
+        raise PickFailure('JIG_GRASP_FAIL', f'Pocket {idx} clearance at {stage}: '
+                          f'xy={radial*1000:.3f}/{gap*1000:.3f} mm, dz={dz*1000:.3f} mm')
 
 
 class Trial:
@@ -105,8 +125,8 @@ class Trial:
             raise RuntimeError(f'JIG_GRASP_FAIL: {request} {getattr(response, "message", "")}')
         return response
 
-    def pos(self, body):
-        query = GetEntityState.Request(name=body, reference_frame='world')
+    def pos(self, body, *, reference='world'):
+        query = GetEntityState.Request(name=body, reference_frame=reference)
         p = self.call(GetEntityState, query).state.pose.position
         point = np.array((p.x, p.y, p.z))
         if not np.isfinite(point).all():
@@ -165,7 +185,6 @@ class Trial:
                         error_mm=float(np.linalg.norm(delta)*1000))
             if np.linalg.norm(delta) > H['pad_tolerance_m']:
                 raise PickFailure('JIG_GRASP_FAIL', f'Pocket {idx} shifted at {stage}')
-            return datum
 
         self.move_part(idx, xyz, name(idx), HEIGHT, dst, feedback,
                        [name(i) for i in range(idx+1)], check_pocket=check_pocket)
@@ -186,7 +205,8 @@ class Trial:
         self.record('JetsonSeat', idx=idx, timing='before_result', after_stamp_ns=after_stamp, **seat)
         return float(seat['place_err_mm'])
 
-    def move_part(self, idx, xyz, part, height, dst, feedback, measured_parts, *, check_pocket=None):
+    def move_part(self, idx, xyz, part, height, dst, feedback, measured_parts, *,
+                  check_pocket=None, before_release=None):
         t = monotonic()
         # Monotonic boundaries, in ms since entering move_part. Keep the ROS
         # feedback contract separate from the actual closing/opening strokes.
@@ -261,9 +281,12 @@ class Trial:
         if np.linalg.norm(actual[:2]-dst[:2]) > H['part_tolerance_m']:
             raise RuntimeError('JIG_GRASP_FAIL: off target')
         if check_pocket:
-            centre = check_pocket('before_detach')
-            if np.linalg.norm(actual[:2]-centre[:2]) >= RADIAL_GAP:
-                raise PickFailure('JIG_GRASP_FAIL', 'Insufficient pocket clearance before release')
+            check_pocket('before_detach')
+            # Sample both bodies in one physics step, including the tray's tilt.
+            delta = self.pos(part, reference=f'trial_slot_a::pocket_{idx}')
+            check_fit(self.record, '608ZZ', idx, delta, releasing=True)
+        if before_release:
+            before_release(actual)
         mark('release')
         feedback('RELEASE', 0.8)
         self.release('so101', part, 'pick_joint')
@@ -287,6 +310,8 @@ class Trial:
               'elapsed (s)', round(monotonic()-t, 2), flush=True)
         if check_pocket:
             check_pocket('after_retract')
+            delta = self.pos(part, reference=f'trial_slot_a::pocket_{idx}')
+            check_fit(self.record, '608ZZ', idx, delta, releasing=False)
         if err > H['part_tolerance_m']:
             raise RuntimeError('JIG_GRASP_FAIL: part not seated')
         if monotonic()-t > timeout('pick_place_action'):

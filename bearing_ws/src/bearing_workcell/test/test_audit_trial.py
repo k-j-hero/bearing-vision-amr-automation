@@ -20,6 +20,19 @@ def review():
         yield audit_jetson_trial
 
 
+@pytest.mark.parametrize('field,invalid', [('accepted', False), ('radial_mm', .55), ('dz_mm', .301),
+                                          ('part_type', '606ZZ'), ('reference_z_mm', 0.),
+                                          ('gap_mm', .60), ('idx', 1), ('radial_mm', np.nan)])
+def test_replay_rejects_invalid_entry_even_for_successful_action(review, field, invalid):
+    from audit_trial import audit_fit
+    row = dict(idx=0, part_type='608ZZ', stage='before_detach', accepted=True,
+               radial_mm=.1, gap_mm=.55, dz_mm=.02, reference_z_mm=1.5)
+    audit_fit(row, BENCH, '608ZZ', 0, 'before_detach')
+    row[field] = invalid
+    with pytest.raises(ValueError, match='Pocket clearance'):
+        audit_fit(row, BENCH, '608ZZ', 0, 'before_detach')
+
+
 @pytest.mark.parametrize('legacy', [False, True])
 def test_recorded_grid_matches_plan_and_optical_centres(review, legacy):
     from verify_seating import pocket

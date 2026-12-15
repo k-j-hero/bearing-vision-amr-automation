@@ -20,6 +20,21 @@ def check(condition, message):
         raise ValueError(message)
 
 
+def audit_fit(row, bench, part, idx, stage):
+    """Reject nominally successful traces outside the individual pocket limits."""
+    spec = '608ZZ' if part == 'DUMMY_608' else part
+    gap = (bench['tray']['pocket_diameter_m']-bench['bearings'][spec][1])*500
+    entry = stage == 'before_detach'
+    ref = 1000*bench['handoff']['drop_clearance_m'] if entry else 0.
+    radial = row['radial_mm']
+    check(row['idx'] == idx and row['part_type'] == part and row['stage'] == stage
+          and row['accepted'] is True and gap > 0 and abs(row['gap_mm']-gap) < 1e-9
+          and abs(row['reference_z_mm']-ref) < 1e-9
+          and 0 <= radial and (radial < gap-1e-9 if entry else radial <= gap+1e-9)
+          and abs(row['dz_mm']) <= 1000*bench['handoff']['seat_z_tolerance_m'],
+          'Pocket clearance or height mismatch')
+
+
 class RecordedLayout(NamedTuple):
     pockets: tuple
     contact_m: float
@@ -143,6 +158,15 @@ def audit(folder):
         check(dist(target['target_m'], (sx+dx, sy+dy, centre_z)) < 1e-7,
               'PickPlace target differs from recorded tray layout')
     seats = actions('RELEASE')
+    if 'seat_z_tolerance_m' in fixture:
+        fits = select('PocketFit')
+        check(len(fits) == 2*n, 'Missing moving tray clearance checks')
+        for i in range(n):
+            before, after = fits[2*i:2*i+2]
+            audit_fit(before, bench, '608ZZ', i, 'before_detach')
+            audit_fit(after, bench, '608ZZ', i, 'after_retract')
+            check(targets[i]['t_ms'] <= before['t_ms'] <= seats[i]['t_ms'] <= after['t_ms']
+                  <= arm[i]['t_ms'], 'Pocket measurement order')
     datums = select('TrayDatum')
     if datums:
         stages = ('before_lower', 'after_detach', 'after_retract')

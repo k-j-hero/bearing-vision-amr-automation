@@ -4,6 +4,7 @@ belt_width_m: 0.110
 body_length_m: 0.345
 body_width_m: 0.140
 pocket_pitch_m: 0.032
+ng_plate_m: [0.085, 0.080]  # Independent stopped-belt fixture. Origin is the shared NG centre.
 camera_hfov_rad: 1.204277184
 camera_rate_hz: 15
 poll_ms: 50
@@ -68,6 +69,8 @@ handoff:
   transport_m: 0.065
   pad_tolerance_m: 0.002
   part_tolerance_m: 0.003
+  # Independent Gazebo fixture only. Measured from expected centre Z, not camera pixels.
+  seat_z_tolerance_m: 0.0003
   pre_place_m: 0.042
   drop_clearance_m: 0.0015
   open_rad: 0.12

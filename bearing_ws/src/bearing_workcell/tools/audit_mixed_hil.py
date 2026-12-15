@@ -12,7 +12,7 @@ import numpy as np
 import yaml
 
 from audit_jetson_trial import point, recorded_bench, signature
-from audit_trial import check
+from audit_trial import audit_fit, check
 from verify_mixed_hil import ORDERS, order_inputs
 from bearing_workcell.arm import joint_limits
 from bearing_workcell.evidence import dev_path, read_records
@@ -204,6 +204,9 @@ def verify_action(take, row, body, seen, urdf, limits, *, team_controller=False,
     seen.add(token)
     verify_goal(goal, row, team_controller=team_controller)
     dst = destination(goal)
+    if idx < 0:
+        reject = take('RejectTarget', part=body, retained=[])
+        check(dist(dst, reject['target_m']) < 1e-7, 'Expected empty NG fixture')
     route = take('route', part=body, part_type=goal.part_type, slot=slot, idx=idx, verdict=goal.verdict)
     plan = take('JetsonPlan', idx=idx, host=start['host'])
     guided = route.get('guided_descent', False)
@@ -217,6 +220,8 @@ def verify_action(take, row, body, seen, urdf, limits, *, team_controller=False,
     table = OFFSETS['table_height_abs']
     lifted = take('GRASP', idx=idx)['lifted_world_m']
     moved = take('MOVE_PLACE', idx=idx)['actual_world_m']
+    if idx >= 0:
+        audit_fit(take('PocketFit'), BENCH, goal.part_type, idx, 'before_detach')
     check(lifted[2] >= table + goal.pick_z_m - part_height(goal.part_type)/2 + .008
           and dist(moved[:2], dst[:2])*1000 <= TOL_MM, 'Lift or transfer mismatch')
     take('joint_request', joint='pick_joint', service='Detach')
@@ -230,6 +235,8 @@ def verify_action(take, row, body, seen, urdf, limits, *, team_controller=False,
           and np.allclose(clear['joints_rad'], BENCH['park_rad'] if park is None else park,
                           atol=BENCH['joint_tolerance_rad'], rtol=0),
           'Release or parking error')
+    if idx >= 0:
+        audit_fit(take('PocketFit'), BENCH, goal.part_type, idx, 'after_retract')
     measured = take('route_verified', source='gazebo_ground_truth', part=body)
     offset = dist(dst, measured['measured_m'])*1000
     check(dist(dst, measured['target_m']) < 1e-7 and offset <= TOL_MM

@@ -27,12 +27,15 @@ def test_measured_release_and_interpolated_entry_stay_inside_collar(idx, monkeyp
     dest = trial.SLOT + [*pockets()[idx], T['floor_m'] + h/2]
     centre = dest + [0., 0., trial.TABLE]
     low = centre + [0., 0., H['drop_clearance_m']]
-    task.pos = Mock(side_effect=[grasp, grasp, grasp+[0., 0., .01], low, centre, centre])
-    pocket = Mock(return_value=centre)
+    task.pos = Mock(side_effect=[grasp, grasp, grasp+[0., 0., .01], low,
+                                low-centre, centre, centre, np.zeros(3)])
+    pocket = Mock()
     task.move_part(idx, source, 'part', h, dest, Mock(), ['part'], check_pocket=pocket)
     assert [c.args[0] for c in pocket.call_args_list] == [
         'before_lower', 'at_entry', 'before_detach', 'after_detach', 'after_retract']
     task.release.assert_called_once()
+    assert [c.kwargs['reference'] for c in task.pos.call_args_list if c.kwargs] == [
+        f'trial_slot_a::pocket_{idx}']*2
     commands = task.arm.move.call_args_list
     assert len(commands) == 10  # nine targets and the park pose
     assert all(c.kwargs['settle'] for c in commands[5:7])
@@ -43,8 +46,8 @@ def test_measured_release_and_interpolated_entry_stay_inside_collar(idx, monkeyp
     assert tcp[2] == pytest.approx(low[2]-trial.TABLE, abs=1.e-6)
     # A shifted datum at release must stop this run before a detach is sent.
     task.release.reset_mock()
-    task.pos.side_effect = [grasp, grasp, grasp+[0., 0., .01], low]
-    pocket.return_value = centre + [RADIAL_GAP*1.01, 0., 0.]
+    task.pos.side_effect = [grasp, grasp, grasp+[0., 0., .01], low,
+                            low-centre-[RADIAL_GAP*1.01, 0., 0.]]
     with pytest.raises(trial.PickFailure, match='clearance'):
         task.move_part(idx, source, 'part', h, dest, Mock(), ['part'], check_pocket=pocket)
     task.release.assert_not_called()

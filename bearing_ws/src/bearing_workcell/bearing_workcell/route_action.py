@@ -25,7 +25,7 @@ from .kinematics import solve
 from .pick_action import ENDPOINT, PickFailure, PickServer
 from .settings import ARM, BENCH, CFG, OFFSETS, SHARE, local_only, timeout
 from .tray import T, TrayProfile
-from .trial import TABLE, Trial
+from .trial import TABLE, Trial, check_fit
 
 PIECE = re.compile(r'ut_(' + '|'.join(PARTS) + r')_([0-9]+)$')
 
@@ -39,6 +39,37 @@ def destination(goal):
     origin = np.array(OFFSETS[goal.target_slot.lower()+'_origin'])
     dx, dy = TrayProfile.TEAM.pockets()[goal.pocket_idx]
     return origin + [dx, dy, T['floor_m'] + part_height(goal.part_type)/2]
+
+
+def check_reject(centre, spec, *, releasing=False):
+    """Check the whole footprint and vertical support in table coordinates."""
+    zone = OFFSETS['ng_zone']
+    radius = BENCH['bearings']['608ZZ' if spec == 'DUMMY_608' else spec][1]/2
+    height = zone[2] + NG_PLATE_HEIGHT_M + part_height(spec)/2
+    if releasing:
+        height += BENCH['handoff']['drop_clearance_m']
+    if (not np.isfinite(centre).all()
+            or np.any(np.abs(centre[:2]-zone[:2]) + radius > np.asarray(BENCH['ng_plate_m'])/2)
+            or abs(centre[2]-height) > BENCH['handoff']['seat_z_tolerance_m']):
+        raise PickFailure('JIG_GRASP_FAIL', 'NG part over edge or at unexpected height')
+
+
+def reject_target(nominal, obstacles):
+    """Choose within the simulated NG plate from current positions, never a slot counter."""
+    half = np.asarray(BENCH['ng_plate_m']) / 2
+    diameter = max(spec[1] for spec in BENCH['bearings'].values())
+    margin = BENCH['handoff']['part_tolerance_m']
+    # Keep the opening jaws clear along X. Leave room for the worst-case error
+    # of this release, using measured centres of already deposited parts.
+    step = half[1] - diameter/2 - margin
+    if (not np.isfinite(half).all() or min(half) <= diameter/2 + margin
+            or step <= diameter + margin):
+        raise PickFailure('JIG_GRASP_FAIL', 'Invalid NG plate clearance')
+    for offset in (0., step, -step):
+        target = nominal + [0., offset, 0.]
+        if all(np.linalg.norm(target[:2]-p[:2]) > diameter+margin for p in obstacles):
+            return target
+    raise PickFailure('JIG_GRASP_FAIL', 'NG plate full or obstructed, confirm physical removal')
 
 
 def park_pose(profile):
@@ -240,6 +271,9 @@ class RouteTrial(Trial):
         gap = (T['pocket_diameter_m'] - BENCH['bearings']['608ZZ'][1]) / 2
         if not np.isclose(np.linalg.norm([q.x, q.y, q.z, q.w]), 1.) or not displacement < gap:
             raise PickFailure('JIG_GRASP_FAIL', 'Unexpected fixed tray pose for '+slot)
+        # Map the world-space centre back into this fixed tray's actual frame.
+        k = np.array([[0., -q.z, q.y], [q.z, 0., -q.x], [-q.y, q.x, 0.]])
+        return np.array([p.x, p.y, p.z]), np.eye(3) + 2*(q.w*k + k@k)
 
     def guard(self):
         for slot in ('SLOT_A', 'SLOT_B'):
@@ -258,27 +292,68 @@ class RouteTrial(Trial):
         dst = destination(goal)
         pieces = self.call(GetModelList, GetModelList.Request()).model_names
         candidates = []
+        in_tray = goal.target_slot != 'NG_ZONE'
+        rejects = {}
         for body in pieces:
             match = PIECE.fullmatch(body)
             if not match:
+                if body.startswith('ut_'):
+                    raise PickFailure('JIG_GRASP_FAIL', 'Unexpected test part in workspace')
                 continue
             centre = self.pos(body) - [0, 0, TABLE]
+            if not np.isfinite(centre).all():
+                raise PickFailure('JIG_GRASP_FAIL', 'Invalid part position')
             if np.linalg.norm(centre-src) <= BENCH['pick_tolerance_m']:
                 candidates.append((body, match[1]))
-            if np.linalg.norm(centre[:2]-dst[:2]) < T['pocket_diameter_m']/2:
+            if not in_tray:
+                # Include parts overhanging an edge. Unknown ut_* bodies must
+                # never be treated as a valid free location.
+                if np.all(np.abs(centre[:2]-dst[:2]) <=
+                          (np.asarray(BENCH['ng_plate_m'])+T['pocket_diameter_m'])/2):
+                    check_reject(centre, match[1])
+                    rejects[body] = centre
+            elif (np.linalg.norm(centre[:2]-dst[:2]) <=
+                  BENCH['bearings']['608ZZ'][1] + BENCH['handoff']['part_tolerance_m']):
                 raise PickFailure('JIG_GRASP_FAIL', 'Destination occupied')
         if len(candidates) != 1 or candidates[0][1] != goal.part_type:
             raise PickFailure('JIG_GRASP_FAIL', 'Expected one matching part at the stop')
-        if goal.target_slot != 'NG_ZONE':
+        if in_tray:
             self.verify_grid(goal.target_slot)
+            pocket = dst - OFFSETS[goal.target_slot.lower()+'_origin']
+        else:
+            dst = reject_target(dst, rejects.values())
+            self.record('RejectTarget', part=candidates[0][0], target_m=dst.tolist(),
+                        retained=list(rejects))
+
+        def fit(world, releasing=True):
+            origin, rotation = self.verify_grid(goal.target_slot)
+            delta = rotation.T @ (world - origin) - pocket
+            check_fit(self.record, goal.part_type, goal.pocket_idx, delta, releasing=releasing)
+            return delta
+
+        def check_plate(world, releasing=True):
+            limit = BENCH['handoff']['part_tolerance_m']
+            diameter = max(s[1] for s in BENCH['bearings'].values())
+            check_reject(world - [0, 0, TABLE], goal.part_type, releasing=releasing)
+            for body, prior in rejects.items():
+                now = self.pos(body) - [0, 0, TABLE]
+                check_reject(now, PIECE.fullmatch(body)[1])
+                if np.linalg.norm(now-prior) > limit or np.linalg.norm(now[:2]-world[:2]) <= diameter:
+                    raise PickFailure('JIG_GRASP_FAIL', 'NG separation or retention lost')
+
         part = candidates[0][0]
         self.record('route', part=part, part_type=goal.part_type,
                     slot=goal.target_slot, idx=goal.pocket_idx, verdict=goal.verdict,
                     guided_descent=self.guided_descent and goal.pocket_idx >= 0)
-        self.move_part(goal.pocket_idx, xyz, part, height, dst, feedback, [part])
+        self.move_part(goal.pocket_idx, xyz, part, height, dst, feedback, [part],
+                       before_release=fit if in_tray else check_plate)
         # Gazebo ground truth, sampled again after the arm has completed retraction.
-        actual = self.pos(part) - [0, 0, TABLE]
-        err = float(np.linalg.norm(actual-dst)*1000)
+        world = self.pos(part)
+        actual = world - [0, 0, TABLE]
+        if not in_tray:
+            check_plate(world, releasing=False)
+        delta = fit(world, releasing=False) if in_tray else actual-dst
+        err = float(np.linalg.norm(delta)*1000)
         self.record('route_verified', source='gazebo_ground_truth', part=part,
                     target_m=dst.tolist(), measured_m=actual.tolist(), place_err_mm=err)
         if err > BENCH['handoff']['part_tolerance_m']*1000:

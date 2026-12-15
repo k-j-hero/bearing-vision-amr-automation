@@ -88,11 +88,18 @@ def assess(samples, checkpoints):
     limit = BENCH['handoff']['pad_tolerance_m']*1000
     part_limit = BENCH['handoff']['part_tolerance_m']*1000
     stable = max(r['error_mm'] for r in samples) <= limit
-    retained = all(np.linalg.norm(v) <= part_limit
-                   for r in checkpoints for v in r['parts_in_pocket_mm'])
+    # The moving fixture only carries six 608ZZs. The gross action tolerance
+    # alone cannot establish continued seating inside a 23 mm pocket.
+    radius = (BENCH['tray']['pocket_diameter_m']-BENCH['bearings']['608ZZ'][1])*500
+    z_limit = BENCH['handoff']['seat_z_tolerance_m']*1000
+    retained = all(len(r['parts_in_pocket_mm']) == CFG['system']['tray_capacity']
+                   and all(len(v) == 3 and np.linalg.norm(v) <= part_limit
+                           and math.hypot(*v[:2]) <= radius + 1e-9 and abs(v[2]) <= z_limit
+                           for v in r['parts_in_pocket_mm']) for r in checkpoints)
     return dict(scope='Independent stationary deck, post-action Gazebo time only',
                 samples=samples, checkpoints=checkpoints, limit_mm=limit,
-                part_limit_mm=part_limit, tray_position_passed=stable,
+                part_limit_mm=part_limit, radial_limit_mm=radius, z_limit_mm=z_limit,
+                tray_position_passed=stable,
                 max_sample_gap_s=gap, sampling_complete=complete,
                 parts_retained=retained, passed=complete and stable and retained)
 

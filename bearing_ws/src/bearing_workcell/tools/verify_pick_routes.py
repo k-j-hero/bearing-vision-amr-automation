@@ -25,7 +25,8 @@ from bearing_workcell.hil import spinning
 from bearing_workcell.pick_action import ENDPOINT, record_pick, send_pick, wait
 from bearing_workcell.route_action import PARTS, RouteServer, RouteTrial, destination, part_height
 from bearing_workcell.settings import ARM, BENCH, CFG, OFFSETS, STATES, TRAJECTORY, local_only, timeout
-from bearing_workcell.trial import TABLE
+from bearing_workcell.route_action import check_reject
+from bearing_workcell.trial import TABLE, check_fit
 
 
 def make_goal(part, slot, idx, verdict):
@@ -64,9 +65,9 @@ def spawn_part(trial, part, serial, meshes, *, staged=False, marked=False):
     return name
 
 
-def check_stop(trial, meshes, mode, stage='approach'):
+def watch_arm(trial):
     node = trial.node
-    samples, commands, phases = [], [], []
+    samples, commands = [], []
     lock = Condition()
     tolerance = BENCH['joint_tolerance_rad']
     poll = BENCH['poll_ms']/1000
@@ -87,11 +88,6 @@ def check_stop(trial, meshes, mode, stage='approach'):
             commands.append((monotonic(), msg))
             lock.notify_all()
 
-    def on_feedback(msg):
-        with lock:
-            phases.append(msg.feedback.phase)
-            lock.notify_all()
-
     def is_hold(stamp, msg):
         # A short move with a zero final velocity is still a move. A stop
         # must request a position already observed before dispatch. A later
@@ -107,6 +103,20 @@ def check_stop(trial, meshes, mode, stage='approach'):
 
     node.create_subscription(JointState, STATES, on_state, 10)
     node.create_subscription(JointTrajectory, TRAJECTORY, on_command, 10)
+    return samples, commands, lock, is_hold
+
+
+def check_stop(trial, meshes, mode, stage='approach'):
+    node = trial.node
+    samples, commands, lock, is_hold = watch_arm(trial)
+    phases = []
+    tolerance = BENCH['joint_tolerance_rad']
+
+    def on_feedback(msg):
+        with lock:
+            phases.append(msg.feedback.phase)
+            lock.notify_all()
+
     stop = node.create_publisher(Bool, '/cell/emergency_stop',
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
     client = ActionClient(node, PickPlace, ENDPOINT, callback_group=ReentrantCallbackGroup())
@@ -267,6 +277,60 @@ def park_frame(trial, name, previous_stamp=0):
     return camera['stamp_ns']
 
 
+def check_retained(trial, expected):
+    """Keep the original world error metric, also verify current physical support."""
+    errors, rejects, grids = {}, [], {}
+    diameter = max(spec[1] for spec in BENCH['bearings'].values())
+    for body, (goal, target) in expected.items():
+        world = trial.pos(body)
+        errors[body] = float(np.linalg.norm(world-target)*1000)
+        if goal is None:  # The refused fourth reject must remain on the belt.
+            continue
+        slot = goal.target_slot
+        if slot == 'NG_ZONE':
+            check_reject(world - [0., 0., TABLE], goal.part_type)
+            if any(np.linalg.norm(world[:2]-other[:2]) <= diameter for other in rejects):
+                raise RuntimeError('Retained rejects no longer separated')
+            rejects.append(world)
+        else:
+            if slot not in grids:
+                grids[slot] = trial.verify_grid(slot)
+            origin, rotation = grids[slot]
+            pocket = destination(goal) - OFFSETS[slot.lower()+'_origin']
+            delta = rotation.T @ (world-origin) - pocket
+            # Keep action-specific PocketFit event counts independent of this audit.
+            check_fit(lambda _, body=body, **fields: trial.record('RetainedFit', body=body, **fields),
+                      goal.part_type, goal.pocket_idx, delta, releasing=False)
+    limit = BENCH['handoff']['part_tolerance_m']*1000
+    if any(not np.isfinite(v) or v > limit for v in errors.values()):
+        raise RuntimeError(f'Previously placed piece displaced {errors}')
+    return errors
+
+
+def probe_full_plate(trial, goal):
+    """Observe both the independent command channel and actual joint travel."""
+    samples, commands, lock, is_hold = watch_arm(trial)
+    with lock:
+        if not lock.wait_for(lambda: len(samples) >= 3 and trial.arm.publisher.get_subscription_count() >= 2,
+                             timeout('inspect_service')):
+            raise RuntimeError('Cannot independently observe full-plate refusal')
+        del samples[:-1]
+        commands.clear()
+    result = send_pick(trial.node, goal, trial.arm.interrupt)
+    until = monotonic() + .1
+    with lock:
+        complete = lock.wait_for(lambda: samples[-1][0] >= until, timeout('modbus_io'))
+        gap = max(np.diff([t for t, _ in samples]), default=None)
+        travel = max(float(np.max(np.abs(q-samples[0][1]))) for _, q in samples)
+        moves = sum(not is_hold(t, msg) for t, msg in commands)
+        trial.record('FullPlateObservation', observation_complete=complete, motion_commands=moves,
+                     holds=len(commands)-moves, max_joint_delta_rad=travel,
+                     max_sample_gap_ms=None if gap is None else float(gap*1000))
+    if not complete or gap is None or gap > .05 or moves or travel > BENCH['joint_tolerance_rad']:
+        raise RuntimeError('Motion or incomplete observation during full-plate refusal')
+    return result
+
+
 def check_routes(trial, meshes, *, park_stamp=None):
     rows = []
     expected = {}
@@ -282,18 +346,42 @@ def check_routes(trial, meshes, *, park_stamp=None):
         record_pick(trial, result)
         if park_stamp is not None:
             park_stamp = park_frame(trial, f'park-{serial:02d}', park_stamp)
-        expected[body] = destination(goal) + [0, 0, TABLE]
-        errors = {name: float(np.linalg.norm(trial.pos(name)-target)*1000)
-                  for name, target in expected.items()}
-        if max(errors.values()) > BENCH['handoff']['part_tolerance_m']*1000:
-            raise RuntimeError(f'Previously placed piece displaced {errors}')
+        expected[body] = goal, destination(goal) + [0, 0, TABLE]
+        errors = check_retained(trial, expected)
         rows.append(dict(trial=serial+1, part=part, slot=slot, pocket=index, result=result, retention_mm=errors))
         dump(trial.trace/'routes.json', rows)
 
 
+def check_rejects(trial, meshes):
+    """Leave three rejects on the plate. A fourth goal must fail before motion."""
+    expected, rows = {}, []
+    for serial, part in enumerate(('608ZZ', '608ZZ', '607ZZ', '608ZZ')):
+        body = spawn_part(trial, part, serial, meshes)
+        goal = make_goal(part, 'NG_ZONE', -1, 'OK' if serial == 2 else 'NG')
+        if serial < 3:
+            result = send_pick(trial.node, goal, trial.arm.interrupt)
+            record_pick(trial, result)
+            # Check the prescribed order independently of the selected waypoint.
+            edge = BENCH['ng_plate_m'][1]/2 - BENCH['bearings']['608ZZ'][1]/2
+            offset = (0, 1, -1)[serial] * (edge-BENCH['handoff']['part_tolerance_m'])
+            expected[body] = goal, destination(goal) + [0., offset, TABLE]
+        else:
+            result = probe_full_plate(trial, goal)
+            trial.record('FullPlateCheck', **result)
+            if (result['success'] or result['fail_code'] != 'JIG_GRASP_FAIL' or result['feedback']
+                    or result['status'] != GoalStatus.STATUS_ABORTED):
+                raise RuntimeError('Expected a pre-motion rejection on a full plate')
+            x, y, z = OFFSETS['conveyor_pick_zone']
+            expected[body] = None, np.array([x, y, TABLE+z+part_height(part)/2])
+        errors = check_retained(trial, expected)
+        rows.append(dict(part=part, result=result, retention_mm=errors))
+        dump(trial.trace/'rejects.json', rows)
+    print('PASS: three retained rejects, fourth blocked before motion', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--motion', choices=['routes', 'cancel', 'estop', 'unreachable'], default='routes')
+    parser.add_argument('--motion', choices=['routes', 'rejects', 'cancel', 'estop', 'unreachable'], default='routes')
     parser.add_argument('--interrupt-stage', choices=['approach', 'turn', 'lower'],
                         help='Interrupt the observed approach (default), carrying turn or pocket descent')
     park_options(parser)
@@ -326,6 +414,8 @@ def main():
             server = RouteServer(trial)
             if args.motion == 'routes':
                 check_routes(trial, meshes, park_stamp=initial_stamp)
+            elif args.motion == 'rejects':
+                check_rejects(trial, meshes)
             else:
                 check_stop(trial, meshes, args.motion, args.interrupt_stage or 'approach')
     except Exception as exc:

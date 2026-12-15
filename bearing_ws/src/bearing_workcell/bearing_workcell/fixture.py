@@ -94,7 +94,7 @@ def world(compressed, directory, part, suction=True, loaded=False, closeup=False
             shape(link, slot, (sx, sy, base_z+floor/2), size, color)
     nx, ny, nz = OFFSETS['ng_zone']
     shape(link, 'ng', (nx, ny, table+nz+NG_PLATE_HEIGHT_M/2),
-          (0.085, 0.08, NG_PLATE_HEIGHT_M), '0.8 0.16 0.09')
+          (*BENCH['ng_plate_m'], NG_PLATE_HEIGHT_M), '0.8 0.16 0.09')
     if route_fixture:
         # Only the isolated motion test needs the fixed stop. During a feed it
         # would overlap the moving tread, adding a second contact surface.

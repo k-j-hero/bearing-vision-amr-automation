@@ -49,7 +49,7 @@ def test_invalid_deck_parameters_rejected(monkeypatch, key, value):
         deck_model()
 
 
-@pytest.mark.parametrize('fault', ['none', 'delayed', 'part', 'restart', 'clock_jump'])
+@pytest.mark.parametrize('fault', ['none', 'delayed', 'part', 'radial', 'raised', 'restart', 'clock_jump'])
 def test_post_action_observer_checks_peak_and_relative_positions(monkeypatch, fault):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]/'tools'))
     import check_deck_hold as hold
@@ -65,6 +65,10 @@ def test_post_action_observer_checks_peak_and_relative_positions(monkeypatch, fa
             offset = .004 if t == 21 and fault == 'delayed' else .0003
             return hold.TARGET+[offset, 0, 0], q, (0. if fault == 'restart' and t == 21 else t)
         assert reference.startswith('trial_slot_a::pocket_')
+        if fault == 'radial':
+            return np.array([.0004, .0004, 0.]), q, 0.
+        if fault == 'raised':
+            return np.array([0., 0., .00031]), q, 0.
         return np.array([0., 0., .004 if fault == 'part' else 0.]), q, 0.
     monkeypatch.setattr(hold, 'read_pose', pose)
     monkeypatch.setattr(hold, 'sleep', lambda _: None)
@@ -77,5 +81,5 @@ def test_post_action_observer_checks_peak_and_relative_positions(monkeypatch, fa
     assert result['sampling_complete'] is (fault != 'clock_jump')
     assert result['max_sample_gap_s'] == pytest.approx(12. if fault == 'clock_jump' else .05)
     assert result['tray_position_passed'] is (fault != 'delayed')
-    assert result['parts_retained'] is (fault != 'part')
+    assert result['parts_retained'] is (fault not in ('part', 'radial', 'raised'))
     assert [c['requested_s'] for c in result['checkpoints']] == [0, 5, 15, 30, 60]
