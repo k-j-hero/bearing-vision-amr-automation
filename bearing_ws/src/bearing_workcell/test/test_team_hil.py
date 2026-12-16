@@ -173,6 +173,78 @@ def test_refuse_transport_server_before_start(tools, action):
 
 
 @pytest.fixture
+def fixed_graph(tools):
+    arm = (tools.operator.SERVER, '/')
+    vision = ('jetson_sim_vision', '/')
+    master = ('bearing_orchestrator', '/')
+    services = {vision: ['/cell/inspect'], arm: [tools.operator.ENDPOINT+'/_action/'+s
+                                                for s in ('send_goal', 'get_result', 'cancel_goal')]}
+    pubs = {tools.operator.ENDPOINT+'/_action/feedback': [arm]}
+    node = SimpleNamespace(
+        get_node_names_and_namespaces=lambda: list(services),
+        get_service_names_and_types_by_node=lambda *key: [(t, []) for t in services[key]],
+        get_publishers_info_by_topic=lambda t: [SimpleNamespace(node_name=n, node_namespace=ns)
+                                               for n, ns in pubs.get(t, [])])
+    assert tools.operator.check_graph(node)
+    services[master] = ['/mes/set_work_order', '/cell/operator_cmd']
+    pubs.update({'/cell/state': [master], '/cell/emergency_stop': [master]})
+    controller = SimpleNamespace(get_name=lambda: master[0], get_namespace=lambda: master[1])
+    with pytest.raises(RuntimeError, match='controller'):
+        tools.operator.check_graph(node)
+    assert tools.operator.check_graph(node, controller)
+    return node, controller, services, pubs
+
+
+@pytest.mark.parametrize('op', ['order', 'START', 'RESUME', 'PAUSE', 'ESTOP'])
+def test_controller_appearing_during_discovery_blocks_dispatch_except_estop(tools, fixed_graph, op):
+    from concurrent.futures import Future
+    node, master, services, _ = fixed_graph
+    sent = []
+
+    def discover(timeout_sec):
+        services[('bearing_orchestrator', '/other')] = ['/cell/operator_cmd']
+        return True
+
+    def send(request):
+        sent.append(request)
+        future = Future()
+        future.set_result('sent')
+        return future
+
+    client = SimpleNamespace(wait_for_service=discover, call_async=send)
+    request = SimpleNamespace() if op == 'order' else SimpleNamespace(command=op)
+    limit = 'work_order_service' if op == 'order' else 'operator_cmd_service'
+    if op == 'ESTOP':
+        assert tools.operator.call(client, request, limit, node, master) == 'sent'
+        assert sent == [request]
+    else:
+        with pytest.raises(RuntimeError, match='controller'):
+            tools.operator.call(client, request, limit, node, master)
+        assert not sent
+
+
+@pytest.mark.parametrize('conflict', [
+    '/cell/inspect', '/cell/pick_place/_action/get_result', '/cell/pick_place/_action/cancel_goal',
+    '/cell/pick_place/_action/feedback', '/cell/state', '/cell/emergency_stop',
+    '/mes/set_work_order', '/cell/handover_tray/_action/send_goal',
+])
+def test_conflict_after_startup_is_rejected(tools, fixed_graph, conflict):
+    node, master, services, pubs = fixed_graph
+    if conflict in pubs:
+        pubs[conflict].append(pubs[conflict][0])  # Even if both ROS nodes have the same name.
+    else:
+        services[('late_server', '/')] = [conflict]
+    with pytest.raises(RuntimeError):
+        tools.operator.check_graph(node, master)
+
+
+def test_disconnected_action_server_cannot_pass(tools, fixed_graph):
+    node, master, services, _ = fixed_graph
+    del services[(tools.operator.SERVER, '/')]
+    assert not tools.operator.check_graph(node, master)
+
+
+@pytest.fixture
 def line(tools, tmp_path):
     folder = tmp_path/'central'
     folder.mkdir()

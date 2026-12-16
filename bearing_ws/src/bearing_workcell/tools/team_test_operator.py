@@ -77,29 +77,43 @@ def profile(folder):
     return path
 
 
-def call(client, request, limit):
+def call(client, request, limit, watcher, master):
     end = monotonic()+timeout(limit)
     if not client.wait_for_service(timeout_sec=timeout(limit)):
+        raise TimeoutError('COM_TIMEOUT: '+client.srv_name)
+    # Discovery can change during the wait. Never gate an emergency stop on the
+    # availability of the vision, action or controller graph.
+    if getattr(request, 'command', None) != 'ESTOP' and not check_graph(watcher, master):
+        raise RuntimeError('Missing cell endpoint on fixed-tray graph')
+    if monotonic() >= end:
         raise TimeoutError('COM_TIMEOUT: '+client.srv_name)
     return wait(client.call_async(request), end)
 
 
-def check_graph(node):
-    services = ('/cell/inspect', ENDPOINT+'/_action/send_goal')
+def check_graph(node, master=None):
+    """Before startup expect no controller. Later only the local test master may serve."""
     owners = defaultdict(list)
     for name, ns in node.get_node_names_and_namespaces():
         for topic, _ in node.get_service_names_and_types_by_node(name, ns):
-            owners[topic].append(name)
-    if any(owners[t] for t in ('/mes/set_work_order', '/cell/operator_cmd')):
-        raise RuntimeError('Unexpected second controller on test graph')
+            owners[topic].append((name, ns))
     if any(owners[t+'/_action/send_goal'] for t in
            ('/amr/precision_dock', '/cell/handover_tray', '/navigate_to_pose')):
         raise RuntimeError('Unexpected logistics server on fixed-tray graph')
-    if (any(len(owners[t]) > 1 for t in services)
-            or node.count_publishers(ENDPOINT+'/_action/feedback') > 1):
+
+    def publishers(topic):
+        return [(p.node_name, p.node_namespace) for p in node.get_publishers_info_by_topic(topic)]
+
+    expected = [] if master is None else [(master.get_name(), master.get_namespace())]
+    if (any(owners[t] != expected for t in ('/mes/set_work_order', '/cell/operator_cmd'))
+            or any(publishers(t) != expected for t in ('/cell/state', '/cell/emergency_stop'))):
+        raise RuntimeError('Missing or conflicting controller on fixed-tray graph')
+
+    pick = [owners[ENDPOINT+'/_action/'+s] for s in ('send_goal', 'get_result', 'cancel_goal')]
+    pick.append(publishers(ENDPOINT+'/_action/feedback'))
+    if any(len(group) > 1 for group in [owners['/cell/inspect'], *pick]):
         raise RuntimeError('Duplicate cell endpoint')
-    return (owners[services[0]] == ['jetson_sim_vision'] and owners[services[1]] == [SERVER]
-            and node.count_publishers(ENDPOINT+'/_action/feedback') == 1)
+    return (owners['/cell/inspect'] == [('jetson_sim_vision', '/')]
+            and all(group == [(SERVER, '/')] for group in pick))
 
 
 def controller(channel, folder):
@@ -160,6 +174,8 @@ def controller(channel, folder):
                 if must_stop:
                     raise RuntimeError('Test ended before both trays reached the wait state')
                 break
+            if op in ('snapshot', 'mock_logistics') and not check_graph(watcher, master):
+                raise RuntimeError('Missing cell endpoint at tray boundary')
             if op == 'snapshot':
                 channel.send(final_snapshot(master))
                 continue
@@ -175,7 +191,7 @@ def controller(channel, folder):
             if op == 'result':
                 req = PickPlace.Impl.GetResultService.Request()
                 req.goal_id.uuid = list(UUID(hex=data).bytes)
-                reply = call(result, req, 'inspect_service')
+                reply = call(result, req, 'inspect_service', watcher, master)
                 end = monotonic()+timeout('modbus_io')
                 while len(phases[data]) < len(PICK_PHASES) and monotonic() < end:
                     sleep(.01)
@@ -186,14 +202,14 @@ def controller(channel, folder):
                 request = SetWorkOrder.Request(target_part_type=data, tray_capacity=CFG['system']['tray_capacity'],
                     run_id=datetime.now().strftime('%Y%m%d_sim_%H%M%S%f'), exp_tag='dev_test',
                     jig_ver=CFG['system']['jig_ver'])
-                reply = call(order, request, 'work_order_service')
+                reply = call(order, request, 'work_order_service', watcher, master)
             elif op in ('START', 'RESUME', 'PAUSE', 'ESTOP'):
                 request = OperatorCmd.Request(command=op, target_fsm='CYCLE' if op == 'PAUSE' else 'ALL',
                                               operator_note='dev_test Gazebo')
                 if op in ('START', 'RESUME'):
                     require_parked(master)
                     must_stop = True
-                reply = call(operator, request, 'operator_cmd_service')
+                reply = call(operator, request, 'operator_cmd_service', watcher, master)
                 if reply.accepted and (op == 'ESTOP' or
                                        (op == 'PAUSE' and reply.current_cell_state == 'WAIT_AVAILABLE_SLOT')):
                     must_stop = False
@@ -205,7 +221,8 @@ def controller(channel, folder):
     finally:
         try:
             if must_stop and worker and worker.is_alive():
-                call(operator, OperatorCmd.Request(command='ESTOP', target_fsm='ALL'), 'operator_cmd_service')
+                call(operator, OperatorCmd.Request(command='ESTOP', target_fsm='ALL'),
+                     'operator_cmd_service', watcher, master)
         finally:
             pool.shutdown(timeout_sec=timeout('operator_cmd_service'))
             if master:
