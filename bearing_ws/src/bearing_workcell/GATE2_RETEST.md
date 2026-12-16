@@ -41,10 +41,9 @@
 
 ## 4. 재현
 
-저장소 루트에서 [팀 제어기 연속 시험](UT01.md)과 같은 사전 조건을 사용한다. 고정 지그의 각 시험은 빈 월드에서 따로 시작한다. `check_recovery.py`에는 빈 셀에서 수행한 단일 복구 실행의 events 파일과 실행 ID가 필요하다.
+저장소 루트에서 [팀 제어기 연속 시험](UT01.md#팀-제어기-시험-재현-절차) 1단계로 환경을 불러오고 빌드한다. 아래 명령은 같은 터미널에서 실행한다. 고정 지그의 각 시험은 빈 월드에서 따로 시작한다. `check_recovery.py`에는 빈 셀에서 수행한 단일 복구 실행의 events 파일과 실행 ID가 필요하다.
 
 ```bash
-source .vscode/part-a.bash
 pkg=bearing_ws/src/bearing_workcell
 python -m pytest -q "$pkg/test/test_seating_limits.py" "$pkg/test/test_reject_plate.py" \
     "$pkg/test/test_route_retention.py" "$pkg/test/test_recovery.py" "$pkg/test/test_team_tray.py" \
@@ -53,3 +52,38 @@ python "$pkg/tools/check_stop_race.py" "logs/dev/stop-$(date +%Y%m%dT%H%M%S)"
 ```
 
 마지막 명령은 설치된 중앙 제어기에 지연 응답을 주입하는 모의 시험이다. 위 실패 조건이 남아 있으면 종료 코드 1을 반환한다. 고정 지그의 연속 배출판 시험은 `verify_pick_routes.py --motion rejects`로 실행한다. 이때 다른 제어기와 작업 클라이언트는 종료한 상태여야 한다.
+
+## 5. 12월 15일 병합 제어기 재점검
+
+`feat/a-init`의 `7032aae`에 들어온 `origin/main`은 `a6ce0d8`이다. [현재 재현 절차](UT01.md#팀-제어기-시험-재현-절차)는 고정 지그에 베어링 12개가 남는지 확인한다. 실물 Jetson은 검사와 피킹 경로 계산을 담당하고 노트북은 팀 제어기와 Gazebo를 실행한다. 카메라, 컨베이어, SO-101과 베어링은 모의 장치다. 거부품은 한 개씩 모의 배출판에서 제거한다.
+
+### 연속 시험의 판정 기준
+
+- 새 제어기는 첫 슬롯이 만재되면 자동 이송을 시작할 수 있다. 고정 지그 시험에서만 자식 프로세스의 물류 스레드를 시작 직후 대기시킨다. 자동 이송 대기를 확인하지 못하면 시작을 거부한다. 파트 B의 슬롯 관리, 검사와 동작 요청, 작업자 명령, 중앙 기록을 그대로 사용한다.
+- `mixed.json`의 `controller_scope`는 `fixed_trays_cycle_only`다. 시작 1회, 재개 17회, 일시정지 18회와 각 주문의 처리 순서를 대조한다. `WAIT_AVAILABLE_SLOT`만으로는 만재를 확정할 수 없다. 마지막 정지 뒤 B가 제공한 두 슬롯이 모두 `FULL_WAIT`이고 각 6/6, OK 12개, NG 6개, 완료 이송 0회, 공용 통로 잠금 없음, 물류 상태 `WAIT_TRAY`를 확인한다. 적재한 12개의 실제 모의 위치도 대조한다.
+- 진행 중 기록 149건에 오류가 없어야 한다. 종료 뒤에는 제어기의 `destroy_node`가 남기는 마지막 `BATCH_ABORT` 한 건만 별도로 검증한다. 같은 주문, `NODE_SHUTDOWN`, 빈 슬롯 참조, `WAIT_TRAY`, `COM_TIMEOUT`, 0 ms가 모두 일치해야 한다. 원본 150건은 그대로 보존한다. 실행 화면의 PASS 이후에도 [최종 대조](tools/audit_team_hil.py)에서 Jetson 영상과 서비스 응답, 18개 피킹 목표, 안착, 시간 기준을 확인해야 한다.
+- [지속 흐림 시험](OPTICAL_LINE.md#재현-순서)은 검사 실패 직후부터 관찰을 시작한다. 관찰 종료 후에만 시험용 정지를 보낸다. 이때는 빈 물류 중단, 전역 비상정지, 노드 종료가 차례로 기록돼야 한다. [새 회차](../../../logs/dev/part-a-ctrl-replay-5aqFMRjA/batch-n677v5ur/audit.json)에서 608ZZ 재촬영 후 `focus_uncertain`으로 보류했고, 3.036초 동안 57회 관찰해 추가 공급과 피킹 요청이 없음을 확인했다. [원본 및 변형 화소 대조](../../../logs/dev/part-a-ctrl-replay-5aqFMRjA/batch-n677v5ur/optical.json)도 통과했다.
+
+### 복구 도구 사용 범위
+
+제어기가 실행 중이고 작업을 시작하지 않은 전용 `sim/dev_test` 회차에서만 사용한다. 빈 셀의 비상정지, 해제, 복구 확인 후에 새 빈 월드를 띄운다. 이전 피킹 서버는 종료한다. 중앙 제어기를 종료하면 종료 이벤트가 붙어 이 점검을 통과할 수 없다. [재현](#4-재현)에서 준비한 터미널을 사용한다. 제어기와 지그가 모두 노트북 로컬 ROS 망이면 아래 명령에서 `--usb-master`를 뺀다. 제어기가 USB 시험망에 있으면 노트북 USB 주소와 Jetson 주소로만 검색한다. `events`와 `run_id`에는 해당 회차 제어기의 중앙 로그 경로와 실행 ID를 넣는다.
+
+```bash
+python bearing_ws/src/bearing_workcell/tools/check_recovery.py "$events" --run-id "$run_id" --usb-master
+```
+
+실시간 점검은 `BATCH_ABORT → GLOBAL_ESTOP → ESTOP_CLEARED → RECOVERY_START → RECOVERY_DONE`의 순서와 정지 사유를 확인한다. 앞선 이송이나 피킹, 시간 역전, 중복·누락, 종료 이벤트가 있으면 거부한다. 이후 두 번의 새 상태 보고, 정지 해제 신호, 빈 모델 목록과 슬롯, 정지한 팔, 컨베이어 레지스터와 검사 중 로그 불변을 확인한다. 이 도구는 명령을 보내지 않는다. 작업 중단 뒤에는 현물과 제어기 기록을 대조하기 전 재개할 수 없다.
+
+### 팀 제어기에서 다시 볼 항목
+
+| 조건 | 병합본 관찰 결과 | 팀원과 확인할 통과 기준 |
+|---|---|---|
+| [검사·피킹 응답 지연 중 비상정지](../../../logs/dev/part-a-ctrl-replay-5aqFMRjA/stop/checks.json) | 16건 모두 정지 이후 완료 처리, 추가 피킹 목표 8건, 만재 전이 4건 | [주기 처리](../bearing_logistics/bearing_logistics_py/cycle_fsm.py)에서 정지 이전 응답을 폐기한다. 정지 해제 후에도 이전 주기의 목표 발행과 집계는 0이어야 한다. |
+| [만재 후 PAUSE ALL](../../../logs/dev/part-a-ctrl-replay-5aqFMRjA/negative_pause.log) | 승인 후 첫 물류 실행에서 슬롯을 선점하고 모의 도킹을 요청했다. 5개 적재나 비상정지 대조군에서는 요청이 없었다. | [물류 루프](../bearing_logistics/scripts/orchestrator_node.py)에서 CYCLE만 정지할 때와 ALL을 정지할 때의 범위를 구분한다. 전체 일시정지 후에는 새 이송을 시작하지 않는다. |
+| 복귀 도킹 또는 빈 트레이 내려놓기 실패 뒤 비상정지 | 두 경우 모두 완료 기록이 0건인데 상태의 `batches_done`은 1이었다. 슬롯은 각각 `ON_AMR`, `RETURNING_LOCKED`로 남았다. | [복귀 처리](../bearing_logistics/bearing_logistics_py/batch_fsm.py)에서 정상 복귀와 기록이 끝난 경우에만 성공을 반환한다. 중단 시 완료 수는 증가하지 않아야 한다. |
+
+마지막 두 항목은 [오프라인 재현 코드](../../../logs/dev/part-a-ctrl-replay-5aqFMRjA/negative_pause.py)로 설치된 제어기와 모의 게이트웨이를 실행해 확인했다. 상태 메시지는 발행 직전 값이다. 실제 도킹이나 로봇 동작은 시험하지 않았다. 이 항목들과 팀의 통합 점검을 통과하기 전까지 두봇·TB3 전체 공정과 `baseline_sim`은 보류한다.
+
+### 12월 16일 최종 재시험
+
+[원본과 주입 결과 대조](../../../logs/dev/part-a-ctrl-replay-5aqFMRjA/batch-tnpntjju/optical.json)에서 요청 19건, 촬영 23장, 재촬영 4건을 확인했다. 첫 장에만 흐림 3회와 반사 1회를 적용했고 네 건 모두 새 촬영으로 판정을 마쳤다. [제어기와 영상·동작 대조](../../../logs/dev/part-a-ctrl-replay-5aqFMRjA/batch-tnpntjju/audit.json)에서는 12개 적재와 6개 배출이 일치했다. [세 회차와 별도 오류 주입 요약](../../../logs/dev/part-a-ctrl-replay-5aqFMRjA/combined-evidence.json)에서 정상 흐름의 성공과 중단 시의 실패를 함께 볼 수 있다. [전체 패키지 시험](../../../logs/dev/part-a-ctrl-replay-5aqFMRjA/results.log)은 별도 오류 주입 결과를 포함하지 않는다.
