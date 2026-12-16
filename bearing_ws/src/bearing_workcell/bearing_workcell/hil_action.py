@@ -22,7 +22,7 @@ from std_msgs.msg import Bool
 from unique_identifier_msgs.msg import UUID as RosUUID
 
 from bearing_interfaces.action import PickPlace
-from .hil import spinning, usb_environment
+from .hil import finish_worker, require_simulation, spinning, usb_environment
 from .pick_action import ENDPOINT, PICK_PHASES, PickFailure, PickServer, failure_code, record_pick, send_pick, supported, test_goal
 from .settings import BENCH, CFG, OFFSETS, timeout
 
@@ -215,6 +215,7 @@ class MasterServer(PickServer):
 
 
 def board_server(*, routes=False, ros_master=False):
+    require_simulation()
     device = Path('/proc/device-tree/model').read_text().strip('\0\n')
     if platform.machine() != 'aarch64' or 'Jetson' not in device:
         raise RuntimeError('Expected real Jetson')
@@ -472,23 +473,24 @@ class JetsonActions:
             if client is not None:
                 if client.poll() is None:
                     client.kill()
-                client.wait()
+                client.wait(timeout=timeout('inspect_service'))
                 client.stdout.close()
 
-    def close(self):
+    def close(self, *, check=False):
         self.closing = True
         with suppress(BrokenPipeError):
             self.process.stdin.close()
         try:
-            self.process.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.process.wait()
-        self.reader.join(timeout=1)
-        self.process.stdout.close()
+            finish_worker(self.process, 'Jetson action server', check=check)
+        finally:
+            self.reader.join(timeout=timeout('inspect_service'))
+            if not self.reader.is_alive():
+                self.process.stdout.close()
+        if check and self.reader.is_alive():
+            raise TimeoutError('COM_TIMEOUT: Jetson action reader still running')
 
-    def __exit__(self, *exc):
-        self.close()
+    def __exit__(self, exc_type, exc, traceback):
+        self.close(check=exc_type is None)
 
 
 if __name__ == '__main__':

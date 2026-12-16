@@ -15,7 +15,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import Bool
 
 from bearing_interfaces.action import PickPlace
-from bearing_workcell.hil import spinning, usb_environment
+from bearing_workcell.hil import finish_worker, spinning, usb_environment
 from bearing_workcell.hil_action import SERVER, part_height, stopped_belt_goal
 from bearing_workcell.hil_plan import JetsonPlanner
 from bearing_workcell.pick_action import ENDPOINT, test_goal, wait
@@ -34,6 +34,7 @@ def board(path):
     link, peer = socket.socketpair()
     with link, peer, subprocess.Popen(command, stdin=peer, stdout=peer) as process:
         peer.close()
+        completed = False
         try:
             link.settimeout(timeout('pick_place_action'))
             with link.makefile('rb') as stream:
@@ -48,14 +49,10 @@ def board(path):
                     raise ValueError('Unexpected board')
                 link.settimeout(timeout('operator_cmd_service'))
                 yield receive
+                completed = True
         finally:
             link.shutdown(socket.SHUT_WR)
-            try:
-                process.wait(timeout=timeout('inspect_service'))
-            except subprocess.TimeoutExpired:
-                process.kill()
-        if process.returncode:
-            raise RuntimeError('Board server did not close cleanly')
+            finish_worker(process, 'USB stop server', check=completed)
 
 
 def verify(node, receive):
@@ -97,8 +94,8 @@ def verify(node, receive):
             raise RuntimeError('Expected an interrupted action')
         if await_response(client.send_goal_async(goal)).accepted:
             raise RuntimeError('Goal accepted after emergency stop')
-        print(json.dumps(dict(ticket=ticket, ack_ms=ack_ms, status=reply.status,
-                              failure=reply.result.fail_code, rejected_next=True, actuated=False)))
+        return dict(ticket=ticket, ack_ms=ack_ms, status=reply.status,
+                    failure=reply.result.fail_code, rejected_next=True, actuated=False)
     finally:
         client.destroy()
 
@@ -115,7 +112,8 @@ if __name__ == '__main__':
     observer = rclpy.create_node('part_a_usb_stop_test')
     try:
         with board(args.jetson_plan_socket) as receive_event, spinning(observer, multi=True):
-            verify(observer, receive_event)
+            result = verify(observer, receive_event)
+        print(json.dumps(result))
     finally:
         observer.destroy_node()
         rclpy.try_shutdown()

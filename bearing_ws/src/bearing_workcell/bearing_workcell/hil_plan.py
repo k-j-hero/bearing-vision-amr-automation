@@ -13,6 +13,7 @@ from time import monotonic
 
 import numpy as np
 
+from .hil import finish_worker
 from .kinematics import forward, solve
 from .pick_action import PickFailure
 from .settings import ARM, BENCH, NET, OFFSETS, SHARE, timeout
@@ -112,6 +113,7 @@ class JetsonPlanner:
         with link, child:
             with subprocess.Popen(command, stdin=child, stdout=child) as process:
                 child.close()
+                completed = False
                 try:
                     with link.makefile('rb') as stream:
                         link.settimeout(timeout('pick_place_action'))
@@ -119,12 +121,11 @@ class JetsonPlanner:
                         if ready != dict(ready=True, host=self.board['host']):
                             raise ValueError('Unexpected seating worker identity')
                         yield SeatVerifier(link, stream, self.board['host'])
+                        completed = True
                 finally:
                     link.shutdown(socket.SHUT_WR)
-                    try:
-                        process.wait(timeout=timeout('workcell_verify_place'))
-                    except subprocess.TimeoutExpired:
-                        process.kill()
+                    finish_worker(process, 'Jetson seat verifier', limit='workcell_verify_place',
+                                  check=completed)
 
     def receive(self):
         line = self.stream.readline(16384)
@@ -147,20 +148,16 @@ class JetsonPlanner:
                         max_fk_error_mm=worst_mm, targets_m_rad=targets, commands_rad=reply['joints'])
         return reply['joints'], evidence
 
-    def close(self):
+    def close(self, *, check=False):
         if self.stream is not None:
             self.stream.close()
         if self.connection is not None:
             self.connection.close()
         if self.process is not None:
-            try:
-                self.process.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait()
+            finish_worker(self.process, 'Jetson planner', check=check)
 
-    def __exit__(self, *exc):
-        self.close()
+    def __exit__(self, exc_type, exc, traceback):
+        self.close(check=exc_type is None)
 
 
 def read_seat_reply(stream):

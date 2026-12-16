@@ -2,6 +2,7 @@
 import argparse
 from contextlib import contextmanager
 import os
+import signal
 import socket
 import struct
 import subprocess
@@ -12,22 +13,50 @@ import rclpy
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor, SingleThreadedExecutor
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.serialization import deserialize_message, serialize_message
+from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import CameraInfo, CompressedImage
 
 from .camera import Camera, hil_encoding
-from .settings import NET, local_only, resolution, timeout
+from .settings import CFG, NET, local_only, resolution, timeout
 
 
-def usb_environment(side):
+def require_simulation():
+    """Never register simulated workcell endpoints on the physical cell."""
+    if CFG['system']['mode'] not in ('sim', 'mock'):
+        raise RuntimeError('Simulated USB services require sim or mock mode')
+
+
+def finish_worker(process, name, *, limit='inspect_service', check=True):
+    """Wait for SSH EOF, reap a hung child and preserve any earlier trial failure."""
+    seconds = timeout(limit)
+    try:
+        status = process.wait(timeout=seconds)
+    except subprocess.TimeoutExpired as exc:
+        process.kill()
+        try:
+            process.wait(timeout=seconds)
+        except subprocess.TimeoutExpired as pending:
+            raise TimeoutError(f'COM_TIMEOUT: {name} did not exit after kill') from pending
+        if check:
+            raise TimeoutError(f'COM_TIMEOUT: {name} required forced shutdown') from exc
+        return
+    if check and status != 0:
+        raise RuntimeError(f'{name} exited with status {status}')
+
+
+def usb_environment(side, *, discover_local=False):
     reverse = 'jetson' if side == 'pc' else 'pc'
     own, peer = NET[f'hil_{side}_ip'], NET[f'hil_{reverse}_ip']
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as test:
         test.bind((own, 0))
+    # The observer and B controller can both run on the laptop. The Jetson
+    # does not relay discovery between them when multicast is disabled.
+    local_peer = f'<Peer address="{own}"/>' if discover_local else ''
     profile = f"""<CycloneDDS><Domain>
       <General><Interfaces><NetworkInterface address="{own}"/></Interfaces>
         <AllowMulticast>false</AllowMulticast></General>
       <Discovery><ParticipantIndex>auto</ParticipantIndex>
-        <Peers><Peer address="{peer}"/></Peers></Discovery>
+        <Peers><Peer address="{peer}"/>{local_peer}</Peers></Discovery>
     </Domain></CycloneDDS>"""
     return dict(ROS_LOCALHOST_ONLY='0', ROS_DOMAIN_ID=str(NET['ros_domain_id']),
                 RMW_IMPLEMENTATION='rmw_cyclonedds_cpp', CYCLONEDDS_URI=profile)
@@ -98,44 +127,87 @@ def forward(sock):
         rclpy.try_shutdown()
 
 
+@contextmanager
+def relay_signals():
+    """Let the main loop finish its frame before the executor and ROS guards close."""
+    stopping = False
+
+    def request_stop(signum, frame):
+        nonlocal stopping
+        stopping = True
+
+    prior = {sig: signal.signal(sig, request_stop) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        yield lambda: stopping
+    finally:
+        for sig, handler in prior.items():
+            signal.signal(sig, handler)
+
+
+@contextmanager
+def usb_publisher():
+    """Close the stream before waiting for the child, including on setup failure."""
+    receiver, sender = socket.socketpair()
+    with receiver, sender:
+        sender.settimeout(timeout('camera_frame'))
+        process = subprocess.Popen([sys.executable, '-m', 'bearing_workcell.hil', '--fd', str(receiver.fileno())],
+                                   pass_fds=[receiver.fileno()], start_new_session=True)
+        receiver.close()
+        try:
+            yield process, sender
+        finally:
+            sender.close()
+            try:
+                process.wait(timeout=timeout('inspect_service'))
+            except subprocess.TimeoutExpired:
+                process.terminate()
+                try:
+                    process.wait(timeout=timeout('inspect_service'))
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=timeout('inspect_service'))
+                raise RuntimeError('COM_TIMEOUT: USB publisher did not close on EOF')
+            if process.returncode:
+                raise RuntimeError(f'USB publisher exited with code {process.returncode}')
+
+
 def relay(native=False):
     local_only()
     usb_environment('pc')
-    receiver, sender = socket.socketpair()
-    sender.settimeout(timeout('camera_frame'))
-    process = subprocess.Popen([sys.executable, '-m', 'bearing_workcell.hil', '--fd', str(receiver.fileno())],
-                               pass_fds=[receiver.fileno()])
-    receiver.close()
-    rclpy.init()
-    node = rclpy.create_node('part_a_camera_tap')
+    with relay_signals() as stopping, usb_publisher() as (process, sender):
+        # Avoid concurrent SIGINT guard triggering while the executor is destroyed.
+        rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+        try:
+            node = rclpy.create_node('part_a_camera_tap')
+            try:
+                stream_camera(node, native, stopping, process, sender)
+            finally:
+                node.destroy_node()
+        finally:
+            rclpy.try_shutdown()
+
+
+def stream_camera(node, native, stopping, process, sender):
     camera = Camera(node, compressed=True, native_png=native)
     encoding = 'png' if native else 'jpeg'
-    try:
-        with spinning(node):
-            printed = False
-            while rclpy.ok():
-                if process.poll() is not None:
-                    raise RuntimeError('USB publisher stopped')
-                try:
-                    frame, info = camera.pair(fresh=True)
-                except TimeoutError:
-                    node.get_logger().warning('COM_TIMEOUT: waiting for local camera pair')
-                    continue
-                if hil_encoding(frame, info) != encoding:
-                    raise ValueError('Gazebo camera format differs from the selected HIL profile')
-                send_pair(sender, frame, info)
-                if not printed:
-                    node.get_logger().info(f'HIL camera relay active: {info.width}x{info.height} {encoding} + CameraInfo')
-                    printed = True
-    finally:
-        sender.close()
-        node.destroy_node()
-        rclpy.try_shutdown()
-        try:
-            process.wait(timeout=timeout('inspect_service'))
-        except subprocess.TimeoutExpired:
-            process.terminate()
-            process.wait(timeout=timeout('inspect_service'))
+    with spinning(node):
+        printed = False
+        while not stopping() and rclpy.ok():
+            if process.poll() is not None:
+                raise RuntimeError('USB publisher stopped')
+            try:
+                frame, info = camera.pair(fresh=True)
+            except TimeoutError:
+                if stopping():
+                    break
+                node.get_logger().warning('COM_TIMEOUT: waiting for local camera pair')
+                continue
+            if hil_encoding(frame, info) != encoding:
+                raise ValueError('Gazebo camera format differs from the selected HIL profile')
+            send_pair(sender, frame, info)
+            if not printed:
+                node.get_logger().info(f'HIL camera relay active: {info.width}x{info.height} {encoding} + CameraInfo')
+                printed = True
 
 
 if __name__ == '__main__':

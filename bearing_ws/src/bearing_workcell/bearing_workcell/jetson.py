@@ -19,7 +19,7 @@ from bearing_interfaces.srv import InspectPart
 
 from .camera import Camera
 from .evidence import Evidence, metadata
-from .hil import spinning, usb_environment
+from .hil import require_simulation, spinning, usb_environment
 from .inspection import (INSPECT_TARGET_MS, Inspection, SimulationModel, confirm_weak_surface, estimate,
                          inspect, optical_retry, recapture_block)
 from .settings import timeout
@@ -260,6 +260,8 @@ def main(argv=None, *, camera_factory=Camera):
         parser.error('Use --warmup-roi and --warmup-sha256 together with --serve-sim')
     if args.frames < 2:
         parser.error('At least two distinct frames are required')
+    if args.serve_sim:
+        require_simulation()
     os.environ.update(usb_environment('jetson'))
     if args.serve_sim:
         folder = Path.home()/'part-a-20261212/models'

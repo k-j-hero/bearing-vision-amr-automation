@@ -1,7 +1,11 @@
 """The HIL adapter must preserve camera pixels and capture metadata at native resolution."""
+from contextlib import nullcontext
 from io import BytesIO
+import signal
+import subprocess
 from time import monotonic
 from unittest.mock import Mock
+from xml.etree import ElementTree
 
 import cv2
 import numpy as np
@@ -13,6 +17,47 @@ from builtin_interfaces.msg import Time
 from bearing_workcell.camera import Camera, hil_encoding
 from bearing_workcell.hil import read_pairs, send_pair
 from bearing_workcell.settings import resolution
+
+
+@pytest.mark.parametrize('local', [False, True])
+def test_controller_discovery_stays_on_usb(monkeypatch, local):
+    from bearing_workcell import hil
+    sock = Mock()
+    monkeypatch.setattr(hil.socket, 'socket', lambda *_: nullcontext(sock))
+    env = hil.usb_environment('pc', discover_local=local)
+    pc, board = hil.NET['hil_pc_ip'], hil.NET['hil_jetson_ip']
+    sock.bind.assert_called_once_with((pc, 0))
+    domain = ElementTree.fromstring(env['CYCLONEDDS_URI']).find('Domain')
+    assert domain.find('General/Interfaces/NetworkInterface').get('address') == pc
+    assert domain.findtext('General/AllowMulticast') == 'false'
+    assert [p.get('address') for p in domain.findall('Discovery/Peers/Peer')] == (
+        [board, pc] if local else [board])
+
+
+@pytest.mark.parametrize('sig', [signal.SIGINT, signal.SIGTERM])
+def test_relay_stop_is_deferred_and_signal_handlers_restored(sig):
+    from bearing_workcell.hil import relay_signals
+    previous = signal.getsignal(sig)
+    with relay_signals() as stopping:
+        assert not stopping()
+        signal.getsignal(sig)(sig, None)
+        assert stopping()
+    assert signal.getsignal(sig) == previous
+
+
+def test_unresponsive_forwarder_is_reaped_and_reported(monkeypatch):
+    from bearing_workcell import hil
+    child = Mock()
+    expired = subprocess.TimeoutExpired('test', 3)
+    child.wait.side_effect = [expired, expired, -9]
+    monkeypatch.setattr(hil.subprocess, 'Popen', Mock(return_value=child))
+    with pytest.raises(RuntimeError, match='COM_TIMEOUT'):
+        with hil.usb_publisher() as (_, sender):
+            assert sender.fileno() >= 0
+    assert sender.fileno() == -1
+    child.terminate.assert_called_once()
+    child.kill.assert_called_once()
+    assert child.wait.call_count == 3
 
 
 def intrinsic(width, height):
