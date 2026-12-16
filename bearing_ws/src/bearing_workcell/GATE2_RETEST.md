@@ -78,12 +78,39 @@ python bearing_ws/src/bearing_workcell/tools/check_recovery.py "$events" --run-i
 
 | 조건 | 병합본 관찰 결과 | 팀원과 확인할 통과 기준 |
 |---|---|---|
-| [검사·피킹 응답 지연 중 비상정지](../../../logs/dev/part-a-ctrl-replay-5aqFMRjA/stop/checks.json) | 16건 모두 정지 이후 완료 처리, 추가 피킹 목표 8건, 만재 전이 4건 | [주기 처리](../bearing_logistics/bearing_logistics_py/cycle_fsm.py)에서 정지 이전 응답을 폐기한다. 정지 해제 후에도 이전 주기의 목표 발행과 집계는 0이어야 한다. |
-| [만재 후 PAUSE ALL](../../../logs/dev/part-a-ctrl-replay-5aqFMRjA/negative_pause.log) | 승인 후 첫 물류 실행에서 슬롯을 선점하고 모의 도킹을 요청했다. 5개 적재나 비상정지 대조군에서는 요청이 없었다. | [물류 루프](../bearing_logistics/scripts/orchestrator_node.py)에서 CYCLE만 정지할 때와 ALL을 정지할 때의 범위를 구분한다. 전체 일시정지 후에는 새 이송을 시작하지 않는다. |
+| [검사·피킹 응답 지연 중 비상정지](tools/check_stop_race.py) | 16건 모두 정지 이후 완료 처리, 추가 피킹 목표 8건, 만재 전이 4건 | [주기 처리](../bearing_logistics/bearing_logistics_py/cycle_fsm.py)에서 정지 이전 응답을 폐기한다. 정지 해제 후에도 이전 주기의 목표 발행과 집계는 0이어야 한다. |
+| [만재 후 PAUSE ALL](tools/check_batch_recovery.py) | 승인 후 첫 물류 실행에서 슬롯을 선점하고 모의 도킹을 요청했다. 5개 적재나 비상정지 대조군에서는 요청이 없었다. | [물류 루프](../bearing_logistics/scripts/orchestrator_node.py)에서 CYCLE만 정지할 때와 ALL을 정지할 때의 범위를 구분한다. 전체 일시정지 후에는 새 이송을 시작하지 않는다. |
 | 복귀 도킹 또는 빈 트레이 내려놓기 실패 뒤 비상정지 | 두 경우 모두 완료 기록이 0건인데 상태의 `batches_done`은 1이었다. 슬롯은 각각 `ON_AMR`, `RETURNING_LOCKED`로 남았다. | [복귀 처리](../bearing_logistics/bearing_logistics_py/batch_fsm.py)에서 정상 복귀와 기록이 끝난 경우에만 성공을 반환한다. 중단 시 완료 수는 증가하지 않아야 한다. |
 
-마지막 두 항목은 [오프라인 재현 코드](../../../logs/dev/part-a-ctrl-replay-5aqFMRjA/negative_pause.py)로 설치된 제어기와 모의 게이트웨이를 실행해 확인했다. 상태 메시지는 발행 직전 값이다. 실제 도킹이나 로봇 동작은 시험하지 않았다. 이 항목들과 팀의 통합 점검을 통과하기 전까지 두봇·TB3 전체 공정과 `baseline_sim`은 보류한다.
+마지막 두 항목은 설치한 제어기와 모의 게이트웨이로 확인했다. 팀원이 같은 시험을 할 수 있도록 [오프라인 점검 도구](tools/check_batch_recovery.py)를 추가했다. 상태 메시지는 발행 직전 값이다. 실제 도킹이나 로봇 동작은 시험하지 않았다. 이 항목들과 팀의 통합 점검을 통과하기 전까지 두봇·TB3 전체 공정과 `baseline_sim`은 보류한다.
 
 ### 12월 16일 최종 재시험
 
 [원본과 주입 결과 대조](../../../logs/dev/part-a-ctrl-replay-5aqFMRjA/batch-tnpntjju/optical.json)에서 요청 19건, 촬영 23장, 재촬영 4건을 확인했다. 첫 장에만 흐림 3회와 반사 1회를 적용했고 네 건 모두 새 촬영으로 판정을 마쳤다. [제어기와 영상·동작 대조](../../../logs/dev/part-a-ctrl-replay-5aqFMRjA/batch-tnpntjju/audit.json)에서는 12개 적재와 6개 배출이 일치했다. [세 회차와 별도 오류 주입 요약](../../../logs/dev/part-a-ctrl-replay-5aqFMRjA/combined-evidence.json)에서 정상 흐름의 성공과 중단 시의 실패를 함께 볼 수 있다. [전체 패키지 시험](../../../logs/dev/part-a-ctrl-replay-5aqFMRjA/results.log)은 별도 오류 주입 결과를 포함하지 않는다.
+
+## 6. PR 검토 후 팀 제어기와 다시 확인하는 방법
+
+### 장비 없이 정지와 복귀 재현
+
+[팀 제어기 시험 준비](UT01.md#팀-제어기-시험-재현-절차) 1단계로 같은 소스의 네 패키지를 빌드하고 환경을 불러온다. 저장소 루트에서 두 시험을 각각 실행한다. ROS 노드, 실제 Jetson, Gazebo, 모터를 기동하지 않는다. 첫 명령이 실패하더라도 두 번째 시험은 독립적으로 실행할 수 있다.
+
+```bash
+pkg=bearing_ws/src/bearing_workcell
+mkdir -p logs/dev
+trial=$(mktemp -d logs/dev/controller-check-XXXXXXXX)
+python "$pkg/tools/check_stop_race.py" "$trial/stop"
+```
+
+```bash
+python "$pkg/tools/check_batch_recovery.py" "$trial/batch"
+```
+
+- `stop/checks.json`에는 검사·피킹, 양품·분리, 첫 포켓·마지막 포켓, 정지 유지·해제의 조합 16건을 기록한다.
+- `batch/checks.json`에는 5개와 6개 적재 후 일시정지, 6개 적재 후 비상정지, 이송 전 도킹 실패, 복귀 도킹 실패, 빈 트레이 내려놓기 실패, 정상 복귀 7건을 기록한다. 각 조건에서 설치된 물류 반복문을 한 번만 실행한다.
+- 각 도구는 한 건이라도 판정에 실패하면 종료 코드 1을 반환한다. 파일이 생성되지 않거나 건수가 다르면 실행 오류부터 확인한다. `main`의 `a6ce0d8`에서 첫 시험은 16건 모두 실패했고, 두 번째는 `PAUSE_6`, `HANDOVER_RETURN`, `RETURN_TO_SLOT`이 실패했다. 위 표의 통과 기준을 만족하는지 제어기 수정 뒤 같은 명령으로 확인한다.
+
+### 새 연속 시험의 확인 항목
+
+- 시험 프로그램은 작업 지시와 시작·재개 등 일반 요청을 보내기 직전에 제어기, 검사, 피킹 제공자를 다시 확인한다. 중복·누락이 보이면 시험을 중단한다. 비상정지 요청에는 이 검사를 적용하지 않는다. 실행 중 두 번째 제어기를 띄우지 않는다.
+- 고정 트레이에 적재한 부품은 다음 부품을 처리한 뒤와 분리품을 제거한 뒤에도 다시 확인한다. 모의 고정판 위치와 회전이 바뀌면 중단한다. 포켓 지름 23 mm에서 수평 허용 반경은 608ZZ 0.55 mm, 607ZZ 2.05 mm, 606ZZ 3.00 mm다. 높이 편차는 ±0.30 mm 이내여야 한다. 기존 3차원 거리 상한 3 mm도 유지한다. 분리판에는 포켓 규칙을 적용하지 않는다.
+- 팀 제어기 회차를 종료하고 `audit_team_hil.py`의 결과에서 `controller_scope=fixed_trays_cycle_only`, `shutdown_observed=true`, `retention_evidence=fixed_pocket_xyz`를 모두 확인한다. 새 회차의 부품별 변위는 `mixed.json`의 `cycles[].seated_delta_mm`, `final_seated_delta_mm`과 배출 직후의 `fixture_unload` 기록에 남는다. `legacy_norm_only`인 과거 자료에는 거리만 있어 방향별 오차를 확정할 수 없다.
