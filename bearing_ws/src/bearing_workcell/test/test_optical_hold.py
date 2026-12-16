@@ -1,5 +1,7 @@
 """Check the hold observer offline, without starting a ROS graph."""
+from datetime import datetime, timedelta
 from hashlib import sha256
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -27,6 +29,72 @@ def test_only_one_failed_feed_permitted(tool):
     rows[-1]['fail_code'] = 'COM_TIMEOUT'
     with pytest.raises(ValueError):
         tool.check_events(rows, 'test')
+
+
+@pytest.fixture
+def stopped_trace(tool, tmp_path):
+    from controller_log import COLUMNS, SCOPE
+
+    base = datetime.fromisoformat('2026-12-15T10:00:00+09:00')
+    jig = tool.CFG['system']['jig_ver']
+    note = 'dev_test Gazebo'
+    end = 2 + tool.timeout('inspect_service')
+
+    def event(t, name, state, code='NONE', ms=0, **meta):
+        return dict(event=name, state=state, fail_code=code, step_ms=ms, meta=meta,
+                    run_id='test', mode='sim', exp_tag='dev_test', jig_ver=jig,
+                    timestamp=(base+timedelta(seconds=t)).isoformat())
+
+    rows = [
+        event(0, 'WORK_ORDER_APPLIED', 'IDLE', target_part_type=tool.PART, tray_capacity=6),
+        event(0, 'OPERATOR_START', 'IDLE', target_fsm='ALL', note=note),
+        event(1, 'CONVEYOR_STEP_DONE', 'IDLE', ms=1000, target_slot='SLOT_A', pocket_idx=0),
+        event(1, 'INSPECT_START', 'INSPECT'),
+        event(2, 'INSPECT_FAILED', 'ERROR', tool.FAULT, ms=500, glare_pixel_ratio=0.),
+        event(end, 'BATCH_ABORT', 'WAIT_TRAY', 'COM_TIMEOUT', reason=note, slot=None),
+        event(end, 'GLOBAL_ESTOP', 'ERROR', 'COM_TIMEOUT', reason=note),
+        event(end, 'BATCH_ABORT', 'WAIT_TRAY', 'COM_TIMEOUT', reason='NODE_SHUTDOWN', slot=None),
+    ]
+    (tmp_path/'runs.csv').write_text(','.join(COLUMNS)+'\n'+
+        f"test,dev_test,{jig},sim,CYCLE,{tool.PART},NG,2000,0,0,,,,{tool.FAULT},{rows[4]['timestamp']}\n")
+
+    def audit(events, *, newline=True, **scope):
+        text = '\n'.join(map(json.dumps, events))
+        (tmp_path/'events.jsonl').write_text(text+'\n' if newline else text)
+        return tool.central(tmp_path, 'test', **scope)
+
+    return rows, audit, SCOPE
+
+
+def test_hold_requires_the_stop_sequence_for_its_controller(stopped_trace):
+    rows, audit, scope = stopped_trace
+    legacy = rows[:5]+[rows[6]]
+    assert audit(legacy) == audit(rows, controller_scope=scope) == rows[4]
+    with pytest.raises(ValueError):
+        audit(rows)
+    for invalid in (None, 'unrestricted', scope):
+        with pytest.raises(ValueError):
+            audit(legacy, controller_scope=invalid)
+    for broken in (rows[:-1], rows[:5]+rows[6:], rows+[rows[-1]], rows[:5]+rows[5:][::-1]):
+        with pytest.raises(ValueError):
+            audit(broken, controller_scope=scope)
+    with pytest.raises(ValueError):
+        audit(rows, newline=False, controller_scope=scope)
+
+
+@pytest.mark.parametrize('index,changes', [
+    (5, dict(state='LOAD_ERROR')), (5, dict(meta={'reason': 'dev_test Gazebo', 'slot': 'SLOT_A'})),
+    (5, dict(meta={'reason': 'UNRELATED', 'slot': None})), (6, dict(state='IDLE')),
+    (6, dict(event='OPERATOR_RESUME')), (6, dict(meta={'reason': 'OPERATOR_ESTOP'})),
+    (7, dict(meta={'reason': 'NODE_SHUTDOWN'})), (7, dict(step_ms=1)), (7, dict(fail_code='NONE')),
+    (7, dict(run_id='other')), (7, dict(mode='real')), (7, dict(exp_tag='baseline_sim')),
+    (7, dict(timestamp='2026-12-15T10:00:00+09:00')), (5, dict(timestamp='2026-12-15T10:00:02+09:00')),
+])
+def test_hold_rejects_activity_or_invalid_shutdown(stopped_trace, index, changes):
+    rows, audit, scope = stopped_trace
+    rows[index].update(changes)
+    with pytest.raises(ValueError):
+        audit(rows, controller_scope=scope)
 
 
 def test_uninterrupted_stationary_observation(tool):

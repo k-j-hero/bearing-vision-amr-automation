@@ -10,7 +10,7 @@ from uuid import UUID
 
 from bearing_workcell.evidence import dev_path
 from bearing_workcell.settings import CFG, timeout
-from audit_team_hil import COLUMNS, KEYS
+from controller_log import COLUMNS, KEYS
 from audit_trial import check
 
 
@@ -210,12 +210,14 @@ def batch(master, logger, slot, part, call, guard):
 
 def run_batches(master, folder, pending):
     from bearing_logistics_py.edge_logger import EdgeLogger
+    from team_test_operator import require_parked
     cfg = CFG['system']
     check(cfg['mode']=='sim' and cfg['exp_tag']=='dev_test'
           and CFG['amr_waypoints']['dropoff_mode']=='timer', 'Only simulated timer unloading')
     fsm = master._orchestrator
 
     def guard():
+        require_parked(master)
         if pending() or fsm.estop_latched or not fsm.paused or fsm.cell_state!='WAIT_AVAILABLE_SLOT':
             raise InterruptedError('Interrupted or unpaused mock trial')
 

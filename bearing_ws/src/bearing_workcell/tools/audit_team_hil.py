@@ -7,10 +7,7 @@ from pathlib import Path
 from audit_mixed_hil import audit, check_retention
 from audit_trial import check
 from bearing_workcell.settings import CFG
-
-COLUMNS = ('run_id,exp_tag,jig_ver,mode,record_type,part_type,verdict,total_ms,handover_wait_ms,'
-           'recovery_ms,place_err_mm,dock_pos_err_mm,dock_yaw_err_deg,fail_code,timestamp').split(',')
-KEYS = set('timestamp run_id exp_tag jig_ver mode state event step_ms fail_code meta'.split())
+from controller_log import COLUMNS, KEYS, SCOPE, check_counts, idle_abort, timestamp
 
 
 def compare_cycle(cycle, row, events):
@@ -23,7 +20,7 @@ def compare_cycle(cycle, row, events):
     check(row['record_type'] == 'CYCLE' and row['part_type'] == cycle['part']
           and row['verdict'] == expected and row['run_id'] == run and row['fail_code'] == 'NONE'
           and row['place_err_mm'] == format(action['place_err_mm'], '.3f')
-          and int(row['total_ms']) >= max(cycle['feed_ms'], action['step_ms']),
+          and int(row['total_ms']) >= cycle['feed_ms'] + result['step_ms'] + action['step_ms'],
           'Central summary disagrees with cycle '+str(cycle['serial']))
     check(all(r['run_id'] == run for r in events), 'Work order changed during a cycle')
     required = ['CONVEYOR_STEP_DONE', 'INSPECT_START', 'INSPECT_DONE', 'PICK_PLACE_START', 'ACTION_MOVE_PLACE']
@@ -45,7 +42,62 @@ def compare_cycle(cycle, row, events):
               'Incorrect tray-full event')
 
 
-def central(trial, data):
+def check_boundary(snapshot, cycles, pause):
+    capacity = CFG['system']['tray_capacity']
+    full = dict(fsm='FULL_WAIT', count=capacity, capacity=capacity)
+    counts = snapshot['counters']
+    check_counts(counts, cycles)
+    check(snapshot['run_id'] == cycles[-1]['run_id'] and snapshot['mode'] == 'sim'
+          and snapshot['exp_tag'] == 'dev_test' and timestamp(snapshot) >= timestamp(pause)
+          and snapshot['cell_state'] == 'WAIT_AVAILABLE_SLOT' and snapshot['amr_state'] == 'WAIT_TRAY'
+          and snapshot['corridor_locked_by'] is None and snapshot['last_fail_code'] == 'NONE'
+          and snapshot['fail_event_seq'] == 0 and snapshot['slots'] == dict(SLOT_A=full, SLOT_B=full)
+          and counts['ok_total'] == 2*capacity and counts['ng_total'] == len(cycles)-2*capacity
+          and counts['batches_done'] == 0, 'Expected two stationary full trays and no logistics')
+
+
+def check_sequence(events, cycles, rows, *, fixed):
+    """Consume every command at its issue point, including the final wait before PAUSE."""
+    cursor = 0
+
+    def take(name, state, **meta):
+        nonlocal cursor
+        check(cursor < len(events), 'Missing '+name)
+        row = events[cursor]
+        check(row['run_id'] == cycle['run_id'] and row['event'] == name and row['state'] == state
+              and row['step_ms'] == 0 and row['meta'] == meta, 'Unexpected controller event at '+str(cursor))
+        cursor += 1
+
+    capacity = CFG['system']['tray_capacity']
+    # Early controller fixtures paused ALL. Never mix targets or accept ALL on current runs.
+    pause_target = 'CYCLE'
+    if not fixed and any(e['event'] == 'OPERATOR_PAUSE' and e['meta'].get('target_fsm') == 'ALL'
+                         for e in events):
+        pause_target = 'ALL'
+    for i, (cycle, row) in enumerate(zip(cycles, rows, strict=True)):
+        if i == 0 or cycles[i-1]['batch'] != cycle['batch']:
+            take('WORK_ORDER_APPLIED', 'IDLE', target_part_type=cycle['target'], tray_capacity=capacity)
+        take('OPERATOR_RESUME' if i else 'OPERATOR_START', 'IDLE', target_fsm='ALL', note='dev_test Gazebo')
+        transitions = events[cursor:cursor+4]
+        cursor += 4
+        if i < len(cycles)-1:
+            take('OPERATOR_PAUSE', 'PICK', target_fsm=pause_target, note='dev_test Gazebo')
+        length = 3 if cycle['pocket'] == capacity-1 else 2
+        transitions += events[cursor:cursor+length]
+        compare_cycle(cycle, row, transitions)
+        states = ['IDLE', 'INSPECT', 'INSPECT', 'PICK', 'PLACE_'+row['verdict']]
+        if length == 3:
+            states.append('TRAY_FULL_EVENT')
+        check([e['state'] for e in transitions] == states+['IDLE']
+              and timestamp(transitions[4]) <= timestamp(row) <= timestamp(transitions[5]),
+              'Invalid cycle state or summary time')
+        cursor += length
+    take('WAIT_SLOT_ENTER', 'WAIT_AVAILABLE_SLOT')
+    take('OPERATOR_PAUSE', 'WAIT_AVAILABLE_SLOT', target_fsm=pause_target, note='dev_test Gazebo')
+    check(cursor == len(events), 'Unexpected additional event')
+
+
+def central(trial, data, *, live=False):
     cycles = data['cycles']
     check(data.get('team_controller') is True and len(cycles) == 18, 'Incomplete controller trial')
     with (trial/'central/runs.csv').open(newline='') as stream:
@@ -53,32 +105,42 @@ def central(trial, data):
         rows = list(reader)
         check(reader.fieldnames == COLUMNS and len(rows) == len(cycles)
               and all(None not in r and None not in r.values() for r in rows), 'Invalid central CSV')
-    events = [json.loads(line) for line in (trial/'central/events.jsonl').read_text().splitlines()]
-    check(all(KEYS <= e.keys() and isinstance(e['meta'], dict) for e in events), 'Invalid event schema')
-    check(all(e['exp_tag'] == 'dev_test' and e['mode'] == 'sim' and e['fail_code'] == 'NONE'
-              and e['jig_ver'] == CFG['system']['jig_ver'] for e in events+rows), 'Unexpected test profile or fault')
+    raw = (trial/'central/events.jsonl').read_text()
+    check(raw.endswith('\n'), 'Incomplete controller log')
+    events = [json.loads(line) for line in raw.splitlines()]
+    check(len(events) >= 2 and all(isinstance(e, dict) and KEYS <= e.keys() and isinstance(e['meta'], dict)
+          and type(e['step_ms']) is int and e['step_ms'] >= 0 for e in events), 'Invalid event schema')
+    check(all(e['exp_tag'] == 'dev_test' and e['mode'] == 'sim'
+              and e['jig_ver'] == CFG['system']['jig_ver'] for e in events+rows), 'Unexpected test profile')
+    times = [timestamp(e) for e in events]
+    check(times == sorted(times), 'Reversed controller clock')
+    fixed = data.get('controller_scope') == SCOPE
+    check(fixed or ('controller_scope' not in data and 'controller_snapshot' not in data and not live),
+          'Unknown controller scope')
+    if fixed:
+        snapshot = data['controller_snapshot']
+        if not live:
+            end = events.pop()
+            check(idle_abort(end, 'NODE_SHUTDOWN') and end['run_id'] == cycles[-1]['run_id']
+                  and timestamp(end) >= timestamp(snapshot), 'Missing or invalid idle shutdown')
+        check_boundary(snapshot, cycles, events[-1])
+    check(all(e['fail_code'] == 'NONE' for e in events+rows), 'Unexpected controller fault')
+    check(all(r['recovery_ms'] == r['handover_wait_ms'] == '0' and r['dock_pos_err_mm'] == r['dock_yaw_err_deg'] == ''
+              for r in rows), 'Unexpected recovery or docking data')
     orders = [e for e in events if e['event'] == 'WORK_ORDER_APPLIED']
     check(len(orders) == 2 and len({e['run_id'] for e in orders}) == 2, 'Expected two unique orders')
     for c in cycles:
         order = orders[c['batch']]
         check(order['run_id'] == c['run_id'] and order['meta']['target_part_type'] == c['target'],
               'Wrong work order')
-    transitions = [e for e in events if e['event'] not in
-                   ('WORK_ORDER_APPLIED', 'OPERATOR_PAUSE', 'OPERATOR_RESUME', 'OPERATOR_START')]
-    check(transitions[-1]['event'] == 'WAIT_SLOT_ENTER' and transitions[-1]['state'] == 'WAIT_AVAILABLE_SLOT',
-          'Did not stop on two full trays')
-    cursor = 0
-    for cycle, row in zip(cycles, rows, strict=True):
-        length = 7 if cycle['pocket'] == CFG['system']['tray_capacity']-1 else 6
-        compare_cycle(cycle, row, transitions[cursor:cursor+length])
-        cursor += length
-    check(cursor == len(transitions)-1, 'Unexpected additional command')
+    check_sequence(events, cycles, rows, fixed=fixed)
     good = [f"ut_{c['part']}_{c['serial']}" for c in cycles if c['slot'] != 'NG_ZONE']
     check_retention(data['final_retention_mm'], good, 'final')
     return dict(controller_cycles=len(rows), controller_events=len(events), orders=len(orders),
+                controller_scope=data.get('controller_scope', 'legacy'), shutdown_observed=fixed and not live,
                 max_cycle_ms=max(int(r['total_ms']) for r in rows),
                 wrong_size_ok=sum(c['slot'] == 'NG_ZONE' and c['response']['verdict'] == 'OK' for c in cycles),
-                max_final_error_mm=max(data['final_retention_mm'].values()), final_state=transitions[-1]['state'])
+                max_final_error_mm=max(data['final_retention_mm'].values()), final_state=events[-1]['state'])
 
 
 if __name__ == '__main__':

@@ -1,7 +1,7 @@
-"""Run the installed Part B controller unmodified on the USB-only test graph.
+"""Exercise the installed Part B CYCLE with fixed trays on the USB test graph.
 
-The local Gazebo fixture uses a separate ROS graph. The parent sends operator
-commands only. Slot selection, inspection calls, picks and the log belong to B.
+Park automatic transport only in this simulation process. Slot selection,
+inspection calls, picks, operator handling and the central log belong to B.
 """
 from collections import defaultdict
 from contextlib import contextmanager, suppress
@@ -11,7 +11,7 @@ import multiprocessing
 import os
 from pathlib import Path
 import runpy
-from threading import Thread
+from threading import Event, Thread
 from time import monotonic, sleep
 from uuid import UUID
 
@@ -27,10 +27,46 @@ from bearing_workcell.hil_action import SERVER
 from bearing_workcell.pick_action import ENDPOINT, PICK_PHASES, wait
 from bearing_workcell.settings import CFG, LOCAL, timeout
 
+from controller_log import SCOPE
+
+
+def fixed_tray_class(base):
+    """Install the test boundary before B starts its two worker threads."""
+    if not callable(getattr(base, '_batch_loop', None)):
+        raise RuntimeError('Unknown controller transport interface')
+
+    class FixedTrayController(base):
+        def __init__(self):
+            self.transport_parked = Event()
+            super().__init__()
+
+        def _batch_loop(self):
+            self.transport_parked.set()
+            self._stop_event.wait()
+
+    return FixedTrayController
+
+
+def require_parked(master):
+    if not (master.transport_parked.is_set() and master._batch_worker.is_alive()
+            and not master._stop_event.is_set() and master._batch_fsm.state.value == 'WAIT_TRAY'
+            and master._batch_fsm.active_slot is None and master._batches_done == 0):
+        raise RuntimeError('Automatic transport not isolated')
+
+
+def final_snapshot(master):
+    require_parked(master)
+    cycle = master._orchestrator
+    if not (cycle.running and cycle.paused and not cycle.estop_latched
+            and cycle.cell_state == 'WAIT_AVAILABLE_SLOT'):
+        raise RuntimeError('Cycle did not pause at the slot boundary')
+    return master._merge_snapshot(cycle.state_snapshot())
+
 
 def profile(folder):
     """Keep frozen config intact. The only Modbus target here is the local bench."""
-    if CFG['system']['mode'] != 'sim' or LOCAL != 'localhost':
+    if (CFG['system']['mode'] != 'sim' or CFG['system']['exp_tag'] != 'dev_test'
+            or LOCAL != 'localhost'):
         raise ValueError('Use the local sim profile only')
     path = dev_path(folder/'team_sim.yaml')
     cfg = deepcopy(CFG)
@@ -56,6 +92,9 @@ def check_graph(node):
             owners[topic].append(name)
     if any(owners[t] for t in ('/mes/set_work_order', '/cell/operator_cmd')):
         raise RuntimeError('Unexpected second controller on test graph')
+    if any(owners[t+'/_action/send_goal'] for t in
+           ('/amr/precision_dock', '/cell/handover_tray', '/navigate_to_pose')):
+        raise RuntimeError('Unexpected logistics server on fixed-tray graph')
     if (any(len(owners[t]) > 1 for t in services)
             or node.count_publishers(ENDPOINT+'/_action/feedback') > 1):
         raise RuntimeError('Duplicate cell endpoint')
@@ -69,7 +108,7 @@ def controller(channel, folder):
     from bearing_logistics.srv import OperatorCmd
     script = Path(get_package_prefix('bearing_logistics'))/'lib/bearing_logistics/orchestrator_node.py'
     node_class = runpy.run_path(str(script))['OrchestratorNode']
-    os.environ.update(usb_environment('pc'))
+    os.environ.update(usb_environment('pc', discover_local=True))
     config = profile(folder)
     rclpy.init(args=['--ros-args', '-p', 'mode:=sim', '-p', 'auto_start:=false',
                      '-p', 'config_path:='+str(config)])
@@ -94,7 +133,15 @@ def controller(channel, folder):
             if monotonic() > end:
                 raise TimeoutError('COM_TIMEOUT: need one Jetson inspection and action endpoint')
             sleep(.05)
-        master = node_class()
+        master = fixed_tray_class(node_class)()
+        if (not master.transport_parked.wait(timeout('operator_cmd_service'))
+                or master._orchestrator.running or master.get_parameter('auto_start').value
+                or master.get_parameter('mode').value != 'sim'
+                or master._cfg['network']['conveyor_modbus_host'] != LOCAL
+                or master._cfg['system']['exp_tag'] != 'dev_test'):
+            raise RuntimeError('Expected an idle, local sim/dev_test controller')
+        require_parked(master)
+        print('Controller scope:', SCOPE, '(automatic transport parked)', flush=True)
         pool.add_node(master)
         pool.add_node(watcher)
         worker = Thread(target=pool.spin, daemon=True)
@@ -113,6 +160,9 @@ def controller(channel, folder):
                 if must_stop:
                     raise RuntimeError('Test ended before both trays reached the wait state')
                 break
+            if op == 'snapshot':
+                channel.send(final_snapshot(master))
+                continue
             if op == 'mock_logistics':
                 if must_stop:
                     raise RuntimeError('Both trays must be full and the cycle paused')
@@ -141,6 +191,7 @@ def controller(channel, folder):
                 request = OperatorCmd.Request(command=op, target_fsm='CYCLE' if op == 'PAUSE' else 'ALL',
                                               operator_note='dev_test Gazebo')
                 if op in ('START', 'RESUME'):
+                    require_parked(master)
                     must_stop = True
                 reply = call(operator, request, 'operator_cmd_service')
                 if reply.accepted and (op == 'ESTOP' or

@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 
 from audit_trial import check
+from controller_log import COLUMNS, KEYS, SCOPE, idle_abort, timestamp
 from bearing_workcell.evidence import dump, read_records
 from bearing_workcell.settings import BENCH, CFG, LOCAL, PORT, UNIT, bearing_position, local_only, timeout
 
@@ -16,6 +17,7 @@ from bearing_workcell.settings import BENCH, CFG, LOCAL, PORT, UNIT, bearing_pos
 PART = '608ZZ'
 FAULT = 'VIS_GLARE_FAIL'
 EXPECTED = ['WORK_ORDER_APPLIED', 'OPERATOR_START', 'CONVEYOR_STEP_DONE', 'INSPECT_START', 'INSPECT_FAILED']
+_LEGACY = object()  # Only archived reports omit controller_scope.
 
 
 def check_events(rows, run_id):
@@ -25,7 +27,7 @@ def check_events(rows, run_id):
     check(all(r['fail_code'] == (FAULT if r['event'] == 'INSPECT_FAILED' else 'NONE')
               for r in rows), 'Unexpected controller failure')
     if names == EXPECTED:
-        check(rows[-1]['state'] == 'ERROR' and rows[0]['meta']['target_part_type'] == PART,
+        check(rows[-1]['state'] == 'ERROR' and rows[0]['meta'].get('target_part_type') == PART,
               'Expected an inspection fault on the requested part')
         return True
     return False
@@ -138,7 +140,10 @@ def run(socket):
                 body = team.spawn_part(trial, PART, 0, Path(meshes), staged=True, marked=False)
                 trial.capture('inspect-0')
                 samples = observe(team, trial, actions, operator, body, run_id)
-            dump(trial.trace/'optical_hold.json', dict(run_id=run_id, samples=samples), exclusive=True)
+            # B writes its final abort during node destruction. Verify it before recording success.
+            central(trial.trace/'central', run_id, controller_scope=SCOPE)
+            dump(trial.trace/'optical_hold.json', dict(run_id=run_id, samples=samples, controller_scope=SCOPE),
+                 exclusive=True)
             print('Hold observation complete. Audit the two board inspections.', flush=True)
     except BaseException as exc:
         if trial.guarded:
@@ -150,24 +155,48 @@ def run(socket):
         team.rclpy.try_shutdown()
 
 
-def central(folder, run_id):
-    from audit_team_hil import COLUMNS, KEYS
-    events = [json.loads(line) for line in (folder/'events.jsonl').read_text().splitlines()]
+def central(folder, run_id, *, controller_scope=_LEGACY):
+    """Require the exact test stop sequence after the unassisted observation window."""
+    check(controller_scope is _LEGACY or controller_scope == SCOPE, 'Unexpected controller scope')
+    raw = (folder/'events.jsonl').read_bytes()
+    check(raw.endswith(b'\n'), 'Incomplete controller log')
+    events = [json.loads(line) for line in raw.splitlines()]
     with (folder/'runs.csv').open(newline='') as stream:
         reader = csv.DictReader(stream)
         row, = reader
         check(reader.fieldnames == COLUMNS and None not in row and None not in row.values(),
               'Invalid cycle schema')
-    check(all(KEYS <= e.keys() for e in events) and check_events(events[:-1], run_id),
-          'Incomplete controller trace')
-    stop = events[-1]
-    check(stop['event'] == 'GLOBAL_ESTOP' and stop['fail_code'] == 'COM_TIMEOUT'
-          and stop['meta']['reason'] == 'dev_test Gazebo', 'Missing test shutdown')
-    check(all(r['mode'] == 'sim' and r['exp_tag'] == 'dev_test' and r['run_id'] == run_id
-              and r['jig_ver'] == CFG['system']['jig_ver'] for r in events+[row]), 'Wrong test profile')
+    check(all(isinstance(e, dict) and KEYS <= e.keys() and isinstance(e['meta'], dict)
+              and type(e['step_ms']) is int and e['step_ms'] >= 0 for e in events), 'Invalid controller event')
+    check(isinstance(run_id, str) and run_id.strip() and all(
+        r['mode'] == 'sim' and r['exp_tag'] == 'dev_test' and r['run_id'] == run_id
+        and r['jig_ver'] == CFG['system']['jig_ver'] for r in events+[row]), 'Wrong test profile')
+    observed, shutdown = events[:len(EXPECTED)], events[len(EXPECTED):]
+    check(check_events(observed, run_id) and [e['state'] for e in observed] ==
+          ['IDLE', 'IDLE', 'IDLE', 'INSPECT', 'ERROR'], 'Incomplete controller trace')
+    reason = 'dev_test Gazebo'
+    check(observed[0]['meta'].get('tray_capacity') == CFG['system']['tray_capacity']
+          and observed[1]['meta'] == {'target_fsm': 'ALL', 'note': reason}
+          and observed[2]['meta'] == {'target_slot': 'SLOT_A', 'pocket_idx': 0},
+          'Wrong order, operator or initial feed')
+    check(len(shutdown) == (1 if controller_scope is _LEGACY else 3), 'Unexpected shutdown sequence')
+    if controller_scope is _LEGACY:
+        stop, = shutdown
+    else:
+        abort, stop, close = shutdown
+        check(idle_abort(abort, reason) and idle_abort(close, 'NODE_SHUTDOWN'), 'Unexpected batch activity')
+    check(stop['event'] == 'GLOBAL_ESTOP' and stop['state'] == 'ERROR' and stop['step_ms'] == 0
+          and stop['fail_code'] == 'COM_TIMEOUT' and stop['meta'] == {'reason': reason}, 'Missing test shutdown')
+    times = [timestamp(e) for e in events]
+    failure, first_stop = times[len(observed)-1:len(observed)+1]
+    check(times == sorted(times) and failure <= timestamp(row) <= first_stop
+          and (first_stop-failure).total_seconds() >= timeout('inspect_service'),
+          'Early stop or inconsistent controller timestamps')
     check(row['record_type'] == 'CYCLE' and row['part_type'] == PART and row['verdict'] == 'NG'
-          and row['fail_code'] == FAULT and row['place_err_mm'] == '', 'Expected one failed cycle')
-    return events[-2]
+          and row['fail_code'] == FAULT and row['handover_wait_ms'] == row['recovery_ms'] == '0'
+          and row['place_err_mm'] == row['dock_pos_err_mm'] == row['dock_yaw_err_deg'] == '',
+          'Expected one failed cycle')
+    return observed[-1]
 
 
 def check_blocked(result):
@@ -203,7 +232,7 @@ def audit(trial, board, weights):
     report = json.loads((trial/'optical_hold.json').read_text())
     samples = report['samples']
     check_window(samples)
-    failed = central(trial/'central', report['run_id'])
+    failed = central(trial/'central', report['run_id'], controller_scope=report.get('controller_scope', _LEGACY))
     records = read_records(trial, 'telemetry')
     check([r['phase'] for r in records] == ['empty', 'Jetson', 'inspect-0', 'held'],
           'Unexpected local sequence')
@@ -224,7 +253,8 @@ def audit(trial, board, weights):
     result = data['result']
     check(0 < failed['step_ms'] == result['step_ms'] < CFG['timeouts_ms']['inspect_service']
           and failed['meta']['glare_pixel_ratio'] == signature(result)[4], 'Controller response mismatch')
-    return dict(run_id=report['run_id'], samples=len(samples), held_s=samples[-1]['elapsed_s'],
+    return dict(run_id=report['run_id'], controller_scope=report.get('controller_scope', 'legacy'),
+                samples=len(samples), held_s=samples[-1]['elapsed_s'],
                 frame_ns=[frame['camera']['stamp_ns'] for frame in (data, data['alternate'])],
                 step_ms=result['step_ms'], hold_reason=data['hold_reason'], passed=True)
 

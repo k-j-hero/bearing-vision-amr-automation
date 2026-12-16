@@ -1,4 +1,4 @@
-"""Two full trays with the installed B controller, Gazebo and a real Jetson.
+"""Two fixed trays with B's CYCLE, Gazebo and a real Jetson. Automatic transport is parked.
 
 Simulation fixture only. Stage one loose ring, verify B's decision and clear
 only its rejected part after retraction. Never allocate a pocket or send a goal.
@@ -25,7 +25,7 @@ from bearing_workcell.route_action import PIECE, RouteTrial, destination
 from bearing_workcell.settings import CFG, local_only, timeout
 from bearing_workcell.trial import TABLE
 from audit_team_hil import central
-from team_test_operator import team_controller
+from team_test_operator import SCOPE, team_controller
 from verify_mixed_hil import clear_fixture, inspect_stop, order_inputs, retention_mm
 from verify_pick_routes import park_options, require_clear_view, spawn_part
 
@@ -152,6 +152,13 @@ def cycle(trial, actions, operator, meshes, loaded, report, batch, spec, run_id,
           'inspect_ms', response['step_ms'], 'retained', len(loaded), flush=True)
 
 
+def check_idle_action(trial, actions):
+    trial.require_retracted()
+    if (trial.arm.estop or trial.arm.interrupted or actions.active or not actions.events.empty()
+            or actions.process.poll() is not None or not actions.reader.is_alive()):
+        raise RuntimeError('Interrupted or disconnected Jetson action at tray boundary')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--jetson-plan-socket', type=Path, required=True)
@@ -165,7 +172,7 @@ def main():
     rclpy.init()
     node = rclpy.create_node('team_fixture_observer')
     trial = RouteTrial(node, native=True)
-    report = dict(team_controller=True, batches=2, interleaved_ng=True,
+    report = dict(team_controller=True, controller_scope=SCOPE, batches=2, interleaved_ng=True,
                   ros_master=True, passed=False, cycles=[])
     for msg, topic in ((SpawnEntity, '/spawn_entity'), (DeleteEntity, '/delete_entity')):
         trial.calls[msg] = node.create_client(msg, topic, callback_group=ReentrantCallbackGroup())
@@ -192,15 +199,17 @@ def main():
                         final = batch+1 == report['batches'] and i+1 == len(inputs)
                         cycle(trial, actions, operator, Path(meshes), loaded, report, batch, spec, run_id, final)
                 report['final_retention_mm'] = retention_mm(trial, loaded)
-                report['central'] = central(trial.trace, report)
+                report['controller_snapshot'] = operator('snapshot')
+                central(trial.trace, report, live=True)
+                check_idle_action(trial, actions)
                 if args.mock_logistics:
-                    trial.require_retracted()
-                    if trial.arm.estop or trial.arm.interrupted or not actions.events.empty():
-                        raise RuntimeError('Unsafe to enter mock batch test')
                     report['mock_logistics'] = operator('mock_logistics')
                     from batch_probe import audit_batches
                     audit_batches(trial.trace, report)
+                    check_idle_action(trial, actions)
                     print('Mock batch return verified for both work orders', flush=True)
+            trial.check_joint_allowed()
+            report['central'] = central(trial.trace, report)
             trial.record('PASS')
             report['passed'] = True
             print('PASS: two full trays reached the controller wait state')
