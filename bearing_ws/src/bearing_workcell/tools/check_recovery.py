@@ -4,7 +4,6 @@ Run before starting a new PickPlace server. Never clears a latch, releases a
 register, drives hardware or certifies an interrupted batch for resumption.
 """
 import argparse
-from datetime import datetime
 import json
 from pathlib import Path
 from time import monotonic, time
@@ -15,6 +14,7 @@ from bearing_workcell.evidence import dev_path
 from bearing_workcell.settings import (
     ARM, BENCH, CFG, LOCAL, PORT, STATES, TRAJECTORY, UNIT, local_only, timeout,
 )
+from controller_log import KEYS, check_counts, idle_abort, timestamp
 
 SEQUENCE = [
     ('GLOBAL_ESTOP', 'ERROR', 'COM_TIMEOUT'),
@@ -31,24 +31,37 @@ def require(ok, reason):
 
 
 def stamp(row):
-    t = datetime.fromisoformat(row['timestamp'])
-    require(t.utcoffset() is not None, 'Timestamp missing timezone')
-    return t.timestamp()
+    return timestamp(row).timestamp()
 
 
-def recovery(log, run_id, now):
+def recovery(log, run_id, now, *, live=False):
     """A dedicated run may have one stop. Do not skip evidence of a late goal."""
     require(run_id and log.endswith(b'\n'), 'Missing run or incomplete log')
     rows = [json.loads(line) for line in log.splitlines()]
-    require(all(r['run_id'] == run_id and r['mode'] == 'sim'
-                and r['exp_tag'] == 'dev_test' for r in rows), 'Expected a dedicated sim/dev_test run')
+    require(all(isinstance(r, dict) and KEYS <= r.keys() and isinstance(r['meta'], dict)
+                and r['run_id'] == run_id and r['mode'] == 'sim' and r['exp_tag'] == 'dev_test'
+                and r['jig_ver'] == CFG['system']['jig_ver']
+                and type(r['step_ms']) is int and r['step_ms'] >= 0 for r in rows),
+            'Expected a dedicated sim/dev_test run')
     times = [stamp(r) for r in rows]
     require(times == sorted(times) and times[-1] <= now, 'Inconsistent event clock')
     require(sum(r['event'] == 'GLOBAL_ESTOP' for r in rows) == 1 and
             [(r['event'], r['state'], r['fail_code']) for r in rows[-4:]] == SEQUENCE,
             'Stop repeated, late action or incomplete recovery')
+    prior = rows[:-4]
+    # The current controller also wakes the batch FSM immediately before ESTOP.
+    # Only pair an idle abort with that same stop. Older logs omit this event.
+    paired = bool(prior) and prior[-1]['event'] == 'BATCH_ABORT'
+    require(paired or not live, 'Missing idle batch abort from live controller')
+    if paired:
+        abort = prior.pop()
+        reason = rows[-4]['meta'].get('reason')
+        require(isinstance(reason, str) and reason.strip()
+                and reason not in ('NODE_SHUTDOWN', 'BATCH_ABORTED')
+                and idle_abort(abort, reason),
+                'Expected an idle batch abort paired with the same E-stop')
     require(all(r['event'] in ('WORK_ORDER_APPLIED', 'OPERATOR_PAUSE')
-                and r['state'] == 'IDLE' for r in rows[:-4]),
+                and r['state'] == 'IDLE' and r['fail_code'] == 'NONE' for r in prior),
             'Nonempty or interrupted work requires manual reconciliation')
     return times[-1]
 
@@ -61,6 +74,7 @@ def check_state(state, run_id, started, now):
             and state['corridor_locked_by'] is None and state['last_fail_code'] == 'NONE'
             and state['fail_event_seq'] == 1, 'Controller is not recovered and idle')
     expected = dict(fsm='READY_EMPTY', count=0, capacity=CFG['system']['tray_capacity'])
+    check_counts(state['counters'])
     require(state['slots'] == {'SLOT_A': expected, 'SLOT_B': expected}
             and all(state['counters'][k] == 0 for k in ('ok_total', 'ng_total', 'batches_done')),
             'Slot or count mismatch')
@@ -99,10 +113,11 @@ def world_epoch(recovered, proc=Path('/proc')):
     return worlds[0], info.st_ino, info.st_mtime_ns
 
 
-def check_bench(node, recovered):
+def check_bench(node, recovered, *, separate=False):
     from gazebo_msgs.srv import GetModelList
     from pymodbus.client import ModbusTcpClient
     import rclpy
+    from rclpy.qos import DurabilityPolicy, QoSProfile
     from sensor_msgs.msg import JointState
     from std_msgs.msg import Bool
 
@@ -113,7 +128,8 @@ def check_bench(node, recovered):
         joints.append((monotonic(), sec, [msg.position[msg.name.index(k)] for k in ARM]))
 
     node.create_subscription(JointState, STATES, joint, 10)
-    node.create_subscription(Bool, '/cell/emergency_stop', lambda msg: stops.append(msg.data), 10)
+    node.create_subscription(Bool, '/cell/emergency_stop', lambda msg: stops.append(msg.data),
+                             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
     models = node.create_client(GetModelList, '/get_model_list')
     require(models.wait_for_service(timeout_sec=timeout('inspect_service')), 'Missing Gazebo model list')
     prior = 0.
@@ -130,6 +146,9 @@ def check_bench(node, recovered):
             require(future.done() and future.result().success, 'Gazebo read failed')
             response = client.read_holding_registers(address=0, count=2, slave=UNIT)
             require(not response.isError(), 'Modbus read failed')
+            if separate:
+                require(node.count_publishers('/cell/emergency_stop') == 0,
+                        'Unexpected local stop publisher alongside USB controller')
             require(not any(stops) and node.count_publishers(TRAJECTORY) == 0
                     and [p.node_name for p in node.get_publishers_info_by_topic(STATES)]
                     == ['joint_state_broadcaster'], 'Stop or ambiguous arm graph')
@@ -177,25 +196,26 @@ def main():
     parser.add_argument('--usb-master', action='store_true', help='Read B heartbeat on the USB graph')
     args = parser.parse_args()
     local_only()
-    require(CFG['system']['mode'] == 'sim', 'Simulation only')
+    require(CFG['system']['mode'] == 'sim' and CFG['system']['exp_tag'] == 'dev_test',
+            'Simulation development profile only')
     path = dev_path(args.events)
     require(path.name == 'events.jsonl', 'Expected central events.jsonl')
     log = path.read_bytes()
-    recovered = recovery(log, args.run_id, time())
+    recovered = recovery(log, args.run_id, time(), live=True)
     world = world_epoch(recovered)
     # Never bridge the isolated ROS graphs or instantiate an actuator adapter.
     for controller in (False, True):
         if controller and args.usb_master:
             import os
             from bearing_workcell.hil import usb_environment
-            os.environ.update(usb_environment('pc'))
+            os.environ.update(usb_environment('pc', discover_local=True))
         rclpy.init(args=[])
         node = rclpy.create_node('part_a_recovery_observer', enable_rosout=False)
         try:
             if controller:
                 check_controller(node, args.run_id)
             else:
-                check_bench(node, recovered)
+                check_bench(node, recovered, separate=args.usb_master)
         finally:
             node.destroy_node()
             rclpy.try_shutdown()
