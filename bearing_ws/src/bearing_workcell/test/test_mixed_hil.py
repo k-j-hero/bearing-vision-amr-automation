@@ -5,12 +5,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import numpy as np
 import pytest
 import yaml
 
 from bearing_workcell.conveyor import staged_part
 from bearing_workcell.hil_action import part_height
 from bearing_workcell.settings import OFFSETS
+from bearing_workcell.trial import TABLE
 
 
 @pytest.fixture(scope='module')
@@ -171,6 +173,28 @@ def test_unload_only_test_bodies_after_retraction(master):
     trial.call.assert_not_called()
 
 
+def fixed_grid(slot):
+    return np.array(OFFSETS[slot.lower()+'_origin']) + [0., 0., TABLE], np.eye(3)
+
+
+@pytest.mark.parametrize('slot,rotation', [('SLOT_A', False), ('SLOT_B', True)])
+def test_retention_rejects_even_small_grid_motion_before_using_nominal_targets(master, slot, rotation):
+    def moved_grid(name):
+        origin, basis = fixed_grid(name)
+        if name == slot:
+            if rotation:
+                c, s = np.cos(.001), np.sin(.001)
+                basis[:2, :2] = [[c, -s], [s, c]]
+            else:
+                origin[0] += .0001
+        return origin, basis
+    trial = Mock()
+    trial.verify_grid.side_effect = moved_grid
+    with pytest.raises(RuntimeError, match='Shifted or rotated fixed tray: '+slot):
+        master.retention_mm(trial, {'ut_608ZZ_2': np.zeros(3)})
+    trial.pos.assert_not_called()
+
+
 @pytest.mark.parametrize('batch', range(4))
 def test_consecutive_rejects_and_reject_between_good_parts(master, monkeypatch, tmp_path, batch):
     """Drive the real batch loop with a mock belt, measured responses and simulated poses."""
@@ -181,6 +205,7 @@ def test_consecutive_rejects_and_reject_between_good_parts(master, monkeypatch, 
     trace = tmp_path/'logs/dev/mixed'
     trace.mkdir(parents=True)
     trial = Mock(trace=trace)
+    trial.verify_grid.side_effect = fixed_grid
     world = {}
     responses = [measured('608ZZ', 'NG'), measured('608ZZ', 'NG'), measured(target),
                  measured(wrong)] + [measured(target)]*5
@@ -215,11 +240,55 @@ def test_consecutive_rejects_and_reject_between_good_parts(master, monkeypatch, 
     assert [r['pocket'] for r in rows] == [-1, -1, 0, -1, 1, 2, 3, 4, 5]
     assert rows[3]['response']['verdict'] == 'OK' and rows[3]['slot'] == 'NG_ZONE'
     assert set(rows[3]['retention_mm']) == {accepted[0], rejected[2]}
+    assert rows[3]['seated_delta_mm'] == {accepted[0]: [0., 0., 0.]}
     assert list(world) == accepted
     events = [c.kwargs for c in trial.record.call_args_list if c.args[0] == 'fixture_unload']
     assert [e['removed'] for e in events] == [[name] for name in rejected]
     assert events[-1]['retained_mm'] == {accepted[0]: 0.}
+    assert events[-1]['seated_delta_mm'] == rows[3]['seated_delta_mm']
     assert audit_unload(Mock(return_value=events[-1]), [rejected[2]], [accepted[0]], 3) == 0.
+
+
+@pytest.mark.parametrize('spec, delta', [
+    ('608ZZ', [.4, .4, 0.]), ('DUMMY_608', [.56, 0., 0.]),
+    ('607ZZ', [0., 2.06, 0.]), ('606ZZ', [0., 0., 1.]), ('608ZZ', [0., 0., -.31])])
+def test_sub_3mm_shift_can_unseat_an_earlier_part(master, spec, delta):
+    from audit_mixed_hil import audit_unload, check_retention
+    name = f'ut_{spec}_2'
+    trial = Mock()
+    trial.verify_grid.side_effect = fixed_grid
+    trial.pos.return_value = np.array(delta)/1000
+    with pytest.raises(RuntimeError, match='clearance'):
+        master.retention_mm(trial, {name: np.zeros(3)})
+    offsets = {name: float(np.linalg.norm(delta))}
+    assert offsets[name] < 3.
+    with pytest.raises(ValueError, match='Unseated'):
+        check_retention(offsets, [name], 'final', seated={name: delta}, require_xyz=True)
+    event = dict(retained_mm=offsets, seated_delta_mm={name: delta})
+    with pytest.raises(ValueError, match='Unseated'):
+        audit_unload(Mock(return_value=event), ['ut_607ZZ_3'], [name], 3, require_xyz=True)
+
+
+def test_retention_separates_plate_from_pocket_and_reads_each_pose_once(master):
+    from audit_mixed_hil import check_retention
+    good, reject = 'ut_608ZZ_2', 'ut_608ZZ_3'
+    trial = Mock()
+    trial.verify_grid.side_effect = fixed_grid
+    trial.pos.side_effect = [np.array([.00055, 0., -.0003]), np.array([.001, 0., 0.])]
+    offsets, seated = master.retention_mm(trial, {good: np.zeros(3), reject: np.zeros(3)}, reject=reject)
+    assert trial.pos.call_count == 2 and set(seated) == {good} and offsets[reject] == 1.
+    check_retention(offsets, [good, reject], 3, seated=seated, reject=reject, require_xyz=True)
+    with pytest.raises(ValueError, match='Missing or displaced'):
+        check_retention(dict(offsets, **{reject: 3.1}), [good, reject], 3,
+                        seated=seated, reject=reject, require_xyz=True)
+
+
+@pytest.mark.parametrize('record', [None, {}, {'ut_608ZZ_2': [0., 0., .2]},
+                                     {'ut_608ZZ_2': [0., 0.]}, {'ut_608ZZ_2': [0., 0., float('nan')]}])
+def test_current_retention_requires_complete_consistent_vectors(master, record):
+    from audit_mixed_hil import check_retention
+    with pytest.raises(ValueError, match='seated'):
+        check_retention({'ut_608ZZ_2': .1}, ['ut_608ZZ_2'], 'final', seated=record, require_xyz=True)
 
 
 @pytest.mark.parametrize('problem', ['arm', 'stop', 'overlap'])
@@ -241,7 +310,8 @@ def test_unload_requires_confirmed_removal_and_seated_goods(master, problem):
     names = {'stuck': [reject, accepted], 'missing': [], 'shifted': [accepted]}[problem]
     trial = Mock()
     trial.call.return_value = SimpleNamespace(model_names=names)
-    trial.pos.return_value = 1.
+    trial.verify_grid.side_effect = fixed_grid
+    trial.pos.return_value = np.ones(3)
     with pytest.raises(RuntimeError):
         master.clear_fixture(trial, [reject], retain={accepted: 0.})
     trial.record.assert_not_called()
@@ -329,6 +399,7 @@ def test_team_audit_requires_both_slots_and_pre_feed_frame(master, tmp_path, mon
 
     result = run()
     assert result['passed'] and result['loaded'] == 12 and result['rejects'] == 6
+    assert result['retention_evidence'] == 'legacy_norm_only'
     assert review.inspect_original.call_count == 19
     assert all(call.kwargs['team_controller'] for call in review.verify_action.call_args_list)
     for invalid in (dict(team_controller='true'), dict(ros_master=False), dict(interleaved_ng=False),
@@ -337,9 +408,20 @@ def test_team_audit_requires_both_slots_and_pre_feed_frame(master, tmp_path, mon
             run(**invalid)
     with pytest.raises(ValueError, match='Expected DONE'):
         run(team_controller=False)
+    with pytest.raises(ValueError, match='seated'):
+        run(retention_version=1)
+    for c in cycles:
+        rejected = f"ut_{c['part']}_{c['serial']}" if c['pocket'] < 0 else None
+        c['seated_delta_mm'] = {k: [v, 0., 0.] for k, v in c['retention_mm'].items() if k != rejected}
+    for event in events:
+        if event['phase'] == 'fixture_unload':
+            event['seated_delta_mm'] = {k: [v, 0., 0.] for k, v in event['retained_mm'].items()}
+    assert run(retention_version=1)['retention_evidence'] == 'fixed_pocket_xyz'
+    with pytest.raises(ValueError, match='version'):
+        run()
     del cycles[-1]['retention_mm']['ut_608ZZ_2']
     with pytest.raises(ValueError, match='Missing or displaced part at cycle 17'):
-        run()
+        run(retention_version=1)
 
 
 def test_replay_export_uses_only_first_three_good_feeds_per_part(master, tmp_path, monkeypatch):

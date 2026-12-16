@@ -13,7 +13,7 @@ import yaml
 
 from audit_jetson_trial import point, recorded_bench, signature
 from audit_trial import audit_fit, check
-from verify_mixed_hil import ORDERS, order_inputs
+from verify_mixed_hil import ORDERS, check_retained_fit, order_inputs
 from bearing_workcell.arm import joint_limits
 from bearing_workcell.evidence import dev_path, read_records
 from bearing_workcell.hil_action import SERVER, part_height, stopped_belt_goal
@@ -288,16 +288,42 @@ def inspection_times(empty, cycles):
                 p95_inspect_ms=float(np.percentile(timings, 95)), max_inspect_ms=max(timings))
 
 
-def check_retention(offsets, expected, cycle):
-    check(set(offsets) == set(expected) and all(0 <= v <= TOL_MM for v in offsets.values()),
+def retention_evidence(report):
+    """Archived norms do not prove that earlier pieces still fit their pockets."""
+    if 'retention_version' not in report:
+        check('final_seated_delta_mm' not in report
+              and all('seated_delta_mm' not in row for row in report['cycles']),
+              'Missing retention evidence version')
+        return 'legacy_norm_only'
+    check(type(report['retention_version']) is int and report['retention_version'] == 1,
+          'Unknown retention evidence version')
+    return 'fixed_pocket_xyz'
+
+
+def check_retention(offsets, expected, cycle, *, seated=None, reject=None, require_xyz=False):
+    check(isinstance(offsets, dict) and set(offsets) == set(expected)
+          and all(type(v) in (int, float) and 0 <= v <= TOL_MM for v in offsets.values()),
           f'Missing or displaced part at cycle {cycle}')
+    if not require_xyz and seated is None:
+        return
+    check(isinstance(seated, dict) and set(seated) == set(expected)-{reject},
+          f'Missing or unexpected seated part at cycle {cycle}')
+    for name, delta in seated.items():
+        check(isinstance(delta, list) and len(delta) == 3
+              and all(type(v) in (int, float) and isfinite(v) for v in delta)
+              and isclose(dist(delta, (0., 0., 0.)), offsets[name], abs_tol=1e-9),
+              f'Invalid seated displacement at cycle {cycle}: {name}')
+        try:
+            check_retained_fit(name, delta)
+        except RuntimeError as exc:
+            raise ValueError(f'Unseated part at cycle {cycle}: {exc}') from exc
 
 
-def audit_unload(take, removed, retained, cycle):
+def audit_unload(take, removed, retained, cycle, *, require_xyz=False):
     event = take('fixture_unload', removed=removed)
     # Earlier trials always unloaded an otherwise empty fixture and recorded no retained_mm.
     offsets = event.get('retained_mm', {})
-    check_retention(offsets, retained, cycle)
+    check_retention(offsets, retained, cycle, seated=event.get('seated_delta_mm'), require_xyz=require_xyz)
     return max(offsets.values(), default=0.)
 
 
@@ -310,6 +336,8 @@ def audit(trial, board, weights, export=None):
     check(any(line.split() == [model, weights.name] for line in manifest), 'Unknown model hash')
     report = json.loads((trial/'mixed.json').read_text())
     n, cycles = report['batches'], report['cycles']
+    evidence = retention_evidence(report)
+    require_xyz = evidence == 'fixed_pocket_xyz'
     interleaved = report.get('interleaved_ng', False)
     team_controller = report.get('team_controller', False)
     check(team_controller is False or (team_controller is True and report.get('ros_master') is True
@@ -376,10 +404,12 @@ def audit(trial, board, weights, export=None):
         previous = capture(f'seated-{i}')
         inspect_original(paths[i+1], obs, low, previous, model)
         offsets = row['retention_mm']
-        check_retention(offsets, [*loaded, body], i)
+        check_retention(offsets, [*loaded, body], i, seated=row.get('seated_delta_mm'),
+                        reject=body if idx == -1 else None, require_xyz=require_xyz)
         worst_retention = max(worst_retention, *offsets.values())
         if idx == -1:
-            worst_retention = max(worst_retention, audit_unload(take, [body], loaded, i))
+            after = audit_unload(take, [body], loaded, i, require_xyz=require_xyz)
+            worst_retention = max(worst_retention, after)
             continue
         # The controller keeps slot A occupied while it fills slot B. Check all
         # seated bodies above, but count only the current slot for its full event.
@@ -389,7 +419,7 @@ def audit(trial, board, weights, export=None):
         if len(loaded)-slot_start == capacity:
             take('fixture_full', batch=batch, slot=slot, parts=loaded[slot_start:])
             if batch+1 < n and not team_controller:
-                audit_unload(take, loaded, [], i)
+                audit_unload(take, loaded, [], i, require_xyz=require_xyz)
                 loaded = []
     finish = take('PASS')
     check(next(events, None) is None and len(hosts) == 1 and all(hosts), 'Extra events or changed board')
@@ -401,7 +431,7 @@ def audit(trial, board, weights, export=None):
                 total_ms=finish['t_ms'],
                 max_action_ms=max(r['action']['step_ms'] for r in cycles), max_fk_error_mm=max(errors),
                 placement_source='gazebo_ground_truth',
-                max_retention_error_mm=worst_retention,
+                max_retention_error_mm=worst_retention, retention_evidence=evidence,
                 model_sha256=model, urdf_sha256=urdf)
 
 

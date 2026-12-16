@@ -4,7 +4,7 @@ import csv
 import json
 from pathlib import Path
 
-from audit_mixed_hil import audit, check_retention
+from audit_mixed_hil import audit, check_retention, retention_evidence
 from audit_trial import check
 from bearing_workcell.settings import CFG
 from controller_log import COLUMNS, KEYS, SCOPE, check_counts, idle_abort, timestamp
@@ -135,12 +135,15 @@ def central(trial, data, *, live=False):
               'Wrong work order')
     check_sequence(events, cycles, rows, fixed=fixed)
     good = [f"ut_{c['part']}_{c['serial']}" for c in cycles if c['slot'] != 'NG_ZONE']
-    check_retention(data['final_retention_mm'], good, 'final')
+    evidence = retention_evidence(data)
+    check_retention(data['final_retention_mm'], good, 'final', seated=data.get('final_seated_delta_mm'),
+                    require_xyz=evidence == 'fixed_pocket_xyz')
     return dict(controller_cycles=len(rows), controller_events=len(events), orders=len(orders),
                 controller_scope=data.get('controller_scope', 'legacy'), shutdown_observed=fixed and not live,
                 max_cycle_ms=max(int(r['total_ms']) for r in rows),
                 wrong_size_ok=sum(c['slot'] == 'NG_ZONE' and c['response']['verdict'] == 'OK' for c in cycles),
-                max_final_error_mm=max(data['final_retention_mm'].values()), final_state=events[-1]['state'])
+                retention_evidence=evidence, max_final_error_mm=max(data['final_retention_mm'].values()),
+                final_state=events[-1]['state'])
 
 
 if __name__ == '__main__':

@@ -137,10 +137,11 @@ def cycle(trial, actions, operator, meshes, loaded, report, batch, spec, run_id,
     trial.require_retracted()
     trial.capture(f'seated-{serial}')
     xyz = destination(goal) + [0., 0., TABLE]
-    offsets = retention_mm(trial, {**loaded, body: xyz})
+    reject = body if goal.target_slot == 'NG_ZONE' else None
+    offsets, seated = retention_mm(trial, {**loaded, body: xyz}, reject=reject)
     report['cycles'].append(dict(serial=serial, run_id=run_id, batch=batch, part=part,
         target=target, marked=marked, response=response, slot=goal.target_slot,
-        pocket=goal.pocket_idx, feed_ms=feed_ms, action=action, retention_mm=offsets))
+        pocket=goal.pocket_idx, feed_ms=feed_ms, action=action, retention_mm=offsets, seated_delta_mm=seated))
     dump(trial.trace/'mixed.json', report)
     if goal.target_slot == 'NG_ZONE':
         clear_fixture(trial, [body], retain=loaded)
@@ -172,7 +173,7 @@ def main():
     rclpy.init()
     node = rclpy.create_node('team_fixture_observer')
     trial = RouteTrial(node, native=True)
-    report = dict(team_controller=True, controller_scope=SCOPE, batches=2, interleaved_ng=True,
+    report = dict(retention_version=1, team_controller=True, controller_scope=SCOPE, batches=2, interleaved_ng=True,
                   ros_master=True, passed=False, cycles=[])
     for msg, topic in ((SpawnEntity, '/spawn_entity'), (DeleteEntity, '/delete_entity')):
         trial.calls[msg] = node.create_client(msg, topic, callback_group=ReentrantCallbackGroup())
@@ -198,7 +199,7 @@ def main():
                     for i, spec in enumerate(inputs):
                         final = batch+1 == report['batches'] and i+1 == len(inputs)
                         cycle(trial, actions, operator, Path(meshes), loaded, report, batch, spec, run_id, final)
-                report['final_retention_mm'] = retention_mm(trial, loaded)
+                report['final_retention_mm'], report['final_seated_delta_mm'] = retention_mm(trial, loaded)
                 report['controller_snapshot'] = operator('snapshot')
                 central(trial.trace, report, live=True)
                 check_idle_action(trial, actions)

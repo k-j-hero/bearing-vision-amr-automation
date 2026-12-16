@@ -20,8 +20,8 @@ from bearing_workcell.hil import spinning
 from bearing_workcell.hil_action import JetsonActions, stopped_belt_goal
 from bearing_workcell.hil_plan import JetsonPlanner
 from bearing_workcell.route_action import PIECE, RouteTrial, destination
-from bearing_workcell.settings import BENCH, CFG, LOCAL, PORT, local_only, timeout
-from bearing_workcell.trial import TABLE
+from bearing_workcell.settings import BENCH, CFG, LOCAL, OFFSETS, PORT, local_only, timeout
+from bearing_workcell.trial import TABLE, check_fit
 from bearing_workcell.vision_score import disposition
 from verify_pick_routes import spawn_part
 
@@ -78,13 +78,40 @@ def inspect_stop(trial, serial):
     return response
 
 
-def retention_mm(trial, expected):
-    offsets = {name: float(np.linalg.norm(trial.pos(name)-xyz)*1000)
-               for name, xyz in expected.items()}
+def check_retained_fit(name, delta_mm):
+    """The routed plates are fixed, axis-aligned and use world-space pocket targets."""
+    match = PIECE.fullmatch(name)
+    if not match:
+        raise RuntimeError(f'Unexpected fixture part: {name}')
+    part = match[1]
+    # Reuse the seated geometry gate without adding action phases to telemetry.
+    check_fit(lambda *a, **kw: None, part, name, np.asarray(delta_mm)/1000, releasing=False)
+
+
+def retention_mm(trial, expected, *, reject=None):
+    """Read each pose once. Preserve the original norm and the seated XYZ evidence."""
+    # verify_grid permits small shifts at release. The fixed-plate audit uses
+    # nominal world targets, so permit only numerical roundoff in the two poses.
+    if any(name != reject for name in expected):
+        for slot in ('SLOT_A', 'SLOT_B'):
+            origin, rotation = trial.verify_grid(slot)
+            nominal = np.array(OFFSETS[slot.lower()+'_origin']) + [0., 0., TABLE]
+            if (not np.allclose(origin, nominal, atol=1e-9, rtol=0)
+                    or not np.allclose(rotation, np.eye(3), atol=1e-9, rtol=0)):
+                raise RuntimeError(f'Shifted or rotated fixed tray: {slot}')
+    offsets, seated = {}, {}
     limit_mm = BENCH['handoff']['part_tolerance_m']*1000
-    if any(not isfinite(e) or e > limit_mm for e in offsets.values()):
-        raise RuntimeError(f'Previously placed part moved: {offsets}')
-    return offsets
+    for name, xyz in expected.items():
+        delta = np.asarray(trial.pos(name)-xyz)*1000
+        if delta.shape != (3,):
+            raise RuntimeError(f'Invalid retained pose: {name}')
+        offsets[name] = float(np.linalg.norm(delta))
+        if not isfinite(offsets[name]) or offsets[name] > limit_mm:
+            raise RuntimeError(f'Previously placed part moved: {name} {offsets[name]} mm')
+        if name != reject:
+            check_retained_fit(name, delta)
+            seated[name] = delta.tolist()
+    return offsets, seated
 
 
 def clear_fixture(trial, names, *, retain=None):
@@ -103,7 +130,8 @@ def clear_fixture(trial, names, *, retain=None):
         raise RuntimeError('Simulated unload has not completed')
     if not set(retain).issubset(present):
         raise RuntimeError('Missing seated part after simulated unload')
-    trial.record('fixture_unload', removed=list(names), retained_mm=retention_mm(trial, retain))
+    offsets, seated = retention_mm(trial, retain)
+    trial.record('fixture_unload', removed=list(names), retained_mm=offsets, seated_delta_mm=seated)
 
 
 def batch_trial(trial, belt, actions, meshes, report, batch):
@@ -131,11 +159,12 @@ def batch_trial(trial, belt, actions, meshes, report, batch):
         trial.require_retracted()
         trial.capture(f'seated-{serial}')
         xyz = destination(goal) + [0., 0., TABLE]
-        offsets = retention_mm(trial, {**loaded, body: xyz})
+        reject = body if goal.target_slot == 'NG_ZONE' else None
+        offsets, seated = retention_mm(trial, {**loaded, body: xyz}, reject=reject)
         report['cycles'].append(dict(serial=serial, batch=batch, part=part, target=target,
                                      marked=marked, response=response, slot=goal.target_slot,
                                      pocket=goal.pocket_idx, feed_ms=feed_ms, action=action,
-                                     retention_mm=offsets))
+                                     retention_mm=offsets, seated_delta_mm=seated))
         dump(trial.trace/'mixed.json', report)
         if goal.target_slot == 'NG_ZONE':
             clear_fixture(trial, [body], retain=loaded)
@@ -166,7 +195,7 @@ def main():
     trial = RouteTrial(node, native=True)
     for msg, topic in ((SpawnEntity, '/spawn_entity'), (DeleteEntity, '/delete_entity')):
         trial.calls[msg] = node.create_client(msg, topic, callback_group=ReentrantCallbackGroup())
-    report = dict(batches=args.batches, interleaved_ng=args.interleaved_ng,
+    report = dict(retention_version=1, batches=args.batches, interleaved_ng=args.interleaved_ng,
                   ros_master=args.ros_master, passed=False, cycles=[])
     belt = ModbusTcpClient(LOCAL, port=PORT, timeout=timeout('modbus_io'), retries=0)
     try:
