@@ -445,7 +445,11 @@ class OrchestratorNode(Node):
 
     def _batch_loop(self) -> None:
         while rclpy.ok() and not self._stop_event.is_set():
-            if self._orchestrator.running and not self._orchestrator.estop_latched:
+            if (
+                self._orchestrator.running
+                and not self._orchestrator.estop_latched
+                and not self._orchestrator.batch_paused
+            ):
                 if self._batch_fsm.run_single_batch():
                     self._batches_done += 1
                     self._publish_state(self._orchestrator.state_snapshot())

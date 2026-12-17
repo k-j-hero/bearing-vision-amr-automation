@@ -24,7 +24,7 @@ from bearing_logistics_py.modbus_client import (
     MockConveyorClient,
     ModbusTcpConveyorClient,
 )
-from bearing_logistics_py.slot_mutex import CorridorMutex, SlotManager
+from bearing_logistics_py.slot_mutex import CorridorMutex, SlotManager, SlotState
 
 
 def _fixed_now() -> datetime:
@@ -157,3 +157,112 @@ def test_modbus_4phase_req_ack_state_machine() -> None:
     mock_timeout = MockConveyorClient(inject_timeout=True)
     with pytest.raises(ConveyorTimeoutError):
         mock_timeout.step_feed()
+
+
+@pytest.mark.parametrize("stage", ["feed", "inspect", "pick_place"])
+@pytest.mark.parametrize("clear_estop", [False, True])
+def test_estop_blocks_late_replies_across_cycle_stages(
+    tmp_path: Path, stage: str, clear_estop: bool
+) -> None:
+    """Late replies after ESTOP/CLEAR_ESTOP must never advance slots, counters, or CSV."""
+    orch_ref: list[CycleOrchestrator] = []
+
+    def _trigger_estop() -> None:
+        orch = orch_ref[0]
+        orch.handle_operator_cmd("ESTOP", operator_note="injected mid-stage")
+        if clear_estop:
+            orch.handle_operator_cmd("CLEAR_ESTOP", operator_note="cleared while still ERROR")
+
+    class EStopInjectingConveyor(MockConveyorClient):
+        def step_feed(self) -> int:
+            ms = super().step_feed()
+            if stage == "feed":
+                _trigger_estop()
+            return ms
+
+    class EStopInjectingWorkcell(MockWorkcellAdapter):
+        def inspect(self, timeout_ms: int) -> InspectResult:
+            res = super().inspect(timeout_ms)
+            if stage == "inspect":
+                _trigger_estop()
+            return res
+
+        def pick_place(self, goal, timeout_ms: int, on_feedback=None):
+            if stage == "pick_place":
+                _trigger_estop()
+            return super().pick_place(goal, timeout_ms, on_feedback=on_feedback)
+
+    wc = EStopInjectingWorkcell(
+        scripted_inspects=[InspectResult("608ZZ", "OK", 0.02, 0.195, -0.010, 0.067, 80, "NONE")]
+    )
+    orch, logger, slots, _, _ = _make_orchestrator(
+        tmp_path,
+        tray_capacity=1,
+        workcell=wc,
+        conveyor=EStopInjectingConveyor(step_delay_ms=0),
+    )
+    orch_ref.append(orch)
+
+    outcome = orch.run_one_cycle()
+    assert outcome == "BLOCKED:ERROR"
+    assert orch.cell_state == "ERROR"
+    assert orch.estop_latched is (not clear_estop)
+    snap = orch.state_snapshot()
+    assert snap["slots"]["SLOT_A"]["count"] == 0
+    assert slots.get_slot_state("SLOT_A") == SlotState.LOADING
+    assert snap["counters"]["ok_total"] == 0
+    assert snap["counters"]["ng_total"] == 0
+    with logger.runs_csv_path.open("r", encoding="utf-8", newline="") as fp:
+        assert list(csv.DictReader(fp)) == []
+
+    if stage == "feed":
+        assert wc.inspect_calls == 0
+        assert len(wc.pick_place_goals) == 0
+    elif stage == "inspect":
+        assert wc.inspect_calls == 1
+        assert len(wc.pick_place_goals) == 0
+    else:
+        assert wc.inspect_calls == 1
+        assert len(wc.pick_place_goals) == 1
+
+
+def test_operator_pause_and_resume_respect_target_fsm(tmp_path: Path) -> None:
+    """PAUSE/RESUME/START must isolate CYCLE vs BATCH vs ALL without breaking batch gating."""
+    orch, _, _, _, _ = _make_orchestrator(tmp_path, tray_capacity=2)
+    assert orch.paused is False
+    assert orch.batch_paused is False
+
+    ok, _ = orch.handle_operator_cmd("PAUSE", target_fsm="CYCLE")
+    assert ok is True
+    assert orch.paused is True
+    assert orch.batch_paused is False
+
+    ok, _ = orch.handle_operator_cmd("PAUSE", target_fsm="BATCH")
+    assert ok is True
+    assert orch.paused is True
+    assert orch.batch_paused is True
+
+    ok, _ = orch.handle_operator_cmd("RESUME", target_fsm="CYCLE")
+    assert ok is True
+    assert orch.paused is False
+    assert orch.batch_paused is True
+
+    ok, _ = orch.handle_operator_cmd("RESUME", target_fsm="BATCH")
+    assert ok is True
+    assert orch.paused is False
+    assert orch.batch_paused is False
+
+    ok, _ = orch.handle_operator_cmd("PAUSE", target_fsm="ALL")
+    assert ok is True
+    assert orch.paused is True
+    assert orch.batch_paused is True
+
+    ok, _ = orch.handle_operator_cmd("START", target_fsm="CYCLE")
+    assert ok is True
+    assert orch.paused is False
+    assert orch.batch_paused is True
+
+    ok, _ = orch.handle_operator_cmd("START", target_fsm="ALL")
+    assert ok is True
+    assert orch.paused is False
+    assert orch.batch_paused is False
