@@ -8,6 +8,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Tuple
 
+import pytest
+
 from bearing_logistics_py.batch_fsm import (
     BatchState,
     BatchTransferFSM,
@@ -216,3 +218,86 @@ def test_batch_fsm_nav_out_retry_and_abort_unblocks(tmp_path: Path) -> None:
 
     assert done.wait(timeout=2.0)
     assert results == [False]
+
+
+@pytest.mark.parametrize(
+    ("fault_stage", "expected_fault_state", "expected_slot_state"),
+    [
+        ("load", BatchState.LOAD_ERROR, SlotState.HANDOVER_LOCKED),
+        ("return_dock", BatchState.RETURN_DOCK_ERROR, SlotState.ON_AMR),
+        ("return_handover", BatchState.RETURN_HANDOVER_ERROR, SlotState.RETURNING_LOCKED),
+    ],
+)
+def test_batch_fsm_abort_during_faults_returns_false(
+    tmp_path: Path,
+    fault_stage: str,
+    expected_fault_state: BatchState,
+    expected_slot_state: SlotState,
+) -> None:
+    """Aborting during any fault retry loop must return False without logging BATCH completion."""
+    clock = FakeClock()
+    sm = _make_full_slot_manager("SLOT_A")
+    corridor = CorridorMutex()
+    logger = EdgeLogger(tmp_path / "logs" / "dev", run_id=f"r_abort_{fault_stage}", mode="mock", now_fn=_fixed_now)
+
+    dock_results = (
+        [DockResult(False, 15.0, 4.0, 3, 500, "DOCK_TOL_EXCEED")]
+        if fault_stage == "load"
+        else [
+            DockResult(True, 2.5, 0.5, 0, 150, "NONE"),
+            DockResult(False, 14.0, 4.0, 3, 500, "DOCK_TOL_EXCEED")
+            if fault_stage == "return_dock"
+            else DockResult(True, 2.5, 0.5, 0, 150, "NONE"),
+        ]
+    )
+    handover_results = (
+        []
+        if fault_stage in ("load", "return_dock")
+        else [
+            HandoverResult(True, 300, "NONE"),
+            HandoverResult(False, 300, "COM_TIMEOUT"),
+        ]
+    )
+    if fault_stage == "return_dock":
+        handover_results = [HandoverResult(True, 300, "NONE")]
+
+    nav_results = [
+        NavResult(True, 400, "NONE"),
+        NavResult(True, 400, "NONE"),
+    ]
+
+    gw = ScriptedBatchGateway(
+        dock_results=dock_results,
+        handover_results=handover_results,
+        nav_results=nav_results,
+    )
+    fsm = BatchTransferFSM(
+        sm,
+        corridor,
+        logger,
+        gw,
+        dropoff_mode="timer",
+        dropoff_dwell_ms=0,
+        monotonic_fn=clock,
+        sleep_fn=clock.sleep,
+    )
+
+    results: List[bool] = []
+    done = threading.Event()
+
+    def _runner() -> None:
+        results.append(fsm.run_single_batch())
+        done.set()
+
+    t = threading.Thread(target=_runner, daemon=True)
+    t.start()
+
+    while fsm.state != expected_fault_state:
+        threading.Event().wait(0.005)
+    fsm.abort(f"E-Stop during {fault_stage}")
+
+    assert done.wait(timeout=2.0)
+    assert results == [False]
+    assert sm.get_slot_state("SLOT_A") == expected_slot_state
+    with logger.runs_csv_path.open("r", encoding="utf-8", newline="") as fp:
+        assert list(csv.DictReader(fp)) == []

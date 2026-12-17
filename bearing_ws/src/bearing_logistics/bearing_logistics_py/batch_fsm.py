@@ -252,7 +252,8 @@ class BatchTransferFSM:
 
             self._slots.mark_loaded_on_amr(slot_name)
             self._enter_state(BatchState.TRAY_LOADED, "TRAY_LOADED_ON_AMR", step_ms=load_res.step_ms, meta={"slot": slot_name})
-
+        if self._abort_event.is_set() or self.state != BatchState.TRAY_LOADED:
+            return False
         # 3. Navigate to drop_off (retry on fault via LOAD_ERROR -> TRAY_LOADED), unload, then return
         while self.state == BatchState.TRAY_LOADED:
             if self._abort_event.is_set():
@@ -324,7 +325,8 @@ class BatchTransferFSM:
                 step_ms=ret_dock.step_ms,
                 meta={"slot": slot_name},
             )
-
+        if self._abort_event.is_set() or self.state != BatchState.RETURN_DOCKED:
+            return False
         # 5. Dobot RETURN_TO_SLOT under CorridorMutex (RETURN_HANDOVER_ERROR -> RETURN_DOCKED)
         while self.state == BatchState.RETURN_DOCKED:
             if self._abort_event.is_set():
@@ -357,4 +359,4 @@ class BatchTransferFSM:
             self.active_slot = None
             self._enter_state(BatchState.WAIT_TRAY, "BATCH_COMPLETE", step_ms=ret_res.step_ms, meta={"slot": slot_name, "total_ms": total_ms})
 
-        return True
+        return self.state == BatchState.WAIT_TRAY and not self._abort_event.is_set()
