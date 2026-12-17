@@ -1,0 +1,7 @@
+<CycloneDDS>
+  <Domain>
+    <Internal>
+      <SocketReceiveBufferSize min="8388608B" max="8388608B"/>
+    </Internal>
+  </Domain>
+</CycloneDDS>

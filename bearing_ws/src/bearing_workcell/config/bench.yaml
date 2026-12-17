@@ -1,0 +1,86 @@
+# Local developer fixture only. Replace estimates after measuring the conveyor.
+belt_length_m: 0.260
+belt_width_m: 0.110
+body_length_m: 0.345
+body_width_m: 0.140
+pocket_pitch_m: 0.032
+ng_plate_m: [0.085, 0.080]  # Independent stopped-belt fixture. Origin is the shared NG centre.
+camera_hfov_rad: 1.204277184
+camera_rate_hz: 15
+poll_ms: 50
+# Simulated reference acceleration, not a hardware calibration.
+joint_acc_rad_s2: 4.0
+joint_tolerance_rad: 0.001
+# Bore (nominal), OD and thickness (measured 2026-12-15), nominal mass. m, kg.
+bearings:
+  606ZZ: [0.006, 0.0170, 0.0059, 0.00689]
+  607ZZ: [0.007, 0.0189, 0.0059, 0.00824]
+  608ZZ: [0.008, 0.0219, 0.0069, 0.01290]
+belt_end_margin_m: 0.024
+pick_tolerance_m: 0.003
+base_yaw_rad: 3.141592653589793
+park_rad: [-1.89, -0.72, 0.42, 0.99, -1.40, 0.31]
+# Restored pick_lab/arm.py vertical TCP at 80 mm over the table, open jaw.
+approach_rad: [-1.69634867, -0.14183101, 0.08315570, 1.62948119, -1.64767550, 0.31]
+# All fixtures use pocket_pitch_m on both axes. The printed insert has no handle.
+tray:
+  width_m: 0.125
+  depth_m: 0.090
+  height_m: 0.018  # Nominal team body envelope, not the height of the open insert.
+  handle_contact_m: 0.030  # Virtual grip above the support plane, docs/06 §7.1
+  floor_m: 0.0024
+  corner_m: 0.005
+  cup_diameter_m: 0.020
+  pocket_diameter_m: 0.023
+  slot_width_m: 0.014
+  collar_height_m: 0.0059  # Pocket floor to lip. 608ZZ protrudes 1 mm.
+  wall_m: 0.0018
+  chamfer_m: 0.001
+# RGB optical centre is at the shared camera_d435i offset, facing down.
+camera_yaw_rad: 3.141592653589793
+marker_side_m: 0.050
+# Top of the thin black marker in the independent Gazebo fixture, relative to the table.
+marker_surface_z_m: 0.0002
+marker_id: 0
+mast_y_m: 0.428
+# Test-only inspection settings. No actuation or production decisions.
+inspection:
+  roi_m: 0.044
+  marker_max_rms_px: 1.0
+  saturated_value: 245
+  max_saturation: 45
+  diameter_607_range_m: [0.0179, 0.0204]  # Inclusive at both ends.
+  diameter_tolerance_m: 0.00095  # Reject implausible contours beyond the outermost sizes.
+  # Native sim/dev_test only. Bounds for a single exposure, not new size thresholds.
+  diameter_guard_m: {cylinder: 0.00010, ellipse: 0.00040}
+  min_confidence: 0.55
+  model_pixels: 128
+# Part A's stationary deck surrogate only. Opening, lip and 45° entry per docs/06 §7.2.
+deck_fixture:
+  opening_m: [0.128, 0.093]
+  lip_m: 0.012
+  bevel_m: 0.002  # Assumed run and rise. Wall thickness is twice this value.
+  # Gazebo ODE contact tuning on the support only. Not measured material properties.
+  support_kp: 1000000.0
+  support_kd: 10.0
+handoff:
+  # Local fixtures only. Cup reference is its bottom centre.
+  dry_mass_kg: 0.052
+  cup_clearance_m: 0.080
+  lift_m: 0.040  # Relative to each end of the transfer, docs/06 §7.1
+  transport_m: 0.065
+  pad_tolerance_m: 0.002
+  part_tolerance_m: 0.003
+  # Independent Gazebo fixture only. Measured from expected centre Z, not camera pixels.
+  seat_z_tolerance_m: 0.0003
+  pre_place_m: 0.042
+  drop_clearance_m: 0.0015
+  open_rad: 0.12
+  hold_rad: 0.085
+  lift_pose_m: 0.079
+  tcp_m: [0.0031, -0.0002, -0.1040]
+# Optional simulated fixed camera beside the conveyor, in worktable_marker_frame.
+belt_camera:
+  lens_m: [0.330, -0.160, 0.350]
+  image_px: [1920, 1080]
+  foot_y_m: -0.218

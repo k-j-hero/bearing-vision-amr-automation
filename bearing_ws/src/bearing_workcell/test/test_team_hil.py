@@ -1,0 +1,358 @@
+"""Checks for the optional controller trial. No B packages or devices required."""
+from copy import deepcopy
+import csv
+import json
+from pathlib import Path
+from queue import Queue
+from threading import Event, Thread
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+import yaml
+
+from bearing_workcell.settings import CFG, timeout
+
+
+@pytest.fixture(scope='module')
+def tools():
+    with pytest.MonkeyPatch.context() as patch:
+        patch.syspath_prepend(str(Path(__file__).resolve().parents[1]/'tools'))
+        import verify_team_hil
+        import team_test_operator
+        import audit_team_hil
+        yield SimpleNamespace(trial=verify_team_hil, operator=team_test_operator, audit=audit_team_hil)
+
+
+def test_controller_profile_is_private_and_does_not_change_frozen_values(tools, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    folder = tmp_path/'logs/dev/test'
+    folder.mkdir(parents=True)
+    original = deepcopy(CFG)
+    private = yaml.safe_load(tools.operator.profile(folder).read_text())
+    assert private['network']['conveyor_modbus_host'] == 'localhost'
+    assert private['system']['log_dir'] == str(folder/'central')
+    assert CFG == original
+    with pytest.raises(FileExistsError):
+        tools.operator.profile(folder)
+    with pytest.raises(ValueError):
+        tools.operator.profile(tmp_path/'logs/exp/unsafe')
+    monkeypatch.setitem(CFG['system'], 'mode', 'real')
+    with pytest.raises(ValueError):
+        tools.operator.profile(folder)
+
+
+@pytest.mark.parametrize('bad', ['repeat', 'expired', 'interrupt', 'invalid'])
+def test_first_goal_binds_controller_id_then_refuses_stale_execution(tools, bad):
+    actions = SimpleNamespace(events=Queue(), ticket=None)
+    ticket = uuid4().hex
+    msg = dict(event='execute', ticket=ticket, remaining_s=timeout('pick_place_action'))
+    actions.events.put(msg)
+    assert tools.trial.next_request(actions, [], None, 0) == msg and actions.ticket == ticket
+    again = dict(msg, ticket=uuid4().hex)
+    again.update({'repeat':dict(ticket=ticket), 'expired':dict(remaining_s=0.),
+                  'interrupt':dict(event='interrupt'), 'invalid':dict(ticket='bad')}[bad])
+    actions.events.put(again)
+    with pytest.raises((RuntimeError, ValueError)):
+        tools.trial.next_request(actions, [dict(action=dict(goal_uuid=ticket))], None, 0)
+    assert actions.ticket == ticket
+
+
+@pytest.mark.parametrize('wrong', ['quality', 'pocket', 'order', 'summary', 'position', 'time', 'repeat', 'total'])
+def test_wrong_size_routes_to_ng_without_relabeling_the_inspection(tools, wrong):
+    from bearing_interfaces.action import PickPlace
+    from bearing_workcell.hil_action import part_height
+    x,y,z = CFG['workspace_offsets_m']['conveyor_pick_zone']
+    goal = PickPlace.Goal(part_type='607ZZ', verdict='NG', target_slot='NG_ZONE', pocket_idx=-1,
+                          pick_mode='DETERMINISTIC', pick_x_m=x, pick_y_m=y, pick_z_m=z+part_height('607ZZ'))
+    spec = ('608ZZ','SLOT_A',-1,'607ZZ',False)
+    def row(event, ms=0, **meta):
+        return dict(event=event, run_id='r', fail_code='NONE', meta=meta, step_ms=ms)
+
+    events = [
+        row('CONVEYOR_STEP_DONE', 2500, target_slot='SLOT_A', pocket_idx=1),
+        row('INSPECT_START'),
+        row('INSPECT_DONE', 185, part_type='607ZZ', verdict='OK', glare_pixel_ratio=0.,
+            pick_xyz=[goal.pick_x_m, goal.pick_y_m, goal.pick_z_m]),
+        row('PICK_PLACE_START', target_slot='NG_ZONE', pocket_idx=-1),
+        dict(row('ACTION_MOVE_PLACE'), state='PLACE_NG'), row('CYCLE_COMPLETE', 11000)]
+    elapsed, response = tools.trial.inspection(events, 'r', goal, spec)
+    assert response['verdict']=='OK' and elapsed==2500
+    cycle = dict(response=response, part='607ZZ', slot='NG_ZONE', pocket=-1, feed_ms=elapsed, serial=3,
+                 run_id='r', action=dict(step_ms=11000,place_err_mm=.0041))
+    logged = dict(record_type='CYCLE', run_id='r', part_type='607ZZ', verdict='NG', fail_code='NONE',
+                  place_err_mm='0.004', total_ms='14000')
+    tools.audit.compare_cycle(cycle,logged,events)
+    if wrong=='quality':
+        events[2]['meta']['verdict']='NG'
+    elif wrong=='pocket':
+        events[3]['meta']['pocket_idx']=0
+    elif wrong=='order':
+        events[2]['run_id']='unexpected'
+    elif wrong=='summary':
+        logged['verdict']='OK'
+    elif wrong=='position':
+        events[2]['meta']['pick_xyz'][0] += .01
+    elif wrong=='time':
+        events[-1]['step_ms']+=1
+    elif wrong=='total':
+        logged['total_ms']='13684'  # one millisecond shorter than the three sequential stages
+    else:
+        events.append(events[-1])
+    with pytest.raises(ValueError):
+        tools.audit.compare_cycle(cycle,logged,events)
+
+
+def test_inspection_hold_is_reported_before_transport_timeout(tools, monkeypatch):
+    failure = dict(state='ERROR', event='INSPECT_FAILED', fail_code='VIS_GLARE_FAIL')
+    monkeypatch.setattr(tools.trial, 'events', lambda _: [failure])
+    actions = SimpleNamespace(events=Queue(), ticket=None)
+    with pytest.raises(RuntimeError, match='VIS_GLARE_FAIL: INSPECT_FAILED'):
+        tools.trial.next_request(actions, [], None, 0)
+    assert actions.ticket is None
+
+
+@pytest.mark.parametrize('fault', ['estop', 'interrupted', 'active', 'queued', 'exited', 'reader'])
+def test_missing_or_interrupted_action_cannot_pass_at_the_boundary(tools, fault):
+    arm = SimpleNamespace(estop=False, interrupted=False)
+    trial = SimpleNamespace(arm=arm, require_retracted=lambda: None)
+    actions = SimpleNamespace(active=False, events=Queue(), process=SimpleNamespace(poll=lambda: None),
+                              reader=SimpleNamespace(is_alive=lambda: True))
+    tools.trial.check_idle_action(trial, actions)
+    if fault == 'exited':
+        actions.process.poll = lambda: 1
+    elif fault == 'reader':
+        actions.reader.is_alive = lambda: False
+    elif fault == 'queued':
+        actions.events.put(dict(event='disconnect'))
+    elif fault == 'active':
+        actions.active = True
+    else:
+        setattr(arm, fault, True)
+    with pytest.raises(RuntimeError, match='Jetson'):
+        tools.trial.check_idle_action(trial, actions)
+
+
+def test_fixed_trays_only_park_automatic_worker(tools):
+    class Controller:
+        def __init__(self):
+            self._batch_fsm = SimpleNamespace(state=SimpleNamespace(value='WAIT_TRAY'), active_slot=None)
+            self._batches_done = 0
+            self._stop_event = Event()
+            self._batch_worker = Thread(target=self._batch_loop, daemon=True)
+            self._batch_worker.start()
+
+        def _batch_loop(self):
+            self._batches_done += 1
+
+        def _cycle_loop(self):
+            pass
+
+    master = tools.operator.fixed_tray_class(Controller)()
+    try:
+        assert master.transport_parked.wait(1)
+        assert type(master)._cycle_loop is Controller._cycle_loop
+        tools.operator.require_parked(master)
+        master._batch_fsm.active_slot = 'SLOT_A'
+        with pytest.raises(RuntimeError):
+            tools.operator.require_parked(master)
+    finally:
+        master._stop_event.set()
+        master._batch_worker.join(1)
+    assert not master._batch_worker.is_alive() and master._batches_done == 0
+    with pytest.raises(RuntimeError):
+        tools.operator.fixed_tray_class(object)
+
+
+@pytest.mark.parametrize('action', ['/amr/precision_dock', '/cell/handover_tray', '/navigate_to_pose'])
+def test_refuse_transport_server_before_start(tools, action):
+    graph = SimpleNamespace(get_node_names_and_namespaces=lambda: [('server', '/')],
+                            get_service_names_and_types_by_node=lambda *_: [(action+'/_action/send_goal', [])])
+    with pytest.raises(RuntimeError, match='logistics'):
+        tools.operator.check_graph(graph)
+
+
+@pytest.fixture
+def fixed_graph(tools):
+    arm = (tools.operator.SERVER, '/')
+    vision = ('jetson_sim_vision', '/')
+    master = ('bearing_orchestrator', '/')
+    services = {vision: ['/cell/inspect'], arm: [tools.operator.ENDPOINT+'/_action/'+s
+                                                for s in ('send_goal', 'get_result', 'cancel_goal')]}
+    pubs = {tools.operator.ENDPOINT+'/_action/feedback': [arm]}
+    node = SimpleNamespace(
+        get_node_names_and_namespaces=lambda: list(services),
+        get_service_names_and_types_by_node=lambda *key: [(t, []) for t in services[key]],
+        get_publishers_info_by_topic=lambda t: [SimpleNamespace(node_name=n, node_namespace=ns)
+                                               for n, ns in pubs.get(t, [])])
+    assert tools.operator.check_graph(node)
+    services[master] = ['/mes/set_work_order', '/cell/operator_cmd']
+    pubs.update({'/cell/state': [master], '/cell/emergency_stop': [master]})
+    controller = SimpleNamespace(get_name=lambda: master[0], get_namespace=lambda: master[1])
+    with pytest.raises(RuntimeError, match='controller'):
+        tools.operator.check_graph(node)
+    assert tools.operator.check_graph(node, controller)
+    return node, controller, services, pubs
+
+
+@pytest.mark.parametrize('op', ['order', 'START', 'RESUME', 'PAUSE', 'ESTOP'])
+def test_controller_appearing_during_discovery_blocks_dispatch_except_estop(tools, fixed_graph, op):
+    from concurrent.futures import Future
+    node, master, services, _ = fixed_graph
+    sent = []
+
+    def discover(timeout_sec):
+        services[('bearing_orchestrator', '/other')] = ['/cell/operator_cmd']
+        return True
+
+    def send(request):
+        sent.append(request)
+        future = Future()
+        future.set_result('sent')
+        return future
+
+    client = SimpleNamespace(wait_for_service=discover, call_async=send)
+    request = SimpleNamespace() if op == 'order' else SimpleNamespace(command=op)
+    limit = 'work_order_service' if op == 'order' else 'operator_cmd_service'
+    if op == 'ESTOP':
+        assert tools.operator.call(client, request, limit, node, master) == 'sent'
+        assert sent == [request]
+    else:
+        with pytest.raises(RuntimeError, match='controller'):
+            tools.operator.call(client, request, limit, node, master)
+        assert not sent
+
+
+@pytest.mark.parametrize('conflict', [
+    '/cell/inspect', '/cell/pick_place/_action/get_result', '/cell/pick_place/_action/cancel_goal',
+    '/cell/pick_place/_action/feedback', '/cell/state', '/cell/emergency_stop',
+    '/mes/set_work_order', '/cell/handover_tray/_action/send_goal',
+])
+def test_conflict_after_startup_is_rejected(tools, fixed_graph, conflict):
+    node, master, services, pubs = fixed_graph
+    if conflict in pubs:
+        pubs[conflict].append(pubs[conflict][0])  # Even if both ROS nodes have the same name.
+    else:
+        services[('late_server', '/')] = [conflict]
+    with pytest.raises(RuntimeError):
+        tools.operator.check_graph(node, master)
+
+
+def test_disconnected_action_server_cannot_pass(tools, fixed_graph):
+    node, master, services, _ = fixed_graph
+    del services[(tools.operator.SERVER, '/')]
+    assert not tools.operator.check_graph(node, master)
+
+
+@pytest.fixture
+def line(tools, tmp_path):
+    folder = tmp_path/'central'
+    folder.mkdir()
+    capacity = CFG['system']['tray_capacity']
+    cycles, events, retained = [], [], {}
+    note = 'dev_test Gazebo'
+
+    def emit(name, state='IDLE', ms=0, code='NONE', **meta):
+        events.append(dict(common, event=name, state=state, step_ms=ms, fail_code=code, meta=meta))
+
+    with (folder/'runs.csv').open('w', newline='') as stream:
+        writer = csv.DictWriter(stream, fieldnames=tools.audit.COLUMNS)
+        writer.writeheader()
+        for batch in range(2):
+            run = str(batch)
+            common = dict(run_id=run, timestamp='2026-12-15T01:00:00+09:00', mode='sim',
+                          exp_tag='dev_test', jig_ver=CFG['system']['jig_ver'])
+            for target, slot, pocket, part, marked in tools.trial.order_inputs(batch, interleaved_ng=True):
+                i = len(cycles)
+                if not i or cycles[-1]['batch'] != batch:
+                    emit('WORK_ORDER_APPLIED', target_part_type=target, tray_capacity=capacity)
+                emit('OPERATOR_RESUME' if i else 'OPERATOR_START', target_fsm='ALL', note=note)
+                verdict = 'NG' if pocket < 0 else 'OK'
+                if pocket < 0:
+                    slot = 'NG_ZONE'
+                else:
+                    retained[f'ut_{part}_{i}'] = 0.
+                vision = dict(part_type=part, verdict='NG' if marked else 'OK', glare_pixel_ratio=0.)
+                emit('CONVEYOR_STEP_DONE', ms=10)
+                emit('INSPECT_START', 'INSPECT')
+                emit('INSPECT_DONE', 'INSPECT', 2, pick_xyz=[0., 0., 0.], **vision)
+                emit('PICK_PLACE_START', 'PICK', target_slot=slot, pocket_idx=pocket)
+                if (batch, pocket) != (1, capacity-1):
+                    emit('OPERATOR_PAUSE', 'PICK', target_fsm='CYCLE', note=note)
+                emit('ACTION_MOVE_PLACE', 'PLACE_'+verdict)
+                if pocket == capacity-1:
+                    emit('TRAY_FULL', 'TRAY_FULL_EVENT', 20, count=capacity, slot=slot)
+                    emit('CYCLE_COMPLETE_SWITCH_SLOT')
+                else:
+                    emit('CYCLE_COMPLETE', ms=20)
+                cycles.append(dict(serial=i, batch=batch, run_id=run, target=target, slot=slot, pocket=pocket,
+                                   part=part, feed_ms=10, action=dict(step_ms=20, place_err_mm=0.),
+                                   response=dict(vision, step_ms=2, pick_x_m=0., pick_y_m=0., pick_z_m=0.)))
+                writer.writerow(dict(common, record_type='CYCLE', part_type=part, verdict=verdict, total_ms=34,
+                                     recovery_ms=0, handover_wait_ms=0, place_err_mm='0.000', fail_code='NONE'))
+    emit('WAIT_SLOT_ENTER', 'WAIT_AVAILABLE_SLOT')
+    emit('OPERATOR_PAUSE', 'WAIT_AVAILABLE_SLOT', target_fsm='CYCLE', note=note)
+    emit('BATCH_ABORT', 'WAIT_TRAY', code='COM_TIMEOUT', slot=None, reason='NODE_SHUTDOWN')
+    slots = {name: dict(fsm='FULL_WAIT', count=capacity, capacity=capacity) for name in ('SLOT_A', 'SLOT_B')}
+    state = dict(common, slots=slots, cell_state='WAIT_AVAILABLE_SLOT', amr_state='WAIT_TRAY',
+                 corridor_locked_by=None, fail_event_seq=0, last_fail_code='NONE',
+                 counters=dict(ok_total=12, ng_total=6, batches_done=0,
+                               by_part_type={'606ZZ': 6, '607ZZ': 1, '608ZZ': 11, 'DUMMY_608': 0}))
+    data = dict(team_controller=True, controller_scope=tools.operator.SCOPE, controller_snapshot=state,
+                cycles=cycles, final_retention_mm=retained)
+
+    def audit(*, live=False):
+        (folder/'events.jsonl').write_text(''.join(json.dumps(e)+'\n' for e in events))
+        return tools.audit.central(tmp_path, data, live=live)
+
+    return events, data, audit
+
+
+def test_live_and_shutdown_are_separate_checks(line):
+    events, data, audit = line
+    assert audit()['shutdown_observed']
+    with pytest.raises(ValueError):
+        audit(live=True)
+    events.pop()
+    assert not audit(live=True)['shutdown_observed']
+    with pytest.raises(ValueError):
+        audit()
+    del data['controller_scope'], data['controller_snapshot']
+    assert audit()['controller_scope'] == 'legacy'
+
+
+@pytest.mark.parametrize('bad', ['duplicate', 'fault', 'active', 'order', 'pause', 'extra', 'profile',
+                                 'missing', 'time', 'slot', 'counter', 'types', 'lock', 'scope'])
+def test_false_completion_rejected(line, bad):
+    events, data, audit = line
+    state = data['controller_snapshot']
+    if bad == 'duplicate':
+        events.append(events[-1])
+    elif bad == 'fault':
+        events[-1]['meta']['reason'] = 'OPERATOR_ESTOP'
+    elif bad == 'active':
+        events[-1]['meta']['slot'] = 'SLOT_A'
+    elif bad == 'order':
+        events[-1]['run_id'] = 'wrong'
+    elif bad == 'pause':
+        events[6]['meta']['target_fsm'] = 'ALL'
+    elif bad == 'extra':
+        events.insert(7, events[6])
+    elif bad == 'profile':
+        events[-1]['exp_tag'] = 'baseline_sim'
+    elif bad == 'missing':
+        events.pop(-2)
+    elif bad == 'time':
+        events[-1]['timestamp'] = '2026-12-15T00:59:59+09:00'
+    elif bad == 'slot':
+        state['slots']['SLOT_A']['fsm'] = 'HANDOVER_LOCKED'
+    elif bad == 'counter':
+        state['counters']['batches_done'] = 1
+    elif bad == 'types':
+        state['counters']['by_part_type'].update({'608ZZ': 10, '607ZZ': 2})
+    elif bad == 'lock':
+        state['corridor_locked_by'] = 'DOBOT'
+    else:
+        data['controller_scope'] = 'all'
+    with pytest.raises(ValueError):
+        audit()

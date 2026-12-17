@@ -1,0 +1,5 @@
+# Explicit opt-in for the fixed Gazebo route test only. Joint order: settings.ARM.
+# Keep the tool high and to the outside of the camera while reducing wrist travel.
+compact_rad: [-1.87, -0.35, -0.10, 1.43, -1.50, 0.31]
+# Opt-in fixed-tray simulation. Project the entire wrist and jaws before use.
+clear_rad: [-1.90, -0.42, -0.52, 1.29, -1.30, 0.31]
