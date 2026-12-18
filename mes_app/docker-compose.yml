@@ -1,0 +1,23 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: bearing_mes_pg
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-bearing_mes}
+      POSTGRES_USER: ${POSTGRES_USER:-bearing}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bearing_dev_pw}
+      TZ: Asia/Seoul
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    # Named volume avoids exFAT external SSD permission errors during initdb.
+    volumes:
+      - bearing_mes_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-bearing} -d ${POSTGRES_DB:-bearing_mes}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  bearing_mes_pgdata:

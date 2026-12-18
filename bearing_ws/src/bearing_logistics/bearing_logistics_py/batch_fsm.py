@@ -129,6 +129,23 @@ class BatchTransferFSM:
     def reset_abort(self) -> None:
         self._abort_event.clear()
 
+    def reset_to_wait_tray(self, note: str = "") -> None:
+        """Reset BatchTransferFSM to WAIT_TRAY after manual slot clearance (RESET_SLOT)."""
+        with self._lock:
+            self.active_slot = None
+            self.last_fail_code = "NONE"
+            self._error_started_at = None
+            self._accumulated_recovery_ms = 0
+            self._unload_confirmed.clear()
+            self._recovery_confirmed.clear()
+            self._enter_state(
+                BatchState.WAIT_TRAY,
+                "BATCH_SLOT_RESET",
+                step_ms=0,
+                fail_code="NONE",
+                meta={"note": note},
+            )
+
     def confirm_unload(self, note: str = "") -> bool:
         """Called by /cell/operator_cmd CONFIRM_UNLOAD in manual dropoff_mode."""
         self._unload_confirmed.set()
@@ -171,6 +188,8 @@ class BatchTransferFSM:
         )
 
     def _handle_fault(self, error_state: BatchState, recovering_state: BatchState, resume_state: BatchState, fail_code: str, step_ms: int, meta: dict) -> None:
+        if self._abort_event.is_set():
+            return
         code = fail_code if fail_code in FAIL_CODES and fail_code != "NONE" else "COM_TIMEOUT"
         self.last_fail_code = code
         self._error_started_at = self._monotonic()
@@ -254,7 +273,34 @@ class BatchTransferFSM:
             self._enter_state(BatchState.TRAY_LOADED, "TRAY_LOADED_ON_AMR", step_ms=load_res.step_ms, meta={"slot": slot_name})
         if self._abort_event.is_set() or self.state != BatchState.TRAY_LOADED:
             return False
-        # 3. Navigate to drop_off (retry on fault via LOAD_ERROR -> TRAY_LOADED), unload, then return
+        if not self._execute_from_tray_loaded(slot_name):
+            return False
+        return self._execute_return_sequence(slot_name)
+
+    def resume_on_amr_return(self, slot_name: Optional[str] = None) -> bool:
+        """Explicitly resume delivery/return of an interrupted ON_AMR slot after E-Stop."""
+        claimed = self._slots.find_on_amr_slot(slot_name)
+        if claimed is None:
+            return False
+
+        still_loaded = self.state in (BatchState.TRAY_LOADED, BatchState.LOAD_ERROR)
+        self.active_slot = claimed
+        self._batch_started_at = self._monotonic()
+        self._accumulated_recovery_ms = 0
+        self._unload_confirmed.clear()
+        self.last_fail_code = "NONE"
+
+        if still_loaded:
+            self._enter_state(BatchState.TRAY_LOADED, "RESUME_ON_AMR_DELIVERY", meta={"slot": claimed})
+            if not self._execute_from_tray_loaded(claimed):
+                return False
+        else:
+            self._enter_state(BatchState.MOVING_NEXT, "RESUME_ON_AMR_RETURN", meta={"slot": claimed})
+
+        return self._execute_return_sequence(claimed)
+
+    def _execute_from_tray_loaded(self, slot_name: str) -> bool:
+        """Navigate loaded tray to drop_off, wait for timer/manual unload, and enter MOVING_NEXT."""
         while self.state == BatchState.TRAY_LOADED:
             if self._abort_event.is_set():
                 return False
@@ -288,7 +334,10 @@ class BatchTransferFSM:
             if self._abort_event.is_set():
                 return False
 
-        # 4. Return to handover_pre_dock & precision dock (RETURN_DOCK_ERROR -> MOVING_NEXT)
+        return self.state == BatchState.MOVING_NEXT
+
+    def _execute_return_sequence(self, slot_name: str) -> bool:
+        """Return AMR from drop_off to dock, return empty tray to slot, and log BATCH."""
         while self.state == BatchState.MOVING_NEXT:
             if self._abort_event.is_set():
                 return False
@@ -327,7 +376,6 @@ class BatchTransferFSM:
             )
         if self._abort_event.is_set() or self.state != BatchState.RETURN_DOCKED:
             return False
-        # 5. Dobot RETURN_TO_SLOT under CorridorMutex (RETURN_HANDOVER_ERROR -> RETURN_DOCKED)
         while self.state == BatchState.RETURN_DOCKED:
             if self._abort_event.is_set():
                 return False

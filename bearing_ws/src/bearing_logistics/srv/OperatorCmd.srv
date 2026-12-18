@@ -1,7 +1,7 @@
 # /cell/operator_cmd (Part B internal OT operator lifecycle service)
-string command             # "START" | "PAUSE" | "RESUME" | "CONFIRM_RECOVERY" | "CLEAR_ESTOP" | "CONFIRM_UNLOAD" | "ESTOP"
-string target_fsm          # "ALL" | "CYCLE" | "BATCH"
-string operator_note       # Manual intervention / unload note recorded to events.jsonl meta
+string command             # "START" | "PAUSE" | "RESUME" | "CONFIRM_RECOVERY" | "CLEAR_ESTOP" | "CONFIRM_UNLOAD" | "ESTOP" | "RESET_SLOT" | "RESUME_RETURN"
+string target_fsm          # "ALL" | "CYCLE" | "BATCH" | "SLOT_A" | "SLOT_B"
+string operator_note       # Manual intervention / unload / slot reset note recorded to events.jsonl meta
 ---
 bool accepted
 string current_cell_state

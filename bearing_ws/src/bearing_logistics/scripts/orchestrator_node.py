@@ -45,7 +45,31 @@ from bearing_logistics_py.modbus_client import (
     MockConveyorClient,
     ModbusTcpConveyorClient,
 )
-from bearing_logistics_py.slot_mutex import CorridorMutex, SlotManager
+from bearing_logistics_py.slot_mutex import (
+    CORRIDOR_SLOTS,
+    IN_TRANSIT_SLOT_STATES,
+    CorridorMutex,
+    SlotManager,
+    SlotState,
+)
+
+
+def _ensure_runtime_locks(obj: object) -> None:
+    if not hasattr(obj, "_cycle_exec_lock"):
+        setattr(obj, "_cycle_exec_lock", threading.Lock())
+    if not hasattr(obj, "_batch_exec_lock"):
+        setattr(obj, "_batch_exec_lock", threading.Lock())
+    if not hasattr(obj, "_batch_cmd_lock"):
+        setattr(obj, "_batch_cmd_lock", threading.Lock())
+    if not hasattr(obj, "_pending_return_slot"):
+        setattr(obj, "_pending_return_slot", None)
+
+
+def _get_slot_manager(obj: object) -> SlotManager:
+    slots = getattr(obj, "_slots", None)
+    if slots is not None:
+        return slots
+    return getattr(obj, "_orchestrator")._slots
 
 
 class Ros2WorkcellAdapter(WorkcellAdapterBase):
@@ -262,11 +286,13 @@ class OrchestratorNode(Node):
         self.declare_parameter("config_path", "")
         self.declare_parameter("mode", "")
         self.declare_parameter("auto_start", False)
+        self.declare_parameter("mock_step_delay_ms", 0)
 
         cfg_param = self.get_parameter("config_path").get_parameter_value().string_value
         self._cfg = load_config(cfg_param or None)
         mode_override = self.get_parameter("mode").get_parameter_value().string_value
         mode = mode_override or self._cfg["system"]["mode"]
+        mock_step_delay_ms = max(0, int(self.get_parameter("mock_step_delay_ms").get_parameter_value().integer_value))
 
         self._cb_group = ReentrantCallbackGroup()
 
@@ -301,8 +327,8 @@ class OrchestratorNode(Node):
         conveyor: ConveyorClientBase
         workcell: WorkcellAdapterBase
         if mode == "mock":
-            conveyor = MockConveyorClient(step_delay_ms=20)
-            workcell = MockWorkcellAdapter()
+            conveyor = MockConveyorClient(step_delay_ms=max(20, mock_step_delay_ms))
+            workcell = MockWorkcellAdapter(step_delay_ms=mock_step_delay_ms)
         else:
             net = self._cfg["network"]
             tmo = self._cfg["timeouts_ms"]
@@ -338,7 +364,7 @@ class OrchestratorNode(Node):
             gateway=self._batch_gateway,
             target_part_type=work_order.target_part_type,
             dropoff_mode=str(wps_cfg.get("dropoff_mode", "timer")),
-            dropoff_dwell_ms=int(wps_cfg.get("dropoff_dwell_ms", 5000)) if mode != "mock" else 200,
+            dropoff_dwell_ms=int(wps_cfg.get("dropoff_dwell_ms", 5000)) if mode != "mock" else max(200, mock_step_delay_ms * 2),
             corridor_timeout_s=float(tmo_cfg.get("handover_action", 20000)) / 1000.0,
         )
 
@@ -359,6 +385,10 @@ class OrchestratorNode(Node):
         self.create_timer(1.0, self._on_heartbeat_timer, callback_group=self._cb_group)
 
         self._stop_event = threading.Event()
+        self._cycle_exec_lock = threading.Lock()
+        self._batch_exec_lock = threading.Lock()
+        self._batch_cmd_lock = threading.Lock()
+        self._pending_return_slot: Optional[str] = None
         if self.get_parameter("auto_start").get_parameter_value().bool_value:
             self._orchestrator.handle_operator_cmd("START")
 
@@ -369,8 +399,21 @@ class OrchestratorNode(Node):
         self.get_logger().info(f"bearing_orchestrator ready (mode={mode}, run_id={run_id})")
 
     def _merge_snapshot(self, snapshot: dict) -> dict:
+        _ensure_runtime_locks(self)
         merged = dict(snapshot)
         merged["amr_state"] = self._batch_fsm.state.value
+        batch_busy = self._batch_exec_lock.locked()
+        with self._batch_cmd_lock:
+            pending_return = self._pending_return_slot
+        merged["batch_active"] = bool(batch_busy or pending_return is not None)
+        if batch_busy or pending_return is not None:
+            merged["interrupted_slots"] = []
+        else:
+            in_transit = _get_slot_manager(self).in_transit_slots()
+            merged["interrupted_slots"] = [
+                {"slot": name, "fsm": st.value}
+                for name, st in in_transit.items()
+            ]
         counters = dict(merged.get("counters", {}))
         counters["batches_done"] = self._batches_done
         merged["counters"] = counters
@@ -410,23 +453,37 @@ class OrchestratorNode(Node):
         return response
 
     def _handle_operator_cmd(self, request, response):
+        _ensure_runtime_locks(self)
         cmd = (request.command or "").upper().strip()
+        target = (request.target_fsm or "ALL").upper().strip()
         note = request.operator_note or ""
-        if cmd == "ESTOP":
-            self._batch_fsm.abort(note or "OPERATOR_ESTOP")
-        elif cmd in ("CLEAR_ESTOP", "START"):
-            self._batch_fsm.reset_abort()
 
-        accepted, message = self._orchestrator.handle_operator_cmd(
-            command=request.command,
-            target_fsm=request.target_fsm or "ALL",
-            operator_note=note,
-        )
-        if cmd == "CONFIRM_RECOVERY" and self._batch_fsm.confirm_recovery(note):
-            accepted = True
-            message = f"{message}; batch recovery confirmed"
-        elif cmd == "CONFIRM_UNLOAD":
-            self._batch_fsm.confirm_unload(note)
+        if cmd == "RESET_SLOT":
+            accepted, message = OrchestratorNode._handle_reset_slot_cmd(self, target, note)
+        elif cmd == "RESUME_RETURN":
+            accepted, message = OrchestratorNode._handle_resume_return_cmd(self, target, note)
+        else:
+            if cmd == "ESTOP":
+                with self._batch_cmd_lock:
+                    self._pending_return_slot = None
+                self._batch_fsm.abort(note or "OPERATOR_ESTOP")
+            elif cmd in ("CLEAR_ESTOP", "START"):
+                self._batch_fsm.reset_abort()
+
+            accepted, message = self._orchestrator.handle_operator_cmd(
+                command=request.command,
+                target_fsm=request.target_fsm or "ALL",
+                operator_note=note,
+            )
+            if (
+                cmd == "CONFIRM_RECOVERY"
+                and not self._orchestrator.estop_latched
+                and self._batch_fsm.confirm_recovery(note)
+            ):
+                accepted = True
+                message = f"{message}; batch recovery confirmed"
+            elif cmd == "CONFIRM_UNLOAD":
+                self._batch_fsm.confirm_unload(note)
 
         response.accepted = accepted
         response.current_cell_state = self._orchestrator.cell_state
@@ -434,26 +491,108 @@ class OrchestratorNode(Node):
         response.message = message
         return response
 
+    def _handle_reset_slot_cmd(self, target: str, note: str) -> tuple[bool, str]:
+        _ensure_runtime_locks(self)
+        slots = _get_slot_manager(self)
+        if target not in CORRIDOR_SLOTS:
+            return False, "RESET_SLOT requires target_fsm='SLOT_A' or 'SLOT_B'"
+        if self._orchestrator.estop_latched:
+            return False, "Clear E-Stop first via CLEAR_ESTOP"
+
+        cur_state = slots.get_slot_state(target)
+        if cur_state in IN_TRANSIT_SLOT_STATES:
+            if not self._batch_exec_lock.acquire(timeout=0.5):
+                return False, "Batch transfer is actively executing; wait or stop before RESET_SLOT"
+            try:
+                cur_state = slots.get_slot_state(target)
+                with self._batch_cmd_lock:
+                    if self._pending_return_slot == target:
+                        self._pending_return_slot = None
+                prev_state = slots.operator_reset_slot(target)
+                self._batch_fsm.reset_to_wait_tray(note or f"Manual reset {target}")
+            finally:
+                self._batch_exec_lock.release()
+        else:
+            if self._orchestrator.running and not self._orchestrator.paused:
+                return False, "Pause or stop cell before resetting LOADING/FULL_WAIT slot"
+            if not self._cycle_exec_lock.acquire(timeout=0.5):
+                return False, "Cell cycle is actively executing; wait before RESET_SLOT"
+            batch_locked = False
+            try:
+                if cur_state == SlotState.FULL_WAIT:
+                    batch_locked = self._batch_exec_lock.acquire(timeout=0.5)
+                    if not batch_locked:
+                        return False, "Batch transfer is claiming FULL_WAIT slot"
+                prev_state = slots.operator_reset_slot(target)
+            finally:
+                if batch_locked:
+                    self._batch_exec_lock.release()
+                self._cycle_exec_lock.release()
+
+        self._orchestrator.log_operator_slot_event("SLOT_MANUAL_RESET", target, prev_state.value, note)
+        return True, f"{target} manually reset ({prev_state.value} -> READY_EMPTY)"
+
+    def _handle_resume_return_cmd(self, target: str, note: str) -> tuple[bool, str]:
+        _ensure_runtime_locks(self)
+        slots = _get_slot_manager(self)
+        if self._orchestrator.estop_latched:
+            return False, "Clear E-Stop first via CLEAR_ESTOP"
+        if not self._orchestrator.running or self._orchestrator.batch_paused:
+            return False, "Start cell (START) before RESUME_RETURN, or use RESET_SLOT after manual tray removal"
+
+        in_transit = slots.in_transit_slots()
+        if any(st in (SlotState.HANDOVER_LOCKED, SlotState.RETURNING_LOCKED) for st in in_transit.values()):
+            return False, "Dobot handover was interrupted; clear tray manually and use RESET_SLOT"
+
+        req_slot = target if target in CORRIDOR_SLOTS else None
+        on_amr_slot = slots.find_on_amr_slot(req_slot)
+        if on_amr_slot is None:
+            return False, "No ON_AMR slot awaiting TB3 return"
+        if self._batch_exec_lock.locked():
+            return False, "Batch transfer is already active"
+
+        self._batch_fsm.reset_abort()
+        with self._batch_cmd_lock:
+            self._pending_return_slot = on_amr_slot
+        self._orchestrator.log_operator_slot_event(
+            "SLOT_RETURN_RESUME_REQUESTED",
+            on_amr_slot,
+            SlotState.ON_AMR.value,
+            note,
+        )
+        return True, f"Scheduled TB3 return recovery for {on_amr_slot}"
+
     def _cycle_loop(self) -> None:
+        _ensure_runtime_locks(self)
         while rclpy.ok() and not self._stop_event.is_set():
             if self._orchestrator.running and not self._orchestrator.paused:
-                outcome = self._orchestrator.run_one_cycle()
+                with self._cycle_exec_lock:
+                    outcome = self._orchestrator.run_one_cycle()
                 if outcome.startswith("WAIT_AVAILABLE_SLOT") or outcome.startswith("BLOCKED"):
                     time.sleep(0.2)
             else:
                 time.sleep(0.1)
 
     def _batch_loop(self) -> None:
+        _ensure_runtime_locks(self)
         while rclpy.ok() and not self._stop_event.is_set():
             if (
                 self._orchestrator.running
                 and not self._orchestrator.estop_latched
                 and not self._orchestrator.batch_paused
             ):
-                if self._batch_fsm.run_single_batch():
+                with self._batch_exec_lock:
+                    with self._batch_cmd_lock:
+                        pending_slot = self._pending_return_slot
+                        self._pending_return_slot = None
+                    if pending_slot is not None:
+                        completed = self._batch_fsm.resume_on_amr_return(pending_slot)
+                    else:
+                        completed = self._batch_fsm.run_single_batch()
+                if completed:
                     self._batches_done += 1
                     self._publish_state(self._orchestrator.state_snapshot())
-                else:
+                elif pending_slot is None:
                     time.sleep(0.2)
             else:
                 time.sleep(0.1)

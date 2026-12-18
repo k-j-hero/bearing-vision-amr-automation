@@ -431,3 +431,43 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
   - `check_stop_race.py`: `0/16` 통과(정지 후 완료 16건, 추가 피킹 목표 8건, exit 1) → **16/16 통과**(`completed_after_stop: 0`, `late_goals: 0`, exit 0). *(참고: 외장 SSD exFAT 제약으로 파트 A 소스 수정 없이 실행 프로세스 내 `os.link = os.replace` 치환 적용 후 임시 `logs/dev/` 제거)*
   - `check_batch_recovery.py`: `4/7` 통과(exit 1) → **7/7 통과**(`PAUSE_5`·`ESTOP_6`·`PAUSE_6`·`RUN_6`·`HANDOVER_RETURN`·`RETURN_TO_SLOT` 모두 `batches_done: 0`, `RETURN_SUCCESS`에서만 `batches_done: 1`, exit 0).
   - `bearing_logistics` 단위 테스트(`pytest -p no:anyio -v`): `23/23` 통과 → **33/33 통과**.
+
+## 2026-12-17 · 파트 B · 경량 MES 풀 스택(OT 브리지 · Docker PG16 · FastAPI · Vue 3 HMI) 구현 및 E2E 검증
+
+- **담당 및 기준** · 강주호, `mes_app/` 및 `bearing_logistics/` 브리지 (파트 A `bearing_workcell/` 및 `bearing_interfaces/` 수정 0건).
+- **현상(근거)** · 4-노드 ROS 2(`orchestrator`, `dobot_handover`, `precision_dock`, `twist_mux`) `mode:=mock` E2E 검증(양품 18개, 2배치 완주, `runs.csv` 20행, `events.jsonl` 130행) 이후에도 브라우저 기반 작업지시·실시간 관제·전후 KPI 비교·AI 장애 진단 및 DB 영속화 파이프라인이 미구현 상태였다.
+- **조치(이유)** · [DEC-045](DECISION_LOG.md#dec-045--itot-격리형-경량-mes--edge-ssot-양방향-동기화-아키텍처) 및 [DEC-046](DECISION_LOG.md#dec-046--event-driven-ssedb_updated--isa-101-기반-e2e-관제-hmi-설계)에 따라 아래 4계층을 구현했다.
+  1. **OT 브리지**: [mes_bridge.py](../../bearing_ws/src/bearing_logistics/bearing_logistics_py/mes_bridge.py) · [mes_bridge_node.py](../../bearing_ws/src/bearing_logistics/scripts/mes_bridge_node.py) (`:8081` `BRG-01~03` HTTP↔ROS 2 중계, `TelemetryPusher`, `ActiveOrderPoller` `API-04`), [log_shipper_node.py](../../bearing_ws/src/bearing_logistics/scripts/log_shipper_node.py) (`F-B06` 데몬), [cycle_fsm.py](../../bearing_ws/src/bearing_logistics/bearing_logistics_py/cycle_fsm.py) (`state_snapshot` 운전 플래그 및 `mock_step_delay_ms` 옵션).
+  2. **중앙 DB**: [docker-compose.yml](../../mes_app/docker-compose.yml) (`postgres:16-alpine` + 네임드 볼륨) · [schema.py](../../mes_app/backend/app/schema.py) (`work_orders`, `runs`, 범위 파티션 `events` + GIN 인덱스).
+  3. **FastAPI 백엔드 (`rclpy` 미사용)**: [main.py](../../mes_app/backend/app/main.py) · [telemetry.py](../../mes_app/backend/app/telemetry.py) · [analytics.py](../../mes_app/backend/app/analytics.py) · [agent.py](../../mes_app/backend/app/agent.py) (`API-01~15`, SSE `state_snapshot`/`alert_fail_code`/`db_updated`, Read-Only Tool 4종 + Rule-based 폴백).
+  4. **Vue 3 HMI & 원클릭 실행**: [App.vue](../../mes_app/frontend/src/App.vue) (2-트랙 E2E 스텝퍼, 2D SVG 셀 배치도, 슬롯 6상태 분리, 인라인 3단계 복구 배너, SVG 추세선/누적 바, `run_id` 드릴다운), [run_dev_e2e.sh](../../mes_app/run_dev_e2e.sh).
+- **검증 결과** ·
+  - `bearing_logistics` 빌드 및 `pytest -p no:anyio -v`: **37 / 37 통과** (`ActiveOrderPoller` 등 브리지 테스트 4건 포함), 파트 A `check_stop_race.py` **16/16** · `check_batch_recovery.py` **7/7** 유지.
+  - `mes_app/backend` 단위 + 실제 Docker PostgreSQL 16 통합 테스트: **6 / 6 통과** (DB 장애 시 SSE/텔레메트리 무중단, Poison Line `rejected[]` 격리, `ON CONFLICT` 멱등 적재, `CYCLE`/`BATCH` 분리 KPI 비교, AI 6종 Rule-based 폴백/429 제한).
+  - 풀 스택 라이브 E2E(`FastAPI + PG16 + Vue dist/ + ROS 2 6노드`): 작업지시(`201`) → `START` → 배치 완주(`runs.csv` 13행 == DB `runs` 13행, `events` 93행, 유실·중복 0건) → `ESTOP` → AI 3줄 진단(`fallback=true`) → `CLEAR_ESTOP` → `CONFIRM_RECOVERY`(`IDLE`, `recovery_ms=539`) 확인.
+
+## 2026-12-17 · 파트 B · E-Stop 이후 `ON_AMR` 슬롯 이중 적재 인터록 및 `RESET_SLOT`/`RESUME_RETURN` 복구 구현
+
+- **담당 및 기준** · 강주호, `feat/b-mes-and-recovery`, [DEC-047](DECISION_LOG.md#dec-047--e-stop-이후-amrdobot-점유-슬롯-이중-적재-방지-인터록-및-2-트랙-슬롯-복구reset_slot--resume_return).
+- **현상(근거)** · 라이브 E2E 테스트 중 `SLOT_B`가 `MOVING_NEXT`(`ON_AMR`, `6/6`) 상태에서 `ESTOP` → `CLEAR_ESTOP` → `CONFIRM_RECOVERY` → `START` 시, `SLOT_B`가 `ON_AMR`로 남고 `SLOT_A` 혼자만 `batches_done=12`까지 배치 순환을 이어가는 현상(이중 적재 위험 + 1슬롯 고착)을 발견했다.
+- **조치(이유)** ·
+  1. [slot_mutex.py](../../bearing_ws/src/bearing_logistics/bearing_logistics_py/slot_mutex.py): `IN_TRANSIT_SLOT_STATES` 가드로 `claim_full_slot_for_handover()` 이중 적재를 차단하고 `in_transit_slots()`·`find_on_amr_slot()`·`operator_reset_slot()`을 추가했다.
+  2. [batch_fsm.py](../../bearing_ws/src/bearing_logistics/bearing_logistics_py/batch_fsm.py): `_execute_from_tray_loaded()`·`_execute_return_sequence()` 공통 헬퍼 분리, `resume_on_amr_return()`(`TRAY_LOADED` 잔여 배달/복귀 및 `MOVING_NEXT` 직복귀 분기), `reset_to_wait_tray()`를 추가했다.
+  3. [orchestrator_node.py](../../bearing_ws/src/bearing_logistics/scripts/orchestrator_node.py): `_cycle_exec_lock`/`_batch_exec_lock` 경합 차단, `RESET_SLOT`/`RESUME_RETURN` 서비스 핸들러, 스냅샷 `interrupted_slots`/`batch_active` 노출을 추가했다.
+  4. [App.vue](../../mes_app/frontend/src/App.vue): 인터록 활성 배너 및 슬롯 카드에 `TB3 복귀 회수`(`RESUME_RETURN`)와 `수동 정리 → 비우기`(`RESET_SLOT`) 버튼 및 확인 프롬프트를 추가했다.
+- **검증 결과** ·
+  - `bearing_logistics` 단위 테스트 (`python3 -m pytest -p no:anyio -v`): **40 / 40 통과** (`test_double_load_interlock_and_operator_slot_reset`, `test_resume_on_amr_return_blocks_double_load_and_completes_interrupted_batch` 포함).
+  - 파트 A 회귀 점검: `check_stop_race.py` **16 / 16 통과**, `check_batch_recovery.py` **7 / 7 통과** (`SimpleNamespace` 프로브 호환 및 `ON_AMR`/`HANDOVER_LOCKED`/`RETURNING_LOCKED` 보존 검증 통과).
+  - `mes_app/frontend` 빌드(`npm run build`) 완료, `mes_app/backend` 테스트 **6 / 6 통과**.
+
+## 2026-12-17 · 파트 B · 단독 수행 가능 WBS 잔여 항목 일괄 구축 (`F-B26b`, `F-B28`, `F-C09b`, `F-C10`, `F-B16`)
+
+- **담당 및 기준** · 강주호, `feat/b-mes-and-recovery` (파트 A/공용 패키지·URDF 수정 0건).
+- **조치(이유)** · 실물 장비·팀원 합류 없이 노트북 환경에서 단독 완결 가능한 WBS 잔여 항목을 일괄 구현·검증했다.
+  1. **Plan B 오프라인 KPI 집계·차트 CLI (`3.2.14` `F-B26b`)**: [offline_report.py](../../mes_app/scripts/offline_report.py) · [test_offline_report.py](../../mes_app/scripts/test_offline_report.py) — `runs.csv`를 `pandas`로 직접 집계(`CYCLE`/`BATCH` 분리)해 마크다운 요약표와 `matplotlib` 4분할 비교 PNG(`10.0mm` 허용선 포함)를 생성한다.
+  2. **LLM 모델 선정 벤치마크 (`3.2.16` `F-B28`)**: [benchmark_llm.py](../../mes_app/backend/scripts/benchmark_llm.py) — [docs/07](../07_LLM모델선정_및_AI활용기록.md) Track A(3×6) · Track B(3×4) 자동 평가 하네스를 구현했다. *(현재 `mes_app/.env`의 `GMS_API_KEY`가 비어 있어 `--allow-fallback` 드라이런으로 PG16 적재/평가 파이프라인을 검증 완료)*
+  3. **5종 `fail_code` & DB 단절 0유실·0중복 통합 검증 (`3.3.2` `F-C09b` · `IT-03`)**: [test_mes_pg_integration.py](../../mes_app/backend/tests/test_mes_pg_integration.py) — 5종 장애(`VIS_GLARE_FAIL`, `JIG_GRASP_FAIL`, `CAL_MARKER_MISS`, `DOCK_TOL_EXCEED`, `COM_TIMEOUT`) 3줄 진단/집계 및 실제 `EdgeLogger` + `LogShipper` + FastAPI + PG16 단절/재연결·커서 리플레이 0유실·0중복을 검증했다.
+  4. **통합 Launch & Waffle Pi Nav2 설정 (`2.3.3` `F-C10` · `3.2.6` `F-B16`)**: [logistics.launch.py](../../bearing_ws/src/bearing_logistics/launch/logistics.launch.py) (`mode:=mock|sim|real`, `enable_laser_filter` 옵션 포함) · [nav2_waffle_pi.yaml](../../bearing_ws/src/bearing_logistics/config/nav2_waffle_pi.yaml)(`/scan_filtered`, `0.15 m/s` 상한, `0.08m`/`0.12rad` 도킹 전 허용치) · [CMakeLists.txt](../../bearing_ws/src/bearing_logistics/CMakeLists.txt) `config/` 설치 반영.
+- **검증 결과** ·
+  - `colcon build --packages-select bearing_logistics` 성공 및 `ros2 launch bearing_logistics logistics.launch.py --show-args` 12개 인자 확인.
+  - `bearing_logistics` pytest **40 / 40 통과** (6.94s), `test_offline_report.py` **1 / 1 통과** (0.66s), `mes_app/backend/tests/` (PG16 통합 포함) **8 / 8 통과** (1.70s), `benchmark_llm.py --allow-fallback` 드라이런 exit 0 확인.
