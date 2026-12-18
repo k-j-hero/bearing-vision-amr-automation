@@ -56,7 +56,7 @@ def check_boundary(snapshot, cycles, pause):
           and counts['batches_done'] == 0, 'Expected two stationary full trays and no logistics')
 
 
-def check_sequence(events, cycles, rows, *, fixed):
+def check_sequence(events, cycles, rows, *, fixed, resume_target):
     """Consume every command at its issue point, including the final wait before PAUSE."""
     cursor = 0
 
@@ -77,7 +77,8 @@ def check_sequence(events, cycles, rows, *, fixed):
     for i, (cycle, row) in enumerate(zip(cycles, rows, strict=True)):
         if i == 0 or cycles[i-1]['batch'] != cycle['batch']:
             take('WORK_ORDER_APPLIED', 'IDLE', target_part_type=cycle['target'], tray_capacity=capacity)
-        take('OPERATOR_RESUME' if i else 'OPERATOR_START', 'IDLE', target_fsm='ALL', note='dev_test Gazebo')
+        take('OPERATOR_RESUME' if i else 'OPERATOR_START', 'IDLE',
+             target_fsm=resume_target if i else 'ALL', note='dev_test Gazebo')
         transitions = events[cursor:cursor+4]
         cursor += 4
         if i < len(cycles)-1:
@@ -133,7 +134,12 @@ def central(trial, data, *, live=False):
         order = orders[c['batch']]
         check(order['run_id'] == c['run_id'] and order['meta']['target_part_type'] == c['target'],
               'Wrong work order')
-    check_sequence(events, cycles, rows, fixed=fixed)
+    # Pre-PR #5 recordings used RESUME ALL. Only replay their original scope offline.
+    if 'resume_target' in data:
+        check(fixed and data['resume_target'] == 'CYCLE', 'Invalid resume target')
+    else:
+        check(not live, 'Missing live resume target')
+    check_sequence(events, cycles, rows, fixed=fixed, resume_target=data.get('resume_target', 'ALL'))
     good = [f"ut_{c['part']}_{c['serial']}" for c in cycles if c['slot'] != 'NG_ZONE']
     evidence = retention_evidence(data)
     check_retention(data['final_retention_mm'], good, 'final', seated=data.get('final_seated_delta_mm'),

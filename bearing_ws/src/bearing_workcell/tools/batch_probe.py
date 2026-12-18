@@ -208,6 +208,12 @@ def batch(master, logger, slot, part, call, guard):
                             dock_yaw_err_deg=max(x['dock_yaw_err_deg'] for x in (approach,dock)))
 
 
+def require_batch_start(fsm):
+    """Match B's dispatch gate without turning PAUSE into a mid-transfer ESTOP."""
+    if not fsm.running or fsm.estop_latched or getattr(fsm, 'batch_paused', None) is not False:
+        raise InterruptedError('Mock batch start blocked by controller')
+
+
 def run_batches(master, folder, pending):
     from bearing_logistics_py.edge_logger import EdgeLogger
     from team_test_operator import require_parked
@@ -222,6 +228,7 @@ def run_batches(master, folder, pending):
             raise InterruptedError('Interrupted or unpaused mock trial')
 
     guard()
+    require_batch_start(fsm)
     before = master._slots.snapshot()
     check(master._corridor.locked_by is None and len(before)==2 and all(
         v['fsm']=='FULL_WAIT' and v['count']==v['capacity']==cfg['tray_capacity'] for v in before.values()),
@@ -237,6 +244,8 @@ def run_batches(master, folder, pending):
     rows = []
     with isolated_actions(guard) as call:
         for slot,key in full:
+            guard()
+            require_batch_start(fsm)
             logger = EdgeLogger(log_dir=out, run_id=key, mode='mock', exp_tag='dev_test', jig_ver=cfg['jig_ver'])
             rows.append(batch(master, logger, slot, orders[key], call, guard))
             print('Mock transport complete', slot, key, rows[-1]['total_ms'], flush=True)

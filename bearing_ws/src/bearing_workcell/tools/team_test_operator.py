@@ -16,6 +16,7 @@ from time import monotonic, sleep
 from uuid import UUID
 
 import rclpy
+from rclpy.action import ActionClient
 from rclpy.executors import MultiThreadedExecutor
 import yaml
 
@@ -28,6 +29,11 @@ from bearing_workcell.pick_action import ENDPOINT, PICK_PHASES, wait
 from bearing_workcell.settings import CFG, LOCAL, timeout
 
 from controller_log import SCOPE
+
+
+def operator_target(command):
+    # A cycle pause must not release a separately paused logistics worker.
+    return {'START': 'ALL', 'PAUSE': 'CYCLE', 'RESUME': 'CYCLE', 'ESTOP': 'ALL'}[command]
 
 
 def fixed_tray_class(base):
@@ -52,6 +58,24 @@ def require_parked(master):
             and not master._stop_event.is_set() and master._batch_fsm.state.value == 'WAIT_TRAY'
             and master._batch_fsm.active_slot is None and master._batches_done == 0):
         raise RuntimeError('Automatic transport not isolated')
+
+
+def require_order_boundary(master):
+    """Only the two fixed-tray order boundaries, as observed on B's controller."""
+    require_parked(master)
+    cycle = master._orchestrator
+    state = cycle.state_snapshot()
+    capacity = CFG['system']['tray_capacity']
+    empty = dict(fsm='READY_EMPTY', count=0, capacity=capacity)
+    full = dict(fsm='FULL_WAIT', count=capacity, capacity=capacity)
+    initial = (not cycle.running and not cycle.paused
+               and state['slots'] == dict(SLOT_A=empty, SLOT_B=empty))
+    switch = (cycle.running and cycle.paused
+              and state['slots'] == dict(SLOT_A=full, SLOT_B=empty))
+    if (cycle.estop_latched or getattr(cycle, 'batch_paused', None) is not False
+            or state['cell_state'] != 'IDLE' or state['corridor_locked_by'] is not None
+            or not (initial or switch)):
+        raise RuntimeError('Unsafe order boundary in fixed-tray trial')
 
 
 def final_snapshot(master):
@@ -85,6 +109,8 @@ def call(client, request, limit, watcher, master):
     # availability of the vision, action or controller graph.
     if getattr(request, 'command', None) != 'ESTOP' and not check_graph(watcher, master):
         raise RuntimeError('Missing cell endpoint on fixed-tray graph')
+    if isinstance(request, SetWorkOrder.Request):
+        require_order_boundary(master)
     if monotonic() >= end:
         raise TimeoutError('COM_TIMEOUT: '+client.srv_name)
     return wait(client.call_async(request), end)
@@ -114,6 +140,33 @@ def check_graph(node, master=None):
         raise RuntimeError('Duplicate cell endpoint')
     return (owners['/cell/inspect'] == [('jetson_sim_vision', '/')]
             and all(group == [(SERVER, '/')] for group in pick))
+
+
+def close_controller(master, pool, worker):
+    """Drain the test process before ROS handles and their DDS library go away."""
+    deadline = monotonic() + timeout('operator_cmd_service')
+
+    def remaining():
+        return max(0., deadline - monotonic())
+
+    threads = () if master is None else (master._worker, master._batch_worker)
+    if master is not None:
+        master._stop_event.set()
+    for thread in threads:
+        thread.join(remaining())
+    drained = pool.shutdown(timeout_sec=remaining())
+    if worker is not None:
+        worker.join(remaining())
+        threads += (worker,)
+    if not drained or any(thread.is_alive() for thread in threads):
+        raise TimeoutError('COM_TIMEOUT: controller workers did not stop')
+    if master is not None:
+        # Humble's Node.destroy_node does not destroy action waitables.
+        # ActionClient.destroy removes itself from the iterator.
+        for client in tuple(master.waitables):
+            if isinstance(client, ActionClient):
+                client.destroy()
+        master.destroy_node()
 
 
 def controller(channel, folder):
@@ -204,7 +257,7 @@ def controller(channel, folder):
                     jig_ver=CFG['system']['jig_ver'])
                 reply = call(order, request, 'work_order_service', watcher, master)
             elif op in ('START', 'RESUME', 'PAUSE', 'ESTOP'):
-                request = OperatorCmd.Request(command=op, target_fsm='CYCLE' if op == 'PAUSE' else 'ALL',
+                request = OperatorCmd.Request(command=op, target_fsm=operator_target(op),
                                               operator_note='dev_test Gazebo')
                 if op in ('START', 'RESUME'):
                     require_parked(master)
@@ -224,12 +277,12 @@ def controller(channel, folder):
                 call(operator, OperatorCmd.Request(command='ESTOP', target_fsm='ALL'),
                      'operator_cmd_service', watcher, master)
         finally:
-            pool.shutdown(timeout_sec=timeout('operator_cmd_service'))
-            if master:
-                master.destroy_node()
-            watcher.destroy_node()
-            rclpy.try_shutdown()
-            channel.close()
+            try:
+                close_controller(master, pool, worker)
+            finally:
+                watcher.destroy_node()
+                rclpy.try_shutdown()
+                channel.close()
 
 
 @contextmanager
@@ -274,4 +327,4 @@ def team_controller(folder):
             process.terminate()
             process.join(timeout('operator_cmd_service'))
         if complete and process.exitcode != 0:
-            raise RuntimeError('Controller did not close cleanly')
+            raise RuntimeError(f'Controller did not close cleanly (exit code {process.exitcode})')
