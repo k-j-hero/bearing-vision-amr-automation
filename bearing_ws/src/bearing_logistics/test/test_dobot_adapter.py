@@ -6,7 +6,10 @@ import threading
 
 from bearing_logistics_py.dobot_adapter import (
     DobotHandoverController,
+    GazeboTrajectoryDobotTransport,
     MockDobotTransport,
+    calc_dobot_fk_mm,
+    calc_dobot_ik_rad,
 )
 
 
@@ -67,3 +70,54 @@ def test_dobot_estop_aborts_immediately() -> None:
     assert result_box[0].success is False
     assert result_box[0].cancelled is True
     assert transport.force_stopped >= 1
+
+
+def test_dobot_analytical_ik_fk_accuracy_on_cell_waypoints() -> None:
+    targets = [
+        (195.0, -70.0, 210.0),   # SLOT_A pick/place
+        (195.0, -70.0, 250.0),   # SLOT_A approach +40mm
+        (195.0, 70.0, 210.0),    # SLOT_B pick/place
+        (-30.0, 245.0, 230.0),   # TB3 deck release
+        (-30.0, 245.0, 270.0),   # TB3 deck approach +40mm
+    ]
+    for tx, ty, tz in targets:
+        j1, j2, j3, j4 = calc_dobot_ik_rad(tx, ty, tz)
+        assert abs((j2 + j3 + j4) - (3.141592653589793 * 0.5)) < 1e-6
+        fx, fy, fz = calc_dobot_fk_mm(j1, j2, j3)
+        assert abs(fx - tx) < 0.05
+        assert abs(fy - ty) < 0.05
+        assert abs(fz - tz) < 0.05
+
+
+def test_gazebo_trajectory_transport_executes_load_and_cancels_on_estop() -> None:
+    dispatched = []
+    grip_events = []
+    cancelled = [0]
+
+    def _send_traj(positions, duration_s, on_done) -> None:
+        dispatched.append((list(positions), duration_s))
+        on_done(True)
+
+    transport = GazeboTrajectoryDobotTransport(
+        send_traj_fn=_send_traj,
+        cancel_traj_fn=lambda: cancelled.__setitem__(0, cancelled[0] + 1),
+        on_grip_fn=lambda closed: grip_events.append(closed),
+    )
+    ctrl = DobotHandoverController(
+        mode="sim",
+        vel_scale=0.3,
+        acc_scale=0.3,
+        poll_interval_s=0.01,
+        transport=transport,
+        sleep_fn=lambda _: None,
+    )
+    ctrl.initialize()
+    res = ctrl.execute_handover("LOAD_TO_AMR", "SLOT_A")
+    assert res.success is True
+    assert grip_events == [True, False]
+    # 1 home + 6 PTP moves + 2 grip commands = 9 trajectory points
+    assert len(dispatched) == 9
+
+    ctrl.set_estop(True)
+    assert cancelled[0] >= 1
+

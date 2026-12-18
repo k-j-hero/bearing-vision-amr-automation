@@ -471,3 +471,15 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
 - **검증 결과** ·
   - `colcon build --packages-select bearing_logistics` 성공 및 `ros2 launch bearing_logistics logistics.launch.py --show-args` 12개 인자 확인.
   - `bearing_logistics` pytest **40 / 40 통과** (6.94s), `test_offline_report.py` **1 / 1 통과** (0.66s), `mes_app/backend/tests/` (PG16 통합 포함) **8 / 8 통과** (1.70s), `benchmark_llm.py --allow-fallback` 드라이런 exit 0 확인.
+
+## 2026-12-18 · 파트 B · Gazebo Classic 11 Dobot Magician 4축 궤적 시뮬레이션 연동
+
+- **담당 및 기준** · 강주호, `feat/b-mes-and-recovery` (파트 A/공용 패키지·URDF 수정 0건).
+- **현상(근거)** · `dobot_handover_node.py`가 `mode:=sim`에서도 메모리 내 `MockDobotTransport`만 호출해 Gazebo Classic 11 화면에서 4축 관절 움직임과 핸드오버 궤적이 시각화되지 않았다.
+- **조치(이유)** ·
+  1. [dobot_adapter.py](../../bearing_ws/src/bearing_logistics/bearing_logistics_py/dobot_adapter.py): 4축 해석적 IK/FK(`calc_dobot_ik_rad`, `calc_dobot_fk_mm`)와 `FollowJointTrajectory` 비동기 큐 어댑터 `GazeboTrajectoryDobotTransport`를 구현했다.
+  2. [dobot_handover_node.py](../../bearing_ws/src/bearing_logistics/scripts/dobot_handover_node.py): `sim_backend` (`auto`/`gazebo`/`mock`) 파라미터를 추가해 Gazebo `/dobot/joint_trajectory_controller/follow_joint_trajectory` 활성 시 자동 연동하고 미실행 시 기존 목 백엔드로 안전 폴백하도록 구성했다.
+  3. [dobot_magician_gazebo.urdf.xacro](../../bearing_ws/src/bearing_logistics/urdf/dobot_magician_gazebo.urdf.xacro) · [dobot_controllers.yaml](../../bearing_ws/src/bearing_logistics/config/dobot_controllers.yaml) · [gazebo_dobot_demo.launch.py](../../bearing_ws/src/bearing_logistics/launch/gazebo_dobot_demo.launch.py): Gazebo Classic 11 `libgazebo_ros2_control.so` 기반 4축+대칭 그리퍼 모델 및 데모 런치를 추가했다. *(Humble `rcl` 파라미터 파서 개행/주석 오류 회피를 위해 Xacro XML 단일행 정제 적용)*
+- **검증 결과** ·
+  - `bearing_logistics` 단위 테스트 (`python3 -m pytest -p no:anyio -v`): **42 / 42 통과** (IK/FK `<0.05mm` 검증 및 `GazeboTrajectoryDobotTransport` E-Stop 취소 테스트 2건 포함, 7.43s).
+  - 라이브 Gazebo Classic 11 헤드리스 검증(`ros2 launch bearing_logistics gazebo_dobot_demo.launch.py gui:=false`): `LOAD_TO_AMR(SLOT_A)` `SUCCEEDED` (`step_ms=6353`), `RETURN_TO_SLOT(SLOT_A)` `SUCCEEDED` (`step_ms=5992`), `/dobot/joint_states`에서 `SLOT_A` 목표 조인트 각도(`j1=-0.3446rad`, `j2+j3+j4=pi/2`) 도달 확인.

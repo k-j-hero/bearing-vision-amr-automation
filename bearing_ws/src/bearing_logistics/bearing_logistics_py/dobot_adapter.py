@@ -8,10 +8,87 @@ Supports mode="mock" | "sim" | "real" without x86 DobotDll.so dependency:
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional, Protocol, Tuple
+from typing import Callable, Dict, List, Optional, Protocol, Sequence, Tuple
+
+
+DOBOT_L2_MM = 135.0
+DOBOT_L3_MM = 147.0
+DOBOT_TOOL_REACH_MM = 60.0
+DOBOT_TOOL_DROP_MM = 55.0
+DOBOT_SHOULDER_ABS_Z_MM = 311.0  # worktable 180mm + base_link_to_shoulder 131mm
+DOBOT_GRIP_OPEN_M = 0.012
+DOBOT_GRIP_CLOSED_M = 0.0
+DOBOT_HOME_JOINTS_RAD: Tuple[float, float, float, float] = (
+    0.0,
+    0.35,
+    1.75,
+    math.pi * 0.5 - 2.10,
+)
+
+
+def calc_dobot_ik_rad(
+    x_mm: float,
+    y_mm: float,
+    z_mm: float,
+    r_deg: float = 0.0,
+    *,
+    rear_arm_mm: float = DOBOT_L2_MM,
+    forearm_mm: float = DOBOT_L3_MM,
+    tool_reach_mm: float = DOBOT_TOOL_REACH_MM,
+    tool_drop_mm: float = DOBOT_TOOL_DROP_MM,
+    shoulder_abs_z_mm: float = DOBOT_SHOULDER_ABS_Z_MM,
+) -> Tuple[float, float, float, float]:
+    """Analytical 4-DOF Dobot IK returning (j1_yaw, j2_shoulder, j3_elbow, j4_level) in radians."""
+    del r_deg
+    j1 = math.atan2(y_mm, x_mm)
+    r_xy = math.hypot(x_mm, y_mm)
+    r_w = r_xy - tool_reach_mm
+    if r_w < 5.0:
+        raise ValueError(f"Target ({x_mm}, {y_mm}) too close to Dobot base axis (r_w={r_w:.1f}mm)")
+
+    z_w = (z_mm + tool_drop_mm) - shoulder_abs_z_mm
+    d = math.hypot(r_w, z_w)
+    min_d = abs(rear_arm_mm - forearm_mm)
+    max_d = rear_arm_mm + forearm_mm
+    if d < min_d - 1e-4 or d > max_d + 1e-4:
+        raise ValueError(
+            f"Target ({x_mm}, {y_mm}, {z_mm}) unreachable: wrist dist {d:.1f}mm outside [{min_d:.1f}, {max_d:.1f}]"
+        )
+
+    cos_phi = max(-1.0, min(1.0, (rear_arm_mm**2 + d**2 - forearm_mm**2) / (2.0 * rear_arm_mm * d)))
+    alpha = math.atan2(r_w, z_w)
+    j2 = alpha - math.acos(cos_phi)
+
+    cos_gamma = max(-1.0, min(1.0, (rear_arm_mm**2 + forearm_mm**2 - d**2) / (2.0 * rear_arm_mm * forearm_mm)))
+    j3 = math.pi - math.acos(cos_gamma)
+    j4 = (math.pi * 0.5) - (j2 + j3)
+    return j1, j2, j3, j4
+
+
+def calc_dobot_fk_mm(
+    j1: float,
+    j2: float,
+    j3: float,
+    *,
+    rear_arm_mm: float = DOBOT_L2_MM,
+    forearm_mm: float = DOBOT_L3_MM,
+    tool_reach_mm: float = DOBOT_TOOL_REACH_MM,
+    tool_drop_mm: float = DOBOT_TOOL_DROP_MM,
+    shoulder_abs_z_mm: float = DOBOT_SHOULDER_ABS_Z_MM,
+) -> Tuple[float, float, float]:
+    """Forward kinematics matching calc_dobot_ik_rad for verification/tests (floor Z_abs in mm)."""
+    r_w = rear_arm_mm * math.sin(j2) + forearm_mm * math.sin(j2 + j3)
+    z_w = rear_arm_mm * math.cos(j2) + forearm_mm * math.cos(j2 + j3)
+    r_xy = r_w + tool_reach_mm
+    return (
+        r_xy * math.cos(j1),
+        r_xy * math.sin(j1),
+        shoulder_abs_z_mm + z_w - tool_drop_mm,
+    )
 
 
 @dataclass(frozen=True)
@@ -91,6 +168,84 @@ class MockDobotTransport:
     def force_stop_and_clear(self) -> None:
         self.force_stopped += 1
         self._executed_idx = self._queued_idx
+
+
+class GazeboTrajectoryDobotTransport:
+    """Async Gazebo Classic 11 ros2_control trajectory transport (wait=False queue semantics)."""
+
+    def __init__(
+        self,
+        send_traj_fn: Callable[[Sequence[float], float, Callable[[bool], None]], None],
+        cancel_traj_fn: Callable[[], None],
+        on_grip_fn: Optional[Callable[[bool], None]] = None,
+    ) -> None:
+        self._send_traj = send_traj_fn
+        self._cancel_traj = cancel_traj_fn
+        self._on_grip = on_grip_fn
+        self._lock = threading.Lock()
+        self.connected = False
+        self.vel_scale = 0.3
+        self.acc_scale = 0.3
+        self.alarms_cleared = 0
+        self.force_stopped = 0
+        self._queued_idx = 0
+        self._executed_idx = 0
+        self._current_joints: Tuple[float, float, float, float] = DOBOT_HOME_JOINTS_RAD
+        self._grip_closed = False
+
+    def connect(self, port: str, vel_scale: float, acc_scale: float) -> None:
+        del port
+        self.vel_scale = max(0.05, min(1.0, float(vel_scale)))
+        self.acc_scale = max(0.05, min(1.0, float(acc_scale)))
+        self.connected = True
+
+    def disconnect(self) -> None:
+        self.connected = False
+
+    def clear_alarms(self) -> None:
+        self.alarms_cleared += 1
+
+    def _dispatch(self, joints: Tuple[float, float, float, float], grip_closed: bool, duration_s: float) -> int:
+        with self._lock:
+            self._queued_idx += 1
+            target_idx = self._queued_idx
+            self._current_joints = joints
+            self._grip_closed = grip_closed
+            grip_m = DOBOT_GRIP_CLOSED_M if grip_closed else DOBOT_GRIP_OPEN_M
+            full_cmd = [joints[0], joints[1], joints[2], joints[3], grip_m, -grip_m]
+
+        def _on_done(ok: bool) -> None:
+            if ok:
+                with self._lock:
+                    if target_idx > self._executed_idx:
+                        self._executed_idx = target_idx
+
+        self._send_traj(full_cmd, duration_s, _on_done)
+        return target_idx
+
+    def home(self) -> int:
+        dur = max(0.35, 0.45 / self.vel_scale)
+        return self._dispatch(DOBOT_HOME_JOINTS_RAD, False, dur)
+
+    def enqueue_ptp(self, pose: DobotPose) -> int:
+        joints = calc_dobot_ik_rad(pose.x_mm, pose.y_mm, pose.z_mm, pose.r_deg)
+        # Scale motion duration gently by joint delta and config vel_scale
+        max_delta = max(abs(a - b) for a, b in zip(joints, self._current_joints))
+        dur = max(0.35, min(2.5, (0.25 + max_delta * 0.45) / max(0.2, self.vel_scale * 2.0)))
+        return self._dispatch(joints, self._grip_closed, dur)
+
+    def enqueue_grip(self, closed: bool) -> int:
+        if self._on_grip is not None:
+            self._on_grip(closed)
+        return self._dispatch(self._current_joints, closed, 0.25)
+
+    def get_current_queued_index(self) -> int:
+        with self._lock:
+            return self._executed_idx
+
+    def force_stop_and_clear(self) -> None:
+        self.force_stopped += 1
+        self._cancel_traj()
 
 
 class PyDobotPlusTransport:
