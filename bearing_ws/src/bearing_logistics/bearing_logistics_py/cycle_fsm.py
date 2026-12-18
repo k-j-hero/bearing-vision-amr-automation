@@ -97,17 +97,23 @@ class MockWorkcellAdapter(WorkcellAdapterBase):
         self,
         scripted_inspects: Optional[List[InspectResult]] = None,
         scripted_places: Optional[List[PickPlaceResult]] = None,
+        step_delay_ms: int = 0,
     ) -> None:
         # 미리 정해둔 검사 결과 목록(scripted_inspects)과 놓기 결과 목록(scripted_places)를 하나씩 꺼내쓰도록 준비
         self._inspects = list(scripted_inspects) if scripted_inspects else []
         self._places = list(scripted_places) if scripted_places else []
+        self._step_delay_s = max(0, int(step_delay_ms)) / 1000.0
         self.inspect_calls = 0
         self.pick_place_goals: List[PickPlaceGoal] = []
         self.cancelled = False
+        self._cancel_event = threading.Event()
 
     def inspect(self, timeout_ms: int) -> InspectResult:
         del timeout_ms # 목업에서는 제한시간을 안 쓰므로 '의도적으로 안쓰는 변수'로 표시
+        self._cancel_event.clear()
         self.inspect_calls += 1
+        if self._step_delay_s > 0.0:
+            self._cancel_event.wait(timeout=self._step_delay_s)
         # 호출 횟수를 1 늘림
         if self._inspects:
             return self._inspects.pop(0)
@@ -119,7 +125,7 @@ class MockWorkcellAdapter(WorkcellAdapterBase):
             pick_x_m=0.195,
             pick_y_m=-0.010,
             pick_z_m=0.067,
-            step_ms=120,
+            step_ms=max(120, int(round(self._step_delay_s * 1000))),
             fail_code="NONE",
         )
         # 없으면 기본 정상 결과를 돌려줌
@@ -131,8 +137,12 @@ class MockWorkcellAdapter(WorkcellAdapterBase):
         on_feedback: Optional[Callable[[str, float], None]] = None,
     ) -> PickPlaceResult:
         del timeout_ms
+        self._cancel_event.clear()
         self.pick_place_goals.append(goal)
         # 받은 목표를 기록함
+        half_delay = self._step_delay_s * 0.5
+        if half_delay > 0.0:
+            self._cancel_event.wait(timeout=half_delay)
         if on_feedback is not None:
             for phase, ratio in (
                 ("APPROACH_PICK", 0.25),
@@ -140,14 +150,24 @@ class MockWorkcellAdapter(WorkcellAdapterBase):
                 ("MOVE_PLACE", 0.75),
                 ("RELEASE", 1.00),
             ):
+                if phase == "MOVE_PLACE" and half_delay > 0.0:
+                    self._cancel_event.wait(timeout=half_delay)
                 on_feedback(phase, ratio)
                 # 위의 4개 과정 순서로 중간 진행 상황을 알려줌
+        if half_delay > 0.0 and not self._cancel_event.is_set():
+            self._cancel_event.wait(timeout=half_delay)
         if self._places:
             return self._places.pop(0)
-        return PickPlaceResult(success=True, place_err_mm=1.2, step_ms=650, fail_code="NONE")
+        return PickPlaceResult(
+            success=True,
+            place_err_mm=1.2,
+            step_ms=max(650, int(round(self._step_delay_s * 1000))),
+            fail_code="NONE",
+        )
 
     def cancel_active(self) -> None:
         self.cancelled = True
+        self._cancel_event.set()
         # cancel_active()가 불리면 취소됨을 기록
 
 
@@ -608,6 +628,10 @@ class CycleOrchestrator:
                 },
                 "last_fail_code": self.last_fail_code,
                 "fail_event_seq": self.fail_event_seq,
+                "running": self.running,
+                "paused": self.paused,
+                "batch_paused": self.batch_paused,
+                "estop_latched": self.estop_latched,
             }
     # 외부 API나 대시보드에 보낼 현재 전체 상태 요약 딕셔너리를 만듬
     # 카운터는 원본이 밖에서 수정되지 않게 dict(self._counters_by_part)로 복사해서 넣음
@@ -667,6 +691,24 @@ class CycleOrchestrator:
     def _elapsed_ms(self, started: float) -> int:
         return max(0, int(round((self._monotonic() - started) * 1000.0)))
     # _elapsed_ms: 시작 시각(started)부터 현재까지의 경과 시간을 밀리초(ms) 정수로 환산하며, 음수가 되지 않게 max(0, ...)으로 감쌈
+
+    def log_operator_slot_event(
+        self,
+        event: str,
+        slot_name: str,
+        prev_state: str,
+        note: str = "",
+    ) -> None:
+        """Record an operator slot recovery/reset event and emit an updated snapshot."""
+        with self._state_lock:
+            self._logger.log_event(
+                state=self.cell_state,
+                event=event,
+                step_ms=0,
+                fail_code="NONE",
+                meta={"slot": slot_name, "prev_state": prev_state, "note": note},
+            )
+            self._emit_snapshot()
 
     def _emit_snapshot(self) -> None:
         if self._on_state_change is not None:

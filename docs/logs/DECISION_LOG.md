@@ -443,3 +443,36 @@
 - **배경** · 자동 시험에서 완료 플래그가 남아 있으면 주행 기록이나 일부 안착 증거가 빠진 사본도 정상으로 판정될 수 있었다. 트레이 중심 경계 바깥에 걸친 이종 부품과 추론 오류 후 남은 좌표도 검토 대상이었다.
 - **고려한 대안** · B 제어기에서 주문 방식을 바꾸거나 공동 모델과 설정을 조정하는 방법은 다른 파트의 운전 조건을 바꾼다. 전송 문제와 도킹 오차를 함께 성공으로 가정하면 어느 단계에서 실패했는지 알 수 없다.
 - **선택 근거** · 슬롯 선택은 B에 두고 A 시험에서만 실제 주문·명령·동작 번호, 원본 해시, 포켓 안착과 도킹·반환을 대조한다. 트레이와 부품 원판의 겹침을 검사한다. 검사 중단 시 진단 화면에서 좌표를 숨기고, 표시 작업이 실패해도 저장을 시도한다. TB3 도킹은 팀 데모의 별도 월드에서 측정하며 두봇과 장거리 주행의 모의 응답은 구분한다. CycloneDDS 전송 크기는 해당 시험 프로세스에서만 변경했다. [재현 절차](../../bearing_ws/src/bearing_workcell/GATE2_RETEST.md#tb3-도킹과-자동-주문-기록-재점검)
+
+## DEC-045 · IT/OT 격리형 경량 MES & Edge SSOT 양방향 동기화 아키텍처
+
+- **일자와 범위** · 2026-12-17, 강주호, 파트 B (`bearing_logistics/` 브리지 · `mes_app/`).
+- **배경** · 현장 로봇 셀(OT)의 상태 전이와 로그 파이프라인이 노트북 MES·DB·LLM API 장애에 휘말리지 않고 독립 동작해야 하며, 노트북 오프라인·재기동 뒤에도 데이터 유실과 중복, 작업 지시 불일치(Split-Brain)가 없어야 한다.
+- **고려한 대안** · (A) FastAPI 백엔드 내부에서 `rclpy`로 ROS 2 토픽/서비스를 직접 호출하고 DB를 단일 원본으로 쓰는 결합형, (B) `BRG-01` 단방향 Push만 두고 RPi 측 백업 폴링 없이 운영하는 방식, (C) OT Edge 파일(`runs.csv`/`events.jsonl`)을 단일 원본(SSOT)으로 두고 HTTP 경계 브리지 + 멱등 DB + 백업 폴링으로 IT/OT를 완전 격리하는 방식.
+- **선택 근거** · (C)를 채택했다.
+  1. **실패 격리(Bulkhead Pattern)**: `TelemetryHub`는 메모리+SSE로만 동작해 PostgreSQL 중단 시에도 실시간 관제(`API-08/09/09a`)가 살아남고, `TelemetryPusher`는 1-슬롯 덮어쓰기(Latest-Value Coalescing)로 백프레셔가 OT 제어 루프로 역류하지 않게 차단한다.
+  2. **WAL 기반 멱등 복구(Effectively-Once)**: `log_shipper`가 `(inode, byte_offset)` 커서와 `sha256` 해시로 Push하고 PostgreSQL이 `ON CONFLICT DO NOTHING`을 적용해 DB 중단/재기동 시에도 유실 0 · 중복 0을 보장한다.
+  3. **재시작 순서 독립성(Eventual Consistency)**: `BRG-01` Push 외에 `ActiveOrderPoller`(`API-04` 백업 폴링)를 `mes_bridge_node`에 추가해 OT 노드가 MES보다 늦게 기동되더라도 `run_id` 중복 없이 `ACTIVE` 작업 지시를 수렴시킨다.
+  4. **최소 권한 격리(Capability Isolation)**: AI 에이전트는 `SET TRANSACTION READ ONLY` + Read-Only Tool 4종만 사용하며, API 키 미설정/장애 시 Rule-based 요약(`fallback: true`)으로 즉시 복귀한다.
+  5. **외장 SSD(exFAT) 환경 제약 극복**: exFAT가 POSIX 심볼릭 링크/파일 소유권 변경(`chown`)을 거부하는 문제를 Docker 네임드 볼륨(`bearing_mes_pgdata`), ext4 가상환경(`~/.venvs/bearing-mes`), `npm install --no-bin-links`로 해결해 Windows ↔ Ubuntu 협업 환경을 유지했다.
+
+## DEC-046 · Event-Driven SSE(`db_updated`) & ISA-101 기반 E2E 관제 HMI 설계
+
+- **일자와 범위** · 2026-12-17, 강주호, `mes_app/frontend/` 및 `mes_app/backend/app/telemetry.py`.
+- **배경** · 초기 UI는 (1) `CELL`/`AMR` 상태 문자열이 분리되어 2-Slot 비동기 병렬 흐름이 한눈에 보이지 않았고, (2) 실시간 관제와 사후 KPI 분석이 3단 한 화면에 혼재해 인지 부하가 컸으며, (3) 3초마다 DB API 4종을 맹목 폴링했고, (4) `run_id` 중복(`409`)·잘못된 상태 버튼 클릭 위험이 있었다.
+- **고려한 대안** · 기능 확인용 3단 디버그 콘솔과 3초 폴링을 유지하는 안 vs SSE DB 갱신 이벤트 + 작업 맥락별 2-탭 분리 + 고성능 HMI(ISA-101) 시각화 도입.
+- **선택 근거** · 후자를 채택했다.
+  1. **병렬 아키텍처 가시화**: 2-트랙 E2E 스텝퍼(Track A 사이클 vs Track B 배치)와 2D SVG 셀 배치도(`Conveyor` → `D435i/SO-101` → `Corridor Mutex` → `SLOT_A/B` → `Dobot` → `TB3` 위치), 슬롯 6상태 시각 분리(`ON_AMR` 점선 이송 표시 등)로 시스템 본질인 "무정지 2-Slot 교대 + 상호배제"를 즉각 전달한다.
+  2. **Event-Driven UI 갱신**: `ingest` 삽입 시점에만 SSE `db_updated` 이벤트를 브로드캐스트해 유휴 시 DB 조회 부하를 제거하고 적재 반영 지연을 `3000ms → ~250ms`로 줄였다.
+  3. **인지 부하 분리 & Poka-Yoke(실수 방지)**: `실시간 관제·운전` 탭과 `실험 KPI 비교·로그 분석` 탭으로 나누고, `cycle_fsm.state_snapshot()`에 `running`/`paused`/`batch_paused`/`estop_latched`를 포함해 불가능한 운전 버튼을 자동 잠금했다. 장애 배너 내 1→2→3 인라인 복구 위저드, `run_id` 자동 증분, `ESTOP`/`CONFIRM_RECOVERY` 확인창을 적용했다.
+  4. **데이터 탐색·증명 완결**: `by_part_type` 양품률, 이벤트 `meta JSONB` 상세, `fail_code` 필터 및 `run_id` 드릴다운, `10.0mm` 허용한계 점선이 포함된 SVG 추세선과 `fail_code` 누적 비율 바로 실험 전후 개선(`2순위 증명`)을 즉시 설명할 수 있다.
+
+## DEC-047 · E-Stop 이후 AMR/Dobot 점유 슬롯 이중 적재 방지 인터록 및 2-트랙 슬롯 복구(`RESET_SLOT` · `RESUME_RETURN`)
+
+- **일자와 범위** · 2026-12-17, 강주호, `bearing_logistics/` (`slot_mutex.py`, `batch_fsm.py`, `orchestrator_node.py`) 및 `mes_app/frontend/src/App.vue`.
+- **배경** · 라이브 E2E 테스트 중 `SLOT_B`가 `ON_AMR`(`MOVING_NEXT`) 상태일 때 `ESTOP`을 누르고 `CLEAR_ESTOP` → `CONFIRM_RECOVERY` → `START`로 재개하자, (1) `SLOT_B`가 `ON_AMR`에 영구 고정되어 1-슬롯(`SLOT_A`)으로만 축소 운용되었고, (2) 실물 기준 TB3 상판(1트레이 적재)이 아직 `SLOT_B` 트레이로 점유된 상태에서 `SLOT_A` 배치를 새로 출발시켜 이중 적재 충돌 위험이 생길 수 있음이 확인되었다.
+- **고려한 대안** · (A) `START` 시 `ON_AMR`/`HANDOVER_LOCKED`/`RETURNING_LOCKED` 슬롯을 자동으로 `READY_EMPTY`로 밀어 초기화, (B) `START` 시 자동으로 TB3 복귀를 재개, (C) `IN_TRANSIT_SLOT_STATES` 점유 시 신규 배치 출발을 차단하는 이중 적재 인터록을 걸고, 작업자 확인 기반 `RESET_SLOT`(수동 정리 완료)과 `RESUME_RETURN`(`ON_AMR` 한정 TB3 복귀 회수)을 명시적 명령으로 분리.
+- **선택 근거** · (C)를 채택했다.
+  1. **무단 추측 금지 (물리 안전 불변식)**: E-Stop 순간 트레이가 Dobot 그리퍼에 걸려 있거나(`HANDOVER_LOCKED`/`RETURNING_LOCKED`) TB3 위에 치워진 채일 수 있으므로, `ESTOP`/`START`만으로는 슬롯 상태를 변경하지 않는다(`check_batch_recovery.py` 회귀 계약 유지).
+  2. **이중 적재 방지 인터록**: [slot_mutex.py](../../bearing_ws/src/bearing_logistics/bearing_logistics_py/slot_mutex.py)의 `claim_full_slot_for_handover()`가 어느 슬롯이든 `IN_TRANSIT_SLOT_STATES`(`HANDOVER_LOCKED`/`ON_AMR`/`RETURNING_LOCKED`)이면 `None`을 반환해, 작업자 정리 전까지 다른 `FULL_WAIT` 슬롯이 TB3에 중복 상차되지 않게 차단한다. (SO-101의 빈 슬롯 적재는 정상 진행 후 `WAIT_AVAILABLE_SLOT` 대기)
+  3. **상황별 2-트랙 복구**: 공중 정지(`HANDOVER_LOCKED`/`RETURNING_LOCKED`)는 안전상 `RESET_SLOT`만 허용하고, 주행 중 정지(`ON_AMR`)는 현장 여건에 따라 `RESET_SLOT`(사람이 직접 치운 경우) 또는 `RESUME_RETURN`(TB3가 멀쩡해 복귀 도킹 후 `RETURN_TO_SLOT`까지 마저 완료하는 경우)을 MES UI 복구 배너·슬롯 카드에서 선택하도록 구현했다.

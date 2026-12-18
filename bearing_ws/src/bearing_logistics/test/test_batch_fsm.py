@@ -301,3 +301,99 @@ def test_batch_fsm_abort_during_faults_returns_false(
     assert sm.get_slot_state("SLOT_A") == expected_slot_state
     with logger.runs_csv_path.open("r", encoding="utf-8", newline="") as fp:
         assert list(csv.DictReader(fp)) == []
+
+
+def test_batch_fsm_does_not_hang_in_fault_if_aborted_before_failure(tmp_path: Path) -> None:
+    """If abort() fires while precision_dock is in-flight, late DockResult(False) must exit without entering LOAD_ERROR."""
+    clock = FakeClock()
+    sm = _make_full_slot_manager("SLOT_A")
+    corridor = CorridorMutex()
+    logger = EdgeLogger(tmp_path / "logs" / "dev", run_id="r_abort_inflight", mode="mock", now_fn=_fixed_now)
+    fsm_ref: List[BatchTransferFSM] = []
+
+    class AbortOnDockGateway(ScriptedBatchGateway):
+        def precision_dock(self, station_id: str) -> DockResult:
+            self.calls.append(("dock", station_id))
+            fsm_ref[0].abort("ESTOP while docking")
+            return DockResult(False, 999.0, 180.0, 0, 60, "COM_TIMEOUT")
+
+    gw = AbortOnDockGateway(dock_results=[], handover_results=[], nav_results=[])
+    fsm = BatchTransferFSM(sm, corridor, logger, gw, monotonic_fn=clock, sleep_fn=clock.sleep)
+    fsm_ref.append(fsm)
+
+    assert fsm.run_single_batch() is False
+    assert fsm.state == BatchState.TRAY_FULL
+
+
+def test_resume_on_amr_return_blocks_double_load_and_completes_interrupted_batch(tmp_path: Path) -> None:
+    """After ESTOP while SLOT_A is ON_AMR, SLOT_B cannot double-load until SLOT_A finishes returning."""
+    clock = FakeClock()
+    sm = _make_full_slot_manager("SLOT_A")
+    corridor = CorridorMutex()
+    logger = EdgeLogger(tmp_path / "logs" / "dev", run_id="r_resume_amr", mode="mock", now_fn=_fixed_now)
+    gw = ScriptedBatchGateway(
+        dock_results=[
+            DockResult(True, 2.0, 0.5, 0, 150, "NONE"),  # SLOT_A load dock
+            DockResult(True, 2.2, 0.6, 1, 180, "NONE"),  # SLOT_A return dock during RESUME_RETURN
+            DockResult(True, 1.9, 0.4, 0, 140, "NONE"),  # SLOT_B load dock after SLOT_A cleared
+            DockResult(True, 2.1, 0.3, 0, 160, "NONE"),  # SLOT_B return dock
+        ],
+        handover_results=[
+            HandoverResult(True, 300, "NONE"),  # SLOT_A LOAD_TO_AMR
+            HandoverResult(True, 310, "NONE"),  # SLOT_A RETURN_TO_SLOT during RESUME_RETURN
+            HandoverResult(True, 290, "NONE"),  # SLOT_B LOAD_TO_AMR
+            HandoverResult(True, 305, "NONE"),  # SLOT_B RETURN_TO_SLOT
+        ],
+        nav_results=[
+            NavResult(True, 400, "NONE"),  # SLOT_A nav drop_off before abort
+            NavResult(True, 420, "NONE"),  # SLOT_A nav return during RESUME_RETURN
+            NavResult(True, 410, "NONE"),  # SLOT_B nav drop_off
+            NavResult(True, 415, "NONE"),  # SLOT_B nav return
+        ],
+    )
+    fsm = BatchTransferFSM(
+        sm,
+        corridor,
+        logger,
+        gw,
+        dropoff_mode="manual",
+        monotonic_fn=clock,
+        sleep_fn=clock.sleep,
+    )
+
+    done = threading.Event()
+    res = []
+
+    def _run() -> None:
+        res.append(fsm.run_single_batch())
+        done.set()
+
+    t = threading.Thread(target=_run, daemon=True)
+    t.start()
+    while fsm.state != BatchState.MOVING_NEXT:
+        threading.Event().wait(0.005)
+    fsm.abort("MES UI E-Stop during MOVING_NEXT")
+    assert done.wait(timeout=2.0)
+    assert res == [False]
+    assert sm.get_slot_state("SLOT_A") == SlotState.ON_AMR
+
+    # Fill SLOT_B -> FULL_WAIT, verify double-load interlock prevents SLOT_B from boarding TB3
+    assert sm.acquire_loading_target() == ("SLOT_B", 0)
+    assert sm.complete_pocket_load("SLOT_B") == (1, True)
+    fsm.reset_abort()
+    assert fsm.run_single_batch() is False
+    assert sm.get_slot_state("SLOT_B") == SlotState.FULL_WAIT
+
+    # Explicit RESUME_RETURN completes SLOT_A return without re-loading or re-delivering
+    assert fsm.resume_on_amr_return("SLOT_A") is True
+    assert sm.get_slot_state("SLOT_A") == SlotState.READY_EMPTY
+    assert fsm.state == BatchState.WAIT_TRAY
+
+    # Now SLOT_B is cleanly unlocked for normal batch execution
+    fsm.dropoff_mode = "timer"
+    fsm.dropoff_dwell_ms = 0
+    assert fsm.run_single_batch() is True
+    assert sm.get_slot_state("SLOT_B") == SlotState.READY_EMPTY
+    with logger.runs_csv_path.open("r", encoding="utf-8", newline="") as fp:
+        assert len(list(csv.DictReader(fp))) == 2
+
