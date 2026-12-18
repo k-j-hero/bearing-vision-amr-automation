@@ -1,8 +1,8 @@
 # 파트 A 안착·배출·검사와 팀 제어기 재시험
 
-2026-12-15 · 임나경 · `feat/a-init` · `sim/dev_test` · 일부 오류 주입은 `mock/dev_test`
+2026-12-17 · 임나경 · `feat/a-init` · `sim/dev_test` · 일부 오류 주입은 `mock/dev_test`
 
-**확인한 마지막 상태는 두 슬롯이 모두 찬 `WAIT_AVAILABLE_SLOT`이다.** [Gate 2](../../../docs/05_Gate별_통합체크리스트.md)의 실제 물류 연결과 복구가 남아 있다. 공식 실험 데이터는 생성하지 않았다. 아래 `logs/dev` 링크는 시험한 노트북의 로컬 근거다.
+**고정 지그의 종료 상태는 두 슬롯이 모두 찬 `WAIT_AVAILABLE_SLOT`이다.** 자동 물류의 판정 기준은 [중앙 제어기 연동](#중앙-제어기-연동)을 따른다. [Gate 2](../../../docs/05_Gate별_통합체크리스트.md)의 실제 물류 연결과 복구가 남아 있다. 공식 실험 데이터는 생성하지 않았다. 아래 `logs/dev` 링크는 시험한 노트북의 로컬 근거다.
 
 ## 1. 한 사이클에서 확인한 것
 
@@ -74,7 +74,7 @@ python bearing_ws/src/bearing_workcell/tools/check_recovery.py "$events" --run-i
 
 실시간 점검은 `BATCH_ABORT → GLOBAL_ESTOP → ESTOP_CLEARED → RECOVERY_START → RECOVERY_DONE`의 순서와 정지 사유를 확인한다. 앞선 이송이나 피킹, 시간 역전, 중복·누락, 종료 이벤트가 있으면 거부한다. 이후 두 번의 새 상태 보고, 정지 해제 신호, 빈 모델 목록과 슬롯, 정지한 팔, 컨베이어 레지스터와 검사 중 로그 불변을 확인한다. 이 도구는 명령을 보내지 않는다. 작업 중단 뒤에는 현물과 제어기 기록을 대조하기 전 재개할 수 없다.
 
-### 팀 제어기에서 다시 볼 항목
+### 12월 16일 기준 제어기 관찰 결과
 
 | 조건 | 병합본 관찰 결과 | 팀원과 확인할 통과 기준 |
 |---|---|---|
@@ -89,6 +89,13 @@ python bearing_ws/src/bearing_workcell/tools/check_recovery.py "$events" --run-i
 [원본과 주입 결과 대조](../../../logs/dev/part-a-ctrl-replay-5aqFMRjA/batch-tnpntjju/optical.json)에서 요청 19건, 촬영 23장, 재촬영 4건을 확인했다. 첫 장에만 흐림 3회와 반사 1회를 적용했고 네 건 모두 새 촬영으로 판정을 마쳤다. [제어기와 영상·동작 대조](../../../logs/dev/part-a-ctrl-replay-5aqFMRjA/batch-tnpntjju/audit.json)에서는 12개 적재와 6개 배출이 일치했다. [세 회차와 별도 오류 주입 요약](../../../logs/dev/part-a-ctrl-replay-5aqFMRjA/combined-evidence.json)에서 정상 흐름의 성공과 중단 시의 실패를 함께 볼 수 있다. [전체 패키지 시험](../../../logs/dev/part-a-ctrl-replay-5aqFMRjA/results.log)은 별도 오류 주입 결과를 포함하지 않는다.
 
 ## 6. PR 검토 후 팀 제어기와 다시 확인하는 방법
+
+### 12월 17일 PR #5 반영
+
+- `3e9f679`에서 아래 두 도구의 기존 16조건과 7조건이 모두 통과했다. B는 `PAUSE ALL`로 새 공급과 새 물류를, `PAUSE CYCLE`과 `PAUSE BATCH`로 각각 해당 작업의 시작을 막는다. 이미 진행 중인 동작의 긴급 중단은 `ESTOP`으로 구분한다.
+- [파트 A 고정 지그](UT01.md#팀-제어기-시험-재현-절차)는 `START ALL` 1회, `PAUSE CYCLE` 18회, `RESUME CYCLE` 17회를 확인한다. 새 `mixed.json`의 `resume_target`은 `CYCLE`이다. 이전 형식의 기록은 모든 재개 명령이 `ALL`일 때만 오프라인에서 대조한다. 별도 모의 이송은 각 트레이를 시작하기 전에 B의 물류 일시정지 여부를 확인한다.
+- **남은 확인 범위** · 아래 16조건은 정지 유지와 해제까지만 다룬다. 응답이 오기 전에 복구까지 승인하거나 피킹이 공용 통로를 기다리는 조건은 별도 시험이다. 복귀 실패가 확정된 뒤 중단하는 조건과 복귀 요청의 성공 응답이 정지 후 도착하는 조건도 구분한다.
+- **주문 기록** · 고정 지그의 별도 모의 이송은 만재 이벤트의 주문 번호를 사용한다. B의 자동 이송 검증에서는 적재 도중 규격 변경 시 같은 트레이로 다른 규격을 지시하는지, 만재 직후와 상차 후 주문 변경 시 첫 트레이의 `BATCH` 행이 원래 `run_id`와 규격을 유지하는지 직접 대조한다.
 
 ### 장비 없이 정지와 복귀 재현
 
@@ -114,3 +121,94 @@ python "$pkg/tools/check_batch_recovery.py" "$trial/batch"
 - 시험 프로그램은 작업 지시와 시작·재개 등 일반 요청을 보내기 직전에 제어기, 검사, 피킹 제공자를 다시 확인한다. 중복·누락이 보이면 시험을 중단한다. 비상정지 요청에는 이 검사를 적용하지 않는다. 실행 중 두 번째 제어기를 띄우지 않는다.
 - 고정 트레이에 적재한 부품은 다음 부품을 처리한 뒤와 분리품을 제거한 뒤에도 다시 확인한다. 모의 고정판 위치와 회전이 바뀌면 중단한다. 포켓 지름 23 mm에서 수평 허용 반경은 608ZZ 0.55 mm, 607ZZ 2.05 mm, 606ZZ 3.00 mm다. 높이 편차는 ±0.30 mm 이내여야 한다. 기존 3차원 거리 상한 3 mm도 유지한다. 분리판에는 포켓 규칙을 적용하지 않는다.
 - 팀 제어기 회차를 종료하고 `audit_team_hil.py`의 결과에서 `controller_scope=fixed_trays_cycle_only`, `shutdown_observed=true`, `retention_evidence=fixed_pocket_xyz`를 모두 확인한다. 새 회차의 부품별 변위는 `mixed.json`의 `cycles[].seated_delta_mm`, `final_seated_delta_mm`과 배출 직후의 `fixture_unload` 기록에 남는다. `legacy_norm_only`인 과거 자료에는 거리만 있어 방향별 오차를 확정할 수 없다.
+
+## 중앙 제어기 연동
+
+파트 B의 별도 라즈베리파이가 작업 지시, 슬롯과 포켓, 적재 수, 통로, 이송, 정지와 복구, 중앙 기록을 관리한다. 파트 A의 컨베이어는 공급 명령을 받고, Jetson은 검사 결과와 피킹 실행 결과를 돌려준다. 파트 A가 다음 포켓을 계산하거나 다른 슬롯으로 대체하지 않는다.
+
+- **자동 이송 시험**에서는 포켓·슬롯 선택과 물류 실행을 B에 맡긴다. 각 피킹 요청 수신 직후 `PAUSE CYCLE`로 다음 공급을 막고 현재 동작을 확인한다. 같은 주문 안에서는 확인 후 `RESUME CYCLE`로 재개한다. 다음 주문은 이전 트레이가 돌아온 뒤 요청한다. 두 주문 모두 같은 슬롯을 재사용할 수 있어 이 시험으로 두 슬롯 교대를 입증할 수 없다. 이미 시작한 작업이 끝나고 B의 `IDLE`, `WAIT_TRAY`, 양쪽 `READY_EMPTY`, 통로 해제와 완료 수를 확인한다. [검증 함수](tools/audit_auto_orders.py)의 `require_order_boundary(master, folder)`는 노트북에서 구동한 B 제어기와 해당 회차의 중앙 로그를 읽는다. 조건이 맞지 않으면 다음 시험 주문을 보내지 않는다. 부분 적재 상태에서 바꾸려면 기존 주문을 마치거나 담당자가 잔여 부품과 B 상태를 대조해야 한다. 이 함수는 MES의 주문 접수 정책을 변경하지 않는다.
+- **고정 지그 시험**에서만 B의 자동 물류가 격리됐음을 확인한 뒤 한쪽이 만재이고 반대쪽이 비어 있을 때 두 번째 주문을 보낸다. 별도 모의 이송 결과를 자동 이송의 주문 귀속 근거로 사용하지 않는다.
+- **검사 도중 정지**를 관찰하면 [Jetson 모의 서비스](bearing_workcell/jetson.py)는 기존 검사 결과를 무효화한다. 정지 해제 뒤에도 그 요청은 `UNKNOWN`, `NONE`, 좌표 0, `COM_TIMEOUT`으로 응답한다. 영상 진단의 `error`로 원인을 구분한다. 이미 보낸 응답은 회수할 수 없다. 모의 팔의 중단 상태는 해제 명령만으로 초기화되지 않는다.
+- **다른 규격이 남은 경우** [Gazebo 피킹](bearing_workcell/route_action.py)은 지시받은 트레이의 현재 모델과 자세를 확인해 동작 전에 중단한다. 계약에 따라 `JIG_GRASP_FAIL`을 반환하며 세부 사유는 모의 팔 진단에 남는다. 같은 규격의 다른 주문은 피킹 요청에서 구별할 수 없다. 실제 장비에는 Gazebo 모델 조회가 없으므로 별도 실물 확인이 필요하다.
+
+자동 이송이 끝난 `sim/dev_test` 회차에서 B의 원본 두 파일을 함께 읽는다. 아래 명령에서 `central_dir`은 해당 회차의 `events.jsonl`과 `runs.csv`가 들어 있는 폴더다.
+
+```bash
+python bearing_ws/src/bearing_workcell/tools/audit_auto_orders.py "$central_dir"
+```
+
+주문별 첫 적재 지시부터 만재, 반환 완료, 배치 행까지 대조한다. 주문이 섞였거나 정지·오류·미완료 기록이 있으면 종료 코드 1로 검토를 요청한다. 이 결과만으로 복구를 승인하지 않는다. 정상 종료 시 마지막에 기록되는 빈 물류의 `NODE_SHUTDOWN`은 따로 구분한다.
+
+### Jetson 없이 자동 이송 주문 두 건 재현하기
+
+[팀 제어기 시험 준비](UT01.md#팀-제어기-시험-재현-절차) 1단계로 네 패키지를 빌드한다. 두 터미널에서 같은 저장소 루트와 설치 환경을 사용한다. 각 터미널에서 아래 환경을 적용한다. 다른 시뮬레이터나 제어기는 함께 실행하지 않는다. 모의 표식용 가중치와 같은 폴더의 `SHA256SUMS`가 필요하다.
+
+```bash
+source bearing_ws/install/local_setup.bash
+export ROS_LOCALHOST_ONLY=1 RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+unset CYCLONEDDS_URI
+pkg=bearing_ws/src/bearing_workcell
+```
+
+첫 터미널에서 새 빈 월드를 열고 벨트 준비를 기다린다.
+
+```bash
+ros2 launch bearing_workcell bench.launch.py mode:=sim gui:=false hil:=true \
+  native_inspection:=true tray:=reference route_fixture:=true route_feed:=true
+```
+
+두 번째 터미널에서는 노트북 GPU에서 동작하는 프로젝트의 PyTorch·Ultralytics 환경으로 [자동 시험](tools/verify_auto_line.py)을 실행한다. 이 시험은 매 동작마다 다음 공급을 잠시 보류하고 실제 지시와 안착을 대조하므로 연속 생산 속도의 기준으로 쓰지 않는다.
+
+```bash
+python -u "$pkg/tools/verify_auto_line.py" --weights logs/dev/models/sim-mark-v1.pt
+```
+
+시작할 때 출력한 `Automatic simulation` 뒤의 폴더를 `trial`에 지정한다. 종료 후에는 원본을 수정하지 않고 재검증할 수 있다.
+
+```bash
+python "$pkg/tools/audit_auto_orders.py" "$trial/central" --trial "$trial/local.json"
+```
+
+- 빈 벨트 1회 뒤 두 주문에서 각각 9개를 검사한다. 주문마다 6개 적재, 표식 2개와 규격 불일치 1개 분리, 모의 반환 1회가 필요하다. 두 번째 주문은 이전 주문의 반환과 상태·기록 대조가 끝나야 요청한다. [주문 요청](tools/auto_test_operator.py)은 이 로컬 시험에서만 사용한다. 다른 클라이언트가 보낸 주문은 차단하지 않는다.
+- `--trial`은 같은 회차의 원본 영상 폴더도 사용한다. PNG 해시와 저장한 최종 검사 결과를 확인하고, 좌표와 난반사 비율은 서비스의 `float32` 변환 후 대조한다. 동작 ID, 포켓과 분리 위치, 응답 시간, 안착 오차, B 집계를 확인한다. 다른 규격의 양품은 검사 `OK`와 분리 `NG`가 함께 정상일 수 있다.
+- 정지를 관찰한 검사는 응답 확정 전까지 폐기한다. 저장과 디버그 표시는 확정된 결과를 기다린다. `discarded=true`면 원본과 원인은 보존하고 이전 좌표와 양품 표시를 숨긴다. B의 완료 기록과 현장 상태가 다르면 자동 재개하지 말고 담당자가 이전 요청, 실제 부품과 트레이 위치, 양쪽 슬롯, 완료 수를 대조한다.
+- 두봇과 정밀 도킹은 모의 노드이고 주행은 성공 응답을 모사한다. Jetson을 연결하면 새 버전으로 다시 빌드하고 [고정 트레이 시험](UT01.md#팀-제어기-시험-재현-절차)에서 USB 영상 송수신, 추론 지연, 정지 중 응답·진단 일치부터 확인한다. 이 로컬 자동 시험을 실물에 연결하지 않는다.
+
+### TB3 도킹과 자동 주문 기록 재점검
+
+[팀 도킹 데모](../bearing_logistics/launch/gazebo_dock_demo.launch.py)를 별도로 재현하려면 작업 셀 시뮬레이터를 닫고 로컬 전용 터미널 두 개를 사용한다. 두 터미널에서 위 팀 환경과 Waffle Pi가 설치된 워크스페이스를 불러온다. 아래 `TB3_WS`는 해당 워크스페이스의 루트다. 별도 장치의 모터에 연결하지 않는다.
+
+```bash
+source "$TB3_WS/install/local_setup.bash"
+export TURTLEBOT3_MODEL=waffle_pi ROS_LOCALHOST_ONLY=1 RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+export CYCLONEDDS_URI='<CycloneDDS><Domain Id="any"><General><MaxMessageSize>4096 B</MaxMessageSize><FragmentSize>1200 B</FragmentSize></General></Domain></CycloneDDS>'
+```
+
+첫 터미널에서 팀 데모를 실행한다. 이 설정은 두 도킹 터미널에만 적용한다. 작업 셀과 USB 영상 중계 환경은 그대로 둔다.
+
+```bash
+ros2 launch bearing_logistics gazebo_dock_demo.launch.py gui:=false
+```
+
+두 번째 터미널에서 `/amr/marker_pose`가 갱신되는지 확인한 뒤 도킹을 요청한다. 복귀 명령은 월드를 새로 열고 `HANDOVER_LOAD`를 `HANDOVER_RETURN`으로 변경해 같은 초기 자세에서 시험한다.
+
+```bash
+timeout 5s ros2 topic echo /amr/marker_pose --once &&
+  timeout -s INT 44s ros2 action send_goal /amr/precision_dock \
+    bearing_logistics/action/PrecisionDock '{station_id: HANDOVER_LOAD}' --feedback
+```
+
+- CLI 종료 코드만으로 판단하지 않는다. 최종 액션 상태, `success`, `fail_code`, 도킹 위치·각도와 경과 시간을 [팀 설정](../bearing_interfaces/config/config.yaml)에 대조한다. 같은 위치에서 연달아 요청하면 두 번째 요청은 이미 정렬된 자세에서 시작한다.
+- 12월 18일 기본 설정에서 영상 관찰자는 마커를 검출했지만 팀 검출기의 위치 발행이 없었고 도킹 시간이 초과됐다. 위 임시 설정으로 3초 동안 위치 메시지 88개를 확인했다. 새 월드 3회 중 2회는 7.25mm와 6.09mm로 통과했고 1회는 15.20mm로 실패했다. 마지막 정렬 구간에서 관측값 갱신이 멈췄다. 영상 콜백 수와 마커 시각을 함께 확인한다. 패킷 손실의 단일 원인과 상시 설정은 미확정이다.
+- 자동 주문의 `--trial` 검증은 18개 입력, 각 피킹의 일시정지와 재개 범위, 안착 좌표, 두 차례의 목적지 순서, 상차·반환 도킹 허용치, 마지막 유휴 종료를 대조한다. B의 상차 도킹 오차는 `DOCKED_FOR_LOAD`에, 복귀 도킹 오차는 `BATCH` 행에 있다. 정상 종료에서 발생하는 마지막 유휴 `BATCH_ABORT`의 사유는 `NODE_SHUTDOWN`이다.
+
+### 실패한 반환 기록 읽기
+
+완료되지 않은 기록도 `audit_auto_orders.py "$central_dir"`로 확인한다. 검증기는 실패한 회차를 승인하지 않으며 중앙 이벤트에서 먼저 기록한 주문·이벤트·실패 코드를 표시한다. 12월 18일 연동 첫 회차는 두 번째 트레이의 `FAULT_RETURN_DOCK_ERROR`에서 `DOCK_TOL_EXCEED`가 먼저 기록됐다. 이후 시험을 중단하면서 생긴 `BATCH_ABORT`, `GLOBAL_ESTOP`의 `COM_TIMEOUT`과 구별해야 한다. 완료된 `BATCH`는 한 건이었다.
+
+- 파트 B의 [도킹 제어기](../bearing_logistics/bearing_logistics_py/precision_dock_core.py)는 정렬을 마치고 안정화 확인으로 들어간다. 이 단계에서 평활한 위치·각도 중 하나가 허용치를 넘으면 바로 실패를 반환한다. 첫 회차의 마지막 위치는 6.96mm, 각도는 3.21°였다. 허용치는 10mm, 3°다.
+- 재시험에서는 별도 관찰자가 `/odom`, `/amr/marker_pose`, `/cmd_vel`을 함께 기록했다. 첫 복귀 도킹의 마지막 이동 명령 뒤 0.15~0.95초에 주행거리계 각도 변화폭은 0.012°, 마커 각도 변화폭은 6.73°였다. 같은 구간에 0이 아닌 속도 명령은 없었다. 변화폭은 최대·최소 차이며 최종 각도 오차와 다르다.
+- [마커 검출기](../bearing_logistics/scripts/aruco_dock_detector_node.py)의 영상 시각과 [각도 추정](../bearing_logistics/bearing_logistics_py/aruco_pose_core.py), 정지 직전 속도와 안정화 구간의 원본·평활 각도를 대조한다. 첫 실패의 직접 원인은 미확정이다. 재정렬 여부는 B 담당자와 함께 검토할 항목이다. A는 좌표나 허용값을 보정해 성공으로 바꾸지 않는다.
+- 재시험의 도킹 연결은 실험용 중계로 팀의 두 Gazebo 월드를 분리했다. 위 노트북 자동 시험 명령은 모의 이송을 재현하며, 바로 위 도킹 명령은 Waffle Pi의 독립 동작을 재현한다. 이 두 명령만으로 Jetson과 두 월드의 동시 실행이 재현되지는 않는다.
+- 같은 초기 자세와 허용치로 다시 실행했을 때 도킹 네 건은 모두 성공했다. 두 번째 상차에서 정렬을 한 번 재시도했다. 실물 Jetson을 포함한 두 회차 중 한 회차만 끝까지 성공했다.
+- 도킹 데모 종료 신호 뒤 [정밀 도킹](../bearing_logistics/scripts/precision_dock_node.py)과 [속도 중재](../bearing_logistics/scripts/twist_mux_node.py)에서 종료된 ROS 컨텍스트에 정지 속도를 발행하려 했다. [마커 검출기](../bearing_logistics/scripts/aruco_dock_detector_node.py)에서는 중복 종료가 기록됐다. 세 노드는 종료 코드 1이었다. 정지 명령을 발행하는 시점과 컨텍스트 종료 순서, 중복 종료 방지를 B 담당자에게 검토 요청한다.
