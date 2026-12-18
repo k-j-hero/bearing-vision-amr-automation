@@ -2,12 +2,14 @@
 import argparse
 from contextlib import contextmanager
 import os
+from select import select
 import signal
 import socket
 import struct
 import subprocess
 import sys
 from threading import Thread
+from time import monotonic
 
 import rclpy
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor, SingleThreadedExecutor
@@ -106,6 +108,43 @@ def read_pairs(stream):
         yield deserialize_message(payload, CompressedImage), deserialize_message(meta, CameraInfo)
 
 
+def vision_matched(node, publisher, message_type):
+    """A recorder or a partially discovered graph cannot arm the camera."""
+    readers = node.get_subscriptions_info_by_topic(publisher.topic_name)
+    return (publisher.get_subscription_count() == len(readers)
+            and sum(r.node_name == 'jetson_sim_vision' and r.node_namespace == '/'
+                    and r.topic_type == message_type for r in readers) == 1)
+
+
+def signal_receiver_ready(sock, node, frames, infos):
+    """Wait for both USB reader matches, or EOF if the parent cancels startup."""
+    deadline = monotonic() + timeout('pick_place_action')
+    while rclpy.ok():
+        if monotonic() >= deadline:
+            raise TimeoutError('COM_TIMEOUT: no matching Jetson camera readers')
+        if select([sock], [], [], 0.05)[0]:
+            return False
+        if (vision_matched(node, frames, 'sensor_msgs/msg/CompressedImage')
+                and vision_matched(node, infos, 'sensor_msgs/msg/CameraInfo')):
+            sock.sendall(b'R')
+            return True
+    return False
+
+
+def await_receiver(sender, stopping):
+    """Bound discovery using the same startup budget as the Jetson observer."""
+    deadline = monotonic() + timeout('pick_place_action')
+    while not stopping():
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise TimeoutError('COM_TIMEOUT: Jetson image and CameraInfo subscriptions not ready')
+        if select([sender], [], [], min(remaining, timeout('camera_frame')))[0]:
+            if sender.recv(1) != b'R':
+                raise ConnectionError('USB publisher closed or invalid readiness signal')
+            return not stopping()
+    return False
+
+
 def forward(sock):
     """A separate participant on the USB NIC only. Do not expose Modbus or /so101."""
     os.environ.update(usb_environment('pc'))
@@ -115,6 +154,8 @@ def forward(sock):
     frames = node.create_publisher(CompressedImage, '/camera/color/image_raw/compressed', qos)
     infos = node.create_publisher(CameraInfo, '/camera/color/camera_info', qos)
     try:
+        if not signal_receiver_ready(sock, node, frames, infos):
+            return
         with sock.makefile('rb') as stream:
             for frame, info in read_pairs(stream):
                 if not rclpy.ok():
@@ -175,6 +216,11 @@ def relay(native=False):
     local_only()
     usb_environment('pc')
     with relay_signals() as stopping, usb_publisher() as (process, sender):
+        # Subscribe on loopback only after the USB child is ready. Never queue
+        # pre-warmup frames or block sendall against a waiting child.
+        print('Waiting for Jetson image and CameraInfo subscriptions', flush=True)
+        if not await_receiver(sender, stopping):
+            return
         # Avoid concurrent SIGINT guard triggering while the executor is destroyed.
         rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
         try:

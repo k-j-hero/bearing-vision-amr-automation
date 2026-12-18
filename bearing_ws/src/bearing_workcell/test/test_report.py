@@ -132,3 +132,31 @@ def test_recapture_report_preserves_original_and_checks_both_hashes(tmp_path):
     (tmp_path/'alternate.png').write_bytes((tmp_path/'source.png').read_bytes())
     with pytest.raises(ValueError, match='Alternate source checksum'):
         inspection(record)
+
+
+def test_discarded_recapture_keeps_verified_images_but_hides_rejected_pick(tmp_path):
+    for i, name in enumerate(('source.png', 'alternate.png', '200.jpg')):
+        assert cv2.imwrite(str(tmp_path/name), np.full((10, 10, 3), i, np.uint8))
+    old = dict(camera=dict(stamp_ns=100), result=dict(verdict='OK', pick_x_m=.14),
+               sha256=sha256((tmp_path/'alternate.png').read_bytes()).hexdigest(),
+               candidates=[[0, .95]], confirm_candidates=[[0, .91]])
+    data = dict(source_file='source.png', camera=dict(stamp_ns=200), recapture='confirmed',
+                sha256=sha256((tmp_path/'source.png').read_bytes()).hexdigest(),
+                result=dict(verdict='NONE', fail_code='COM_TIMEOUT', pick_x_m=0.),
+                discarded=True, error='ESTOP during inspection', alternate=old,
+                geometry=old['result'], surface_method='sim_yolo', candidates=[[0, .94]],
+                pick_center_offset_mm=1., frame_wait_ms=12, inference_and_geometry_ms=36)
+    record = tmp_path/'inspection.json'
+    record.write_text(json.dumps(data))
+    sample = inspection(record, tmp_path)
+    assert sample['discarded'] and sample['result'] == data['result'] and sample['advice'] == data['error']
+    assert sample['recapture'] is None and sample['timing'] == [12, 36]
+    assert sample['debug'] is sample['offset'] is sample['method'] is None
+    assert sample['scores'] == sample['confirm'] == []
+    other = sample['alternate']
+    assert other['before'] and other['before'] != sample['before'] and other['stamp'] == 100
+    assert other['result'] is None and other['scores'] == []
+    assert json.loads(record.read_text()) == data
+    (tmp_path/'alternate.png').write_bytes((tmp_path/'source.png').read_bytes())
+    with pytest.raises(ValueError, match='Alternate source checksum'):
+        inspection(record, tmp_path)

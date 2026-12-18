@@ -62,11 +62,10 @@ flowchart TD
 ## 재현 순서
 
 1. [연결과 종료 방법](HIL_RETEST.md#같은-시험을-실행하는-순서)에 따라 전용 SSH 소켓을 준비한다. 노트북의 각 터미널에서 저장소 루트로 이동해 `source .vscode/part-a.bash`, `export ROS_LOCALHOST_ONLY=1`을 실행한다. 빌드한 네 패키지와 전용 USB 네트워크를 사용한다. 실물 모터와 다른 제어기를 연결하지 않는다.
-2. 노트북에서 아래 두 명령을 별도 터미널로 실행한다. 매회 비어 있는 새 월드, 새 영상 수신기와 검사 서비스로 시작한다.
+2. 노트북에서 아래 월드를 시작한다. 매회 비어 있는 새 월드, 새 영상 수신기와 검사 서비스로 시작한다.
 
 ```bash
 ros2 launch bearing_workcell bench.launch.py gui:=false hil:=true tray:=reference native_inspection:=true route_fixture:=true route_feed:=true
-python -m bearing_workcell.hil --native
 ```
 
 3. Jetson의 `~/part-a-20261212`에서 `source jetson.bash`를 실행한다. 노트북의 `bearing_ws/src/bearing_workcell`에서 파이썬 패키지와 `tools/optical_line_camera.py`를 복사한 전용 시험 폴더를 `sim`에 둔다. 이번에는 `sim="$PWD/logs/dev/line-kFF8g7OJ/sim2"`였다. [실행 소스 해시](../../../logs/dev/line-kFF8g7OJ/source2.sha256)를 확인한다. 비전 서비스에만 시험 사본을 사용한다. 기본 설치본, 드라이버와 수신 버퍼는 유지한다.
@@ -80,7 +79,7 @@ PYTHONPATH="$sim:$PYTHONPATH" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
 
 예열에만 쓰는 이전 시뮬레이션 이미지가 없는 보드에서는 두 예열 인자를 함께 생략하고 첫 요청의 시간을 별도 기록한다.
 
-4. `SIM ONLY /cell/inspect ready`와 노트북의 `HIL camera relay active`를 확인한다. 전용 SSH 소켓이 있는 노트북 터미널에서 아래 공정 명령을 실행한다. 지속 흐림 시험은 앞 회차를 종료한 뒤 2~4단계에서 `transient`를 `persistent`로, `verify_team_hil.py`를 `verify_optical_hold.py`로 바꾼다.
+4. 보드에서 `SIM ONLY /cell/inspect ready`를 확인하고 별도 노트북 터미널에서 `python -m bearing_workcell.hil --native`를 실행한다. `HIL camera relay active`가 표시될 때까지 기다린다. 전용 SSH 소켓이 있는 노트북 터미널에서 아래 공정 명령을 실행한다. 지속 흐림 시험은 앞 회차를 종료한 뒤 2~4단계에서 `transient`를 `persistent`로, `verify_team_hil.py`를 `verify_optical_hold.py`로 바꾼다.
 
 ```bash
 tools=bearing_ws/src/bearing_workcell/tools

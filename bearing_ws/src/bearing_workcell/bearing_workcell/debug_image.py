@@ -91,6 +91,10 @@ def make_debug_image(pair, trace) -> CompressedImage:
     image = cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
     if image is None or image.shape[:2] != (info.height, info.width):
         raise ValueError('Missing debug frame or CameraInfo size mismatch')
+    if trace.get('discarded') is True:
+        # The captured geometry belongs to the rejected inference, not the final response.
+        trace = dict(result=trace['result'], model_sha256=trace.get('model_sha256', ''),
+                     hold_reason=f"DISCARDED  {trace.get('error', '')}")
     marker, measured = draw_geometry(image, info, trace.get('geometry') or {})
     draw_panel(image, trace, marker, measured)
     ok, output = cv2.imencode('.jpg', image, [cv2.IMWRITE_JPEG_QUALITY, 90])

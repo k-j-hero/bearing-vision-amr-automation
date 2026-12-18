@@ -15,10 +15,11 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import CompressedImage
+from std_msgs.msg import Bool
 from bearing_interfaces.srv import InspectPart
 
 from .camera import Camera
-from .evidence import Evidence, metadata
+from .evidence import Evidence, InspectionTrace, metadata
 from .hil import require_simulation, spinning, usb_environment
 from .inspection import (INSPECT_TARGET_MS, Inspection, SimulationModel, confirm_weak_surface, estimate,
                          inspect, optical_retry, recapture_block)
@@ -153,13 +154,16 @@ class DebugImages:
             self.log.warning('Skipped debug image: renderer busy')
             return
         try:
-            self.pool.submit(self.publish, pair, trace.copy())
+            record = trace if isinstance(trace, InspectionTrace) else trace.copy()
+            self.pool.submit(self.publish, pair, record)
         except RuntimeError as exc:
             self.slots.release()
             self.log.warning(f'Skipped debug image: {exc}')
 
     def publish(self, pair, trace):
         try:
+            if isinstance(trace, InspectionTrace):
+                trace = trace.snapshot()
             self.publisher.publish(self.render(pair, trace))
         except Exception as exc:
             self.log.warning(f'Skipped debug image: {exc}')
@@ -170,42 +174,87 @@ class DebugImages:
         self.pool.shutdown(wait=True)
 
 
-def serve(node, camera, worker, writer, checksum, *, debug_image=False):
-    debug = DebugImages(node) if debug_image else None
+def register_inspection(node, camera, worker, writer, checksum, *, debug=None, source_check=None):
+    """Invalidate any in-flight inference that overlaps an observed master stop."""
+    validate_source = check_source if source_check is None else source_check
+    lock = Lock()
+    stopped = False
+    stop_epoch = 0
+
+    def on_stop(message):
+        nonlocal stopped, stop_epoch
+        with lock:
+            stopped = message.data
+            if stopped:
+                # CLEAR_ESTOP permits new requests only, even after a short pulse.
+                stop_epoch += 1
+
     def on_request(request, response):
-        start = monotonic()
+        with lock:
+            start = monotonic()
+            blocked, epoch = stopped, stop_epoch
         pair = None
-        trace = dict(received_ns=time_ns(), mode='sim', model_sha256=checksum, trigger=request.trigger)
+        trace = InspectionTrace(received_ns=time_ns(), mode='sim', model_sha256=checksum, trigger=request.trigger)
         result = Inspection()
-        if request.trigger:
+        if request.trigger and not blocked:
             try:
-                check_source(node)
+                validate_source(node)
                 result, pair, details = worker.run(camera, start)
                 trace.update(details)
             except Exception as exc:
-                trace['error'] = str(exc)
+                trace['error'] = str(exc) or type(exc).__name__
                 result = Inspection(fail_code='COM_TIMEOUT')
-            if 'error' in trace:
-                node.get_logger().error(f"Inspection unavailable: {trace['error']}")
-        elapsed = monotonic()-start
-        if elapsed > timeout('inspect_service'):
-            result = Inspection(fail_code='COM_TIMEOUT')
-        result.step_ms = round(elapsed*1000)
-        for key, value in asdict(result).items():
-            setattr(response, key, value)
-        trace.update(result=asdict(result))
-        if debug and pair is not None:
-            debug.submit(pair, trace)
-        if writer:
-            if 'marker_focus' in trace:
-                # Local diagnostics only. Applies to both exposures, if present.
-                trace['focus_version'] = 1
-            writer.submit(trace, pair, trace.pop('roi', None))
-        node.get_logger().info(f'simulated {result}')
-        return response
+        if 'marker_focus' in trace:
+            trace['focus_version'] = 1
+        roi = trace.pop('roi', None)
+        # A failed observer must not suppress the others or the final stop check.
+        def observe_once(action):
+            try:
+                action()
+            except Exception as exc:
+                trace.setdefault('diagnostic_error', str(exc) or type(exc).__name__)
 
+        if 'error' in trace:
+            observe_once(lambda: node.get_logger().error(f"Inspection unavailable: {trace['error']}"))
+        if debug and pair is not None:
+            observe_once(lambda: debug.submit(pair, trace))
+        if writer:
+            observe_once(lambda: writer.submit(trace, pair, roi))
+        observe_once(lambda: node.get_logger().info(f"Simulated inspection request {trace['received_ns']} processed"))
+
+        # No callbacks, logging or GPU work between this decision and return.
+        with lock:
+            elapsed = monotonic()-start
+            if request.trigger and (blocked or epoch != stop_epoch):
+                trace['error'] = 'ESTOP active at request' if blocked else 'ESTOP during inspection'
+                trace['discarded'] = True
+                result = Inspection(fail_code='COM_TIMEOUT')
+            elif request.trigger and elapsed > timeout('inspect_service'):
+                trace.setdefault('error', 'COM_TIMEOUT: inspection deadline exceeded')
+                trace['discarded'] = True
+                result = Inspection(fail_code='COM_TIMEOUT')
+            elif pair is not None and result.fail_code == 'COM_TIMEOUT':
+                # A failed classifier can leave a valid-looking geometric pick in the trace.
+                trace['discarded'] = True
+            result.step_ms = round(elapsed*1000)
+            for key, value in asdict(result).items():
+                setattr(response, key, value)
+            # Store the same field values handed to the ROS service.
+            trace['result'] = {k: getattr(response, k) for k in response.get_fields_and_field_types()}
+            trace.ready.set()
+            return response
+
+    node.create_subscription(Bool, '/cell/emergency_stop', on_stop,
+                             QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE,
+                                        durability=DurabilityPolicy.TRANSIENT_LOCAL))
     node.create_service(InspectPart, '/cell/inspect', on_request,
                         callback_group=ReentrantCallbackGroup())
+    return on_request, on_stop
+
+
+def serve(node, camera, worker, writer, checksum, *, debug_image=False):
+    debug = DebugImages(node) if debug_image else None
+    register_inspection(node, camera, worker, writer, checksum, debug=debug)
     executor = MultiThreadedExecutor(num_threads=3)
     executor.add_node(node)
     try:
@@ -271,7 +320,6 @@ def main(argv=None, *, camera_factory=Camera):
             raise ValueError('Synthetic checkpoint checksum mismatch')
     rclpy.init()
     node = rclpy.create_node('jetson_sim_vision')
-    camera = camera_factory(node, compressed=True, native_png=args.native)
     try:
         if args.serve_sim:
             writer = Evidence(folder.parent, node.get_logger().error) if args.record else None
@@ -280,11 +328,15 @@ def main(argv=None, *, camera_factory=Camera):
                     print('Evidence:', writer.root, flush=True)
                 with ThreadPoolExecutor(max_workers=1, thread_name_prefix='part_a_vision') as pool:
                     worker = InspectionWorker(pool, path, args.warmup_roi, args.warmup_sha256)
+                    # The relay uses these subscriptions as its start gate. Do not
+                    # fill the sensor queues while the model is still warming up.
+                    camera = camera_factory(node, compressed=True, native_png=args.native)
                     serve(node, camera, worker, writer, manifest[path.name], debug_image=args.debug_image)
             finally:
                 if writer:
                     writer.close()
         else:
+            camera = camera_factory(node, compressed=True, native_png=args.native)
             observe(node, camera, args.frames, args.replay_wall_time, args.device_offset_ms)
     except KeyboardInterrupt:
         pass
