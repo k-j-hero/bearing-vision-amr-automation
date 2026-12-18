@@ -8,6 +8,7 @@ from bearing_logistics_py.dobot_adapter import (
     DobotHandoverController,
     GazeboTrajectoryDobotTransport,
     MockDobotTransport,
+    PyDobotPlusTransport,
     calc_dobot_fk_mm,
     calc_dobot_ik_rad,
 )
@@ -115,9 +116,39 @@ def test_gazebo_trajectory_transport_executes_load_and_cancels_on_estop() -> Non
     res = ctrl.execute_handover("LOAD_TO_AMR", "SLOT_A")
     assert res.success is True
     assert grip_events == [True, False]
-    # 1 home + 6 PTP moves + 2 grip commands = 9 trajectory points
+    # 1 home + 6 PTP moves + 2 suction commands = 9 trajectory points (4-DOF)
     assert len(dispatched) == 9
+    assert all(len(pos) == 4 for pos, _ in dispatched)
 
     ctrl.set_estop(True)
     assert cancelled[0] >= 1
+
+
+def test_real_transport_routes_suction_and_gripper_commands() -> None:
+    calls = []
+
+    class _FakeDev:
+        def suck(self, enable: bool, wait: bool = True) -> int:
+            calls.append(("suck", enable, wait))
+            return 1
+
+        def grip(self, enable: bool, wait: bool = True) -> int:
+            calls.append(("grip", enable, wait))
+            return 2
+
+    t_suc = PyDobotPlusTransport(end_effector="suction")
+    t_suc._device = _FakeDev()
+    assert t_suc.enqueue_grip(True) == 1
+    assert t_suc.enqueue_grip(False) == 1
+
+    t_grp = PyDobotPlusTransport(end_effector="gripper")
+    t_grp._device = _FakeDev()
+    assert t_grp.enqueue_grip(True) == 2
+
+    assert calls == [
+        ("suck", True, False),
+        ("suck", False, False),
+        ("grip", True, False),
+    ]
+
 

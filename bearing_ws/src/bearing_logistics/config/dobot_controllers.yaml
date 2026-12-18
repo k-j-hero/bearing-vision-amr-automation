@@ -15,8 +15,6 @@
       - dobot_joint_2
       - dobot_joint_3
       - dobot_joint_4
-      - dobot_gripper_l
-      - dobot_gripper_r
     command_interfaces:
       - position
     state_interfaces:

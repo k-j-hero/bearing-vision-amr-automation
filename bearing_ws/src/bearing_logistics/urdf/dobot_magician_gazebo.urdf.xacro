@@ -143,19 +143,26 @@
 
   <!-- Joint 4: Wrist Leveling Pitch (j2+j3+j4 = pi/2 => local +Z points radial +X, local +X points world -Z) -->
   <link name="dobot_wrist_link">
+    <!-- Horizontal tool arm (+0.060m radial) -->
     <visual>
       <origin xyz="0 0 0.030" rpy="0 0 0"/>
       <geometry><box size="0.022 0.024 0.060"/></geometry>
       <material name="dobot_dark"><color rgba="0.18 0.20 0.24 1.0"/></material>
     </visual>
+    <!-- Vacuum Suction Cup Assembly at tool_reach=+0.060m (local Z), dropping +0.055m (local X -> world -Z) -->
     <visual>
-      <origin xyz="0.015 0 0.060" rpy="0 0 0"/>
-      <geometry><box size="0.030 0.044 0.014"/></geometry>
-      <material name="dobot_dark"><color rgba="0.18 0.20 0.24 1.0"/></material>
+      <origin xyz="0.022 0 0.060" rpy="0 1.5707963 0"/>
+      <geometry><cylinder radius="0.006" length="0.044"/></geometry>
+      <material name="suction_stem"><color rgba="0.65 0.68 0.72 1.0"/></material>
+    </visual>
+    <visual>
+      <origin xyz="0.049 0 0.060" rpy="0 1.5707963 0"/>
+      <geometry><cylinder radius="0.014" length="0.012"/></geometry>
+      <material name="suction_cup_blue"><color rgba="0.10 0.55 0.90 1.0"/></material>
     </visual>
     <inertial>
-      <origin xyz="0.01 0 0.04" rpy="0 0 0"/>
-      <mass value="0.18"/>
+      <origin xyz="0.015 0 0.045" rpy="0 0 0"/>
+      <mass value="0.20"/>
       <inertia ixx="0.0003" ixy="0" ixz="0" iyy="0.0003" iyz="0" izz="0.0002"/>
     </inertial>
   </link>
@@ -166,49 +173,6 @@
     <axis xyz="0 1 0"/>
     <limit lower="-2.6" upper="2.6" effort="30.0" velocity="2.5"/>
     <dynamics damping="0.4" friction="0.05"/>
-  </joint>
-
-  <!-- Symmetric Gripper Fingers at tool_reach=+0.060m (local Z), tool_drop=+0.055m (local X -> world -Z) -->
-  <link name="dobot_gripper_l_link">
-    <visual>
-      <origin xyz="0.042 0.006 0.060" rpy="0 0 0"/>
-      <geometry><box size="0.026 0.006 0.012"/></geometry>
-      <material name="grip_orange"><color rgba="0.90 0.45 0.05 1.0"/></material>
-    </visual>
-    <inertial>
-      <origin xyz="0.042 0.006 0.060" rpy="0 0 0"/>
-      <mass value="0.04"/>
-      <inertia ixx="0.0001" ixy="0" ixz="0" iyy="0.0001" iyz="0" izz="0.0001"/>
-    </inertial>
-  </link>
-  <joint name="dobot_gripper_l" type="prismatic">
-    <parent link="dobot_wrist_link"/>
-    <child link="dobot_gripper_l_link"/>
-    <origin xyz="0 0 0" rpy="0 0 0"/>
-    <axis xyz="0 1 0"/>
-    <limit lower="0.0" upper="0.020" effort="20.0" velocity="0.2"/>
-    <dynamics damping="0.3" friction="0.05"/>
-  </joint>
-
-  <link name="dobot_gripper_r_link">
-    <visual>
-      <origin xyz="0.042 -0.006 0.060" rpy="0 0 0"/>
-      <geometry><box size="0.026 0.006 0.012"/></geometry>
-      <material name="grip_orange"><color rgba="0.90 0.45 0.05 1.0"/></material>
-    </visual>
-    <inertial>
-      <origin xyz="0.042 -0.006 0.060" rpy="0 0 0"/>
-      <mass value="0.04"/>
-      <inertia ixx="0.0001" ixy="0" ixz="0" iyy="0.0001" iyz="0" izz="0.0001"/>
-    </inertial>
-  </link>
-  <joint name="dobot_gripper_r" type="prismatic">
-    <parent link="dobot_wrist_link"/>
-    <child link="dobot_gripper_r_link"/>
-    <origin xyz="0 0 0" rpy="0 0 0"/>
-    <axis xyz="0 1 0"/>
-    <limit lower="-0.020" upper="0.0" effort="20.0" velocity="0.2"/>
-    <dynamics damping="0.3" friction="0.05"/>
   </joint>
 
   <!-- ros2_control for Gazebo Classic 11 -->
@@ -234,16 +198,6 @@
     <joint name="dobot_joint_4">
       <command_interface name="position"/>
       <state_interface name="position"><param name="initial_value">-0.52920367</param></state_interface>
-      <state_interface name="velocity"/>
-    </joint>
-    <joint name="dobot_gripper_l">
-      <command_interface name="position"/>
-      <state_interface name="position"><param name="initial_value">0.012</param></state_interface>
-      <state_interface name="velocity"/>
-    </joint>
-    <joint name="dobot_gripper_r">
-      <command_interface name="position"/>
-      <state_interface name="position"><param name="initial_value">-0.012</param></state_interface>
       <state_interface name="velocity"/>
     </joint>
   </ros2_control>

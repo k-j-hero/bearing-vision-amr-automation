@@ -42,8 +42,6 @@ _DOBOT_JOINT_NAMES = (
     "dobot_joint_2",
     "dobot_joint_3",
     "dobot_joint_4",
-    "dobot_gripper_l",
-    "dobot_gripper_r",
 )
 
 
@@ -59,6 +57,7 @@ class _Ros2GazeboTrajBridge:
             callback_group=cb_group,
         )
         self._grip_pub = node.create_publisher(Bool, "/dobot/grip_closed", 10)
+        self._suction_pub = node.create_publisher(Bool, "/dobot/suction_active", 10)
         self._goal_lock = threading.Lock()
         self._active_handle = None
 
@@ -119,6 +118,7 @@ class _Ros2GazeboTrajBridge:
         msg = Bool()
         msg.data = bool(closed)
         self._grip_pub.publish(msg)
+        self._suction_pub.publish(msg)
 
 
 class DobotHandoverNode(Node):
@@ -129,6 +129,7 @@ class DobotHandoverNode(Node):
         self.declare_parameter("config_path", "")
         self.declare_parameter("mode", "")
         self.declare_parameter("sim_backend", "auto")
+        self.declare_parameter("end_effector", "")
 
         cfg_path = self.get_parameter("config_path").get_parameter_value().string_value
         cfg = load_config(cfg_path or None)
@@ -137,8 +138,10 @@ class DobotHandoverNode(Node):
         sim_backend = (
             self.get_parameter("sim_backend").get_parameter_value().string_value or "auto"
         ).strip().lower()
-
         limits = cfg.get("safety_limits", {})
+        ee_override = self.get_parameter("end_effector").get_parameter_value().string_value
+        end_effector = (ee_override or str(limits.get("dobot_end_effector", "suction"))).strip().lower()
+
         tmo = cfg.get("timeouts_ms", {})
         ports = cfg.get("hardware_ports", {})
 
@@ -174,6 +177,7 @@ class DobotHandoverNode(Node):
             vel_scale=float(limits.get("dobot_max_vel_scale", 0.3)),
             acc_scale=float(limits.get("dobot_max_acc_scale", 0.3)),
             handover_timeout_s=float(tmo.get("handover_action", 20000)) / 1000.0,
+            end_effector=end_effector,
             transport=transport,
         )
         if skip_init_home:
@@ -207,7 +211,7 @@ class DobotHandoverNode(Node):
             cancel_callback=self._cancel_callback,
             callback_group=self._cb_group,
         )
-        self.get_logger().info(f"dobot_handover ready (mode={mode})")
+        self.get_logger().info(f"dobot_handover ready (mode={mode}, end_effector={end_effector})")
 
     def _on_estop(self, msg: Bool) -> None:
         active = bool(msg.data)

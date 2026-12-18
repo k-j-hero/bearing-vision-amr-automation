@@ -455,3 +455,10 @@
   1. **무단 추측 금지 (물리 안전 불변식)**: E-Stop 순간 트레이가 Dobot 그리퍼에 걸려 있거나(`HANDOVER_LOCKED`/`RETURNING_LOCKED`) TB3 위에 치워진 채일 수 있으므로, `ESTOP`/`START`만으로는 슬롯 상태를 변경하지 않는다(`check_batch_recovery.py` 회귀 계약 유지).
   2. **이중 적재 방지 인터록**: [slot_mutex.py](../../bearing_ws/src/bearing_logistics/bearing_logistics_py/slot_mutex.py)의 `claim_full_slot_for_handover()`가 어느 슬롯이든 `IN_TRANSIT_SLOT_STATES`(`HANDOVER_LOCKED`/`ON_AMR`/`RETURNING_LOCKED`)이면 `None`을 반환해, 작업자 정리 전까지 다른 `FULL_WAIT` 슬롯이 TB3에 중복 상차되지 않게 차단한다. (SO-101의 빈 슬롯 적재는 정상 진행 후 `WAIT_AVAILABLE_SLOT` 대기)
   3. **상황별 2-트랙 복구**: 공중 정지(`HANDOVER_LOCKED`/`RETURNING_LOCKED`)는 안전상 `RESET_SLOT`만 허용하고, 주행 중 정지(`ON_AMR`)는 현장 여건에 따라 `RESET_SLOT`(사람이 직접 치운 경우) 또는 `RESUME_RETURN`(TB3가 멀쩡해 복귀 도킹 후 `RETURN_TO_SLOT`까지 마저 완료하는 경우)을 MES UI 복구 배너·슬롯 카드에서 선택하도록 구현했다.
+
+## DEC-048 · Dobot Magician 엔드이펙터 진공 흡착컵(`suction`) 기본 전환
+
+- **일자와 범위** · 2026-12-18, 강주호, `bearing_logistics/` (`dobot_adapter.py`, `dobot_handover_node.py`, `dobot_magician_gazebo.urdf.xacro`, `dobot_controllers.yaml`).
+- **배경** · 초기 `DEC-005`/`docs/08` 문서는 Dobot 공압 그리퍼+T-핸들 파지를 가정했으나, 실제 트레이 이송 운용 방식을 진공 흡착컵(`suction`)으로 확정했다.
+- **고려한 대안** · (A) 기존 `grip()` 하드코딩 유지, (B) `end_effector` 파라미터(`suction` 기본 / `gripper` 선택 가능)로 실물 `.suck(..., wait=False)` 및 Gazebo 4축+흡착컵 URDF로 전환.
+- **선택 근거** · (B)를 채택해 실물 흡착컵 제어(`pydobotplus.suck(..., wait=False)`)와 Gazebo 4축(`dobot_joint_1..4`) 흡착컵 시각 모델을 기본으로 맞추면서도, 필요 시 `end_effector:=gripper`로 즉시 되돌릴 수 있는 호환성을 보존했다.

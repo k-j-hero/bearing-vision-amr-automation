@@ -211,8 +211,7 @@ class GazeboTrajectoryDobotTransport:
             target_idx = self._queued_idx
             self._current_joints = joints
             self._grip_closed = grip_closed
-            grip_m = DOBOT_GRIP_CLOSED_M if grip_closed else DOBOT_GRIP_OPEN_M
-            full_cmd = [joints[0], joints[1], joints[2], joints[3], grip_m, -grip_m]
+            full_cmd = [joints[0], joints[1], joints[2], joints[3]]
 
         def _on_done(ok: bool) -> None:
             if ok:
@@ -251,7 +250,10 @@ class GazeboTrajectoryDobotTransport:
 class PyDobotPlusTransport:
     """Real ARM64 USB serial transport using pydobotplus/pyserial (wait=False)."""
 
-    def __init__(self) -> None:
+    def __init__(self, end_effector: str = "suction") -> None:
+        if end_effector not in ("suction", "gripper"):
+            raise ValueError(f"Unsupported end_effector '{end_effector}' (expected 'suction' or 'gripper')")
+        self.end_effector = end_effector
         self._device = None
 
     def connect(self, port: str, vel_scale: float, acc_scale: float) -> None:
@@ -287,6 +289,10 @@ class PyDobotPlusTransport:
     def enqueue_grip(self, closed: bool) -> int:
         if self._device is None:
             raise RuntimeError("Dobot not connected")
+        if self.end_effector == "suction":
+            if hasattr(self._device, "suck"):
+                return int(self._device.suck(closed, wait=False))
+            return int(self._device.set_end_effector_suction_cup(True, closed, queue=True))
         return int(self._device.grip(closed, wait=False))
 
     def get_current_queued_index(self) -> int:
@@ -321,6 +327,7 @@ class DobotHandoverController:
         acc_scale: float = 0.3,
         poll_interval_s: float = 0.03,
         handover_timeout_s: float = 20.0,
+        end_effector: str = "suction",
         slot_coords_mm: Optional[Dict[str, Tuple[float, float, float]]] = None,
         tb3_dock_coords_mm: Tuple[float, float, float] = (-30.0, 245.0, 230.0),
         transport: Optional[DobotTransport] = None,
@@ -329,7 +336,10 @@ class DobotHandoverController:
     ) -> None:
         if mode not in ("mock", "sim", "real"):
             raise ValueError(f"Invalid mode '{mode}'")
+        if end_effector not in ("suction", "gripper"):
+            raise ValueError(f"Invalid end_effector '{end_effector}'")
         self.mode = mode
+        self.end_effector = end_effector
         self.port = port
         self.vel_scale = max(0.05, min(1.0, float(vel_scale)))
         self.acc_scale = max(0.05, min(1.0, float(acc_scale)))
@@ -348,7 +358,7 @@ class DobotHandoverController:
         if transport is not None:
             self._transport = transport
         elif mode == "real":
-            self._transport = PyDobotPlusTransport()
+            self._transport = PyDobotPlusTransport(end_effector=end_effector)
         else:
             self._transport = MockDobotTransport()
 
