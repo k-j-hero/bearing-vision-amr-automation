@@ -69,3 +69,31 @@ def test_corridor_mutex_skips_ng_zone_and_releases_on_exception() -> None:
             assert corridor.locked_by == "SO101"
             raise RuntimeError("simulated grasp failure")
     assert corridor.locked_by is None
+
+
+def test_double_load_interlock_and_operator_slot_reset() -> None:
+    mgr = SlotManager(tray_capacity=1)
+
+    # Fill SLOT_A and load onto AMR
+    assert mgr.acquire_loading_target() == ("SLOT_A", 0)
+    assert mgr.complete_pocket_load("SLOT_A") == (1, True)
+    assert mgr.claim_full_slot_for_handover() == "SLOT_A"
+    mgr.mark_loaded_on_amr("SLOT_A")
+    assert mgr.in_transit_slots() == {"SLOT_A": SlotState.ON_AMR}
+    assert mgr.find_on_amr_slot() == "SLOT_A"
+
+    # Fill SLOT_B -> FULL_WAIT, but claim must be blocked while SLOT_A is ON_AMR!
+    assert mgr.acquire_loading_target() == ("SLOT_B", 0)
+    assert mgr.complete_pocket_load("SLOT_B") == (1, True)
+    assert mgr.claim_full_slot_for_handover() is None
+
+    # Operator manual reset clears SLOT_A back to READY_EMPTY and unblocks SLOT_B handover
+    prev = mgr.operator_reset_slot("SLOT_A")
+    assert prev == SlotState.ON_AMR
+    assert mgr.get_slot_state("SLOT_A") == SlotState.READY_EMPTY
+    assert mgr.in_transit_slots() == {}
+    assert mgr.claim_full_slot_for_handover() == "SLOT_B"
+
+    # While SLOT_B is HANDOVER_LOCKED, find_on_amr_slot returns None
+    assert mgr.find_on_amr_slot() is None
+

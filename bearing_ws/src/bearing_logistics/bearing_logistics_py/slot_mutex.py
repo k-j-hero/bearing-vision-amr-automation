@@ -24,6 +24,9 @@ class SlotState(str, Enum):
 SLOT_STATES = tuple(s.value for s in SlotState)
 SLOT_NAMES = ("SLOT_A", "SLOT_B")
 CORRIDOR_SLOTS = frozenset(SLOT_NAMES)
+IN_TRANSIT_SLOT_STATES = frozenset(
+    {SlotState.HANDOVER_LOCKED, SlotState.ON_AMR, SlotState.RETURNING_LOCKED}
+)
 
 ALLOWED_SLOT_TRANSITIONS: Dict[SlotState, frozenset[SlotState]] = {
     SlotState.READY_EMPTY: frozenset({SlotState.LOADING}),
@@ -156,14 +159,52 @@ class SlotManager:
             return slot.count, became_full
 
     def claim_full_slot_for_handover(self) -> Optional[str]:
-        """Claim a FULL_WAIT slot for Dobot LOAD_TO_AMR (FULL_WAIT -> HANDOVER_LOCKED)."""
+        """Claim a FULL_WAIT slot for Dobot LOAD_TO_AMR only if no tray is currently in transit."""
         with self._lock:
+            if any(self._slots[n].state in IN_TRANSIT_SLOT_STATES for n in SLOT_NAMES):
+                return None
             for name in SLOT_NAMES:
                 slot = self._slots[name]
                 if slot.state == SlotState.FULL_WAIT:
                     slot.transition(SlotState.HANDOVER_LOCKED)
                     return name
             return None
+
+    def in_transit_slots(self) -> Dict[str, SlotState]:
+        """Return slots whose trays are currently engaged with Dobot or TB3 AMR."""
+        with self._lock:
+            return {
+                name: self._slots[name].state
+                for name in SLOT_NAMES
+                if self._slots[name].state in IN_TRANSIT_SLOT_STATES
+            }
+
+    def find_on_amr_slot(self, slot_name: Optional[str] = None) -> Optional[str]:
+        """Find an ON_AMR slot eligible for TB3 return resume (blocked if Dobot is mid-handover)."""
+        with self._lock:
+            if any(
+                self._slots[n].state in (SlotState.HANDOVER_LOCKED, SlotState.RETURNING_LOCKED)
+                for n in SLOT_NAMES
+            ):
+                return None
+            if slot_name:
+                slot = self._get_slot(slot_name)
+                return slot_name if slot.state == SlotState.ON_AMR else None
+            for name in SLOT_NAMES:
+                if self._slots[name].state == SlotState.ON_AMR:
+                    return name
+            return None
+
+    def operator_reset_slot(self, slot_name: str) -> SlotState:
+        """Explicit operator manual recovery: force a cleared tray slot back to READY_EMPTY (count=0)."""
+        with self._lock:
+            slot = self._get_slot(slot_name)
+            prev_state = slot.state
+            slot.state = SlotState.READY_EMPTY
+            slot.count = 0
+            if self._active_loading_slot == slot_name:
+                self._active_loading_slot = None
+            return prev_state
 
     def mark_loaded_on_amr(self, slot_name: str) -> None:
         """Transition HANDOVER_LOCKED -> ON_AMR after Dobot finishes LOAD_TO_AMR."""
