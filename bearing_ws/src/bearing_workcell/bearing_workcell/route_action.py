@@ -41,10 +41,14 @@ def destination(goal):
     return origin + [dx, dy, T['floor_m'] + part_height(goal.part_type)/2]
 
 
+def part_radius(spec):
+    return BENCH['bearings']['608ZZ' if spec == 'DUMMY_608' else spec][1]/2
+
+
 def check_reject(centre, spec, *, releasing=False):
     """Check the whole footprint and vertical support in table coordinates."""
     zone = OFFSETS['ng_zone']
-    radius = BENCH['bearings']['608ZZ' if spec == 'DUMMY_608' else spec][1]/2
+    radius = part_radius(spec)
     height = zone[2] + NG_PLATE_HEIGHT_M + part_height(spec)/2
     if releasing:
         height += BENCH['handoff']['drop_clearance_m']
@@ -292,6 +296,7 @@ class RouteTrial(Trial):
         dst = destination(goal)
         pieces = self.call(GetModelList, GetModelList.Request()).model_names
         candidates = []
+        other_specs = []
         in_tray = goal.target_slot != 'NG_ZONE'
         rejects = {}
         for body in pieces:
@@ -300,7 +305,8 @@ class RouteTrial(Trial):
                 if body.startswith('ut_'):
                     raise PickFailure('JIG_GRASP_FAIL', 'Unexpected test part in workspace')
                 continue
-            centre = self.pos(body) - [0, 0, TABLE]
+            world = self.pos(body)
+            centre = world - [0, 0, TABLE]
             if not np.isfinite(centre).all():
                 raise PickFailure('JIG_GRASP_FAIL', 'Invalid part position')
             if np.linalg.norm(centre-src) <= BENCH['pick_tolerance_m']:
@@ -315,10 +321,24 @@ class RouteTrial(Trial):
             elif (np.linalg.norm(centre[:2]-dst[:2]) <=
                   BENCH['bearings']['608ZZ'][1] + BENCH['handoff']['part_tolerance_m']):
                 raise PickFailure('JIG_GRASP_FAIL', 'Destination occupied')
+            elif match[1] != goal.part_type:
+                other_specs.append((body, match[1], world))
         if len(candidates) != 1 or candidates[0][1] != goal.part_type:
             raise PickFailure('JIG_GRASP_FAIL', 'Expected one matching part at the stop')
         if in_tray:
-            self.verify_grid(goal.target_slot)
+            # The master selects the slot. Check only its current footprint so
+            # a cleared tray can accept a different type on the very next goal.
+            origin, rotation = self.verify_grid(goal.target_slot)
+            for body, spec, world in other_specs:
+                x, y, _ = rotation.T @ (world - origin)
+                # Check the disk against the tray rectangle, including an
+                # overhanging part whose centre has crossed an edge or corner.
+                dx = max(0., abs(x) - T['width_m']/2)
+                dy = max(0., abs(y) - T['depth_m']/2)
+                if np.hypot(dx, dy) <= part_radius(spec) + np.finfo(float).eps:
+                    raise PickFailure('JIG_GRASP_FAIL',
+                                      f'{goal.target_slot} contains {spec} ({body}), '
+                                      f'cannot mix with requested {goal.part_type}')
             pocket = dst - OFFSETS[goal.target_slot.lower()+'_origin']
         else:
             dst = reject_target(dst, rejects.values())

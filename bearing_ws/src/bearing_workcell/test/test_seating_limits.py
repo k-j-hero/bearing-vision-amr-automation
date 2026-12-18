@@ -8,7 +8,7 @@ from gazebo_msgs.srv import GetEntityState, GetModelList
 
 from bearing_workcell.pick_action import PickFailure
 from bearing_workcell.route_action import RouteTrial, destination, part_height
-from bearing_workcell.settings import OFFSETS
+from bearing_workcell.settings import BENCH, OFFSETS
 from bearing_workcell.trial import TABLE
 
 
@@ -68,6 +68,74 @@ def test_overlapping_edge_of_displaced_part_blocks_motion():
     with pytest.raises(PickFailure, match='occupied'):
         trial.place_goal(goal, Mock())
     trial.move_part.assert_not_called()
+
+
+def add_resident(trial, src, target, part, slot):
+    resident = PickPlace.Goal(part_type=part, verdict='OK', target_slot=slot, pocket_idx=0,
+                              pick_mode='DETERMINISTIC')
+    listing = trial.call(GetModelList, GetModelList.Request())
+    listing.model_names.append('ut_'+part+'_1')
+    trial.pos.side_effect = [src, destination(resident) + [0, 0, TABLE], target]
+    return listing
+
+
+@pytest.mark.parametrize('slot', ['SLOT_A', 'SLOT_B'])
+@pytest.mark.parametrize('resident,requested', [('608ZZ', '607ZZ'), ('606ZZ', '608ZZ'),
+                                                ('DUMMY_608', '608ZZ')])
+def test_mixed_tray_blocked_before_motion_until_cleared(slot, resident, requested):
+    trial, goal, _, src, target = fixture(requested, slot)
+    listing = add_resident(trial, src, target, resident, slot)
+    with pytest.raises(PickFailure, match=f'{slot} contains {resident} .*requested {requested}') as exc:
+        trial.place_goal(goal, Mock())
+    assert exc.value.code == 'JIG_GRASP_FAIL'
+    trial.move_part.assert_not_called()
+    listing.model_names.pop()
+    trial.pos.side_effect = [src, target]
+    assert trial.place_goal(goal, Mock()) == pytest.approx(0.)
+
+
+@pytest.mark.parametrize('resident,slot', [('608ZZ', 'SLOT_A'), ('607ZZ', 'SLOT_B')])
+def test_matching_tray_or_different_slot_allows_motion(resident, slot):
+    trial, goal, _, src, target = fixture()
+    add_resident(trial, src, target, resident, slot)
+    assert trial.place_goal(goal, Mock()) == pytest.approx(0.)
+    trial.move_part.assert_called_once()
+
+
+def test_reject_ignores_other_types_in_trays():
+    trial, goal, _, src, _ = fixture()
+    goal.verdict, goal.target_slot, goal.pocket_idx = 'NG', 'NG_ZONE', -1
+    add_resident(trial, src, destination(goal) + [0, 0, TABLE], '607ZZ', 'SLOT_A')
+    assert trial.place_goal(goal, Mock()) == pytest.approx(0.)
+    trial.move_part.assert_called_once()
+
+
+@pytest.mark.parametrize('slot', ['SLOT_A', 'SLOT_B'])
+@pytest.mark.parametrize('dx,dy,blocked', [
+    (.0005, None, True), (.00945, None, True), (.0096, None, False),
+    (.006, .006, True), (.007, .007, False),
+])
+def test_overhanging_other_spec_uses_actual_tray_edges_and_corners(slot, dx, dy, blocked):
+    trial, goal, grid, src, target = fixture(slot=slot)
+    add_resident(trial, src, target, '607ZZ', slot)
+    yaw = .01
+    grid.state.pose.orientation.z = float(np.sin(yaw/2))
+    grid.state.pose.orientation.w = float(np.cos(yaw/2))
+    rotation = np.array([[np.cos(yaw), -np.sin(yaw), 0.],
+                         [np.sin(yaw), np.cos(yaw), 0.], [0., 0., 1.]])
+    origin = np.array(OFFSETS[slot.lower()+'_origin']) + [0., 0., TABLE]
+    tray = BENCH['tray']
+    local = [tray['width_m']/2 + dx, 0. if dy is None else tray['depth_m']/2 + dy,
+             tray['floor_m'] + part_height('607ZZ')/2]
+    trial.pos.side_effect = [src, origin + rotation @ local, origin + rotation @ (target-origin)]
+    if blocked:
+        with pytest.raises(PickFailure, match=f'{slot} contains 607ZZ') as exc:
+            trial.place_goal(goal, Mock())
+        assert exc.value.code == 'JIG_GRASP_FAIL'
+        trial.move_part.assert_not_called()
+    else:
+        assert trial.place_goal(goal, Mock()) == pytest.approx(0.)
+        trial.move_part.assert_called_once()
 
 
 def test_actual_yaw_changes_pocket_centre():
