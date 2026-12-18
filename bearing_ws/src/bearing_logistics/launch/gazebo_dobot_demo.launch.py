@@ -69,6 +69,12 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument("gui", default_value="true"),
             DeclareLaunchArgument("launch_handover_node", default_value="true"),
             SetEnvironmentVariable("GAZEBO_MODEL_DATABASE_URI", ""),
+            SetEnvironmentVariable(
+                "GAZEBO_MODEL_PATH",
+                ":".join(
+                    p for p in [os.path.dirname(pkg_logistics), os.environ.get("GAZEBO_MODEL_PATH", "")] if p
+                ),
+            ),
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(os.path.join(pkg_gazebo_ros, "launch", "gzserver.launch.py"))
             ),

@@ -1,48 +1,69 @@
 <?xml version="1.0"?>
-<!--
-  Dobot Magician 4-DOF Gazebo Classic 11 URDF/Xacro (F-B10~F-B13 simulation).
-  Uses gazebo_ros2_control ONLY (no Ignition/Harmonic plugins).
-  Units: Meter (m), Radian (rad). Kinematics matches calc_dobot_ik_rad() in dobot_adapter.py:
-    L2=0.135m, L3=0.147m, tool_reach=0.060m, tool_drop=0.055m, shoulder_abs_z=0.311m.
--->
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="dobot_magician_sim">
   <xacro:arg name="controllers_yaml" default="$(find bearing_logistics)/config/dobot_controllers.yaml"/>
+  <xacro:arg name="include_tb3_pad" default="true"/>
 
   <link name="world"/>
 
-  <!-- Worktable + Visual Reference Pads (SLOT_A, SLOT_B, TB3 Deck) -->
+  <!-- L-Cutout Worktable in worktable_marker_frame (world (0,0,0) = ArUco ref marker) -->
+  <!-- Cutout keeps x < -0.020, y > +0.240 clear down to floor for Waffle Pi (tb3_dock=[-0.180, +0.410]) -->
   <link name="dobot_bench_link">
+    <!-- Right main slab: x in [-0.020..+0.340], y in [-0.080..+0.360], z in [0..0.180] -->
     <visual>
-      <origin xyz="0.100 0.000 0.090" rpy="0 0 0"/>
-      <geometry><box size="0.400 0.340 0.180"/></geometry>
+      <origin xyz="0.160 0.140 0.090" rpy="0 0 0"/>
+      <geometry><box size="0.360 0.440 0.180"/></geometry>
       <material name="bench_grey"><color rgba="0.22 0.25 0.29 1.0"/></material>
     </visual>
     <collision>
-      <origin xyz="0.100 0.000 0.090" rpy="0 0 0"/>
-      <geometry><box size="0.400 0.340 0.180"/></geometry>
+      <origin xyz="0.160 0.140 0.090" rpy="0 0 0"/>
+      <geometry><box size="0.360 0.440 0.180"/></geometry>
     </collision>
-    <!-- SLOT_A (195mm, -70mm, Z=180mm) -->
+    <!-- Dobot corner shelf: x in [-0.240..-0.020], y in [-0.080..+0.240], z in [0..0.180] -->
     <visual>
-      <origin xyz="0.195 -0.070 0.186" rpy="0 0 0"/>
+      <origin xyz="-0.130 0.080 0.090" rpy="0 0 0"/>
+      <geometry><box size="0.220 0.320 0.180"/></geometry>
+      <material name="bench_grey"><color rgba="0.22 0.25 0.29 1.0"/></material>
+    </visual>
+    <collision>
+      <origin xyz="-0.130 0.080 0.090" rpy="0 0 0"/>
+      <geometry><box size="0.220 0.320 0.180"/></geometry>
+    </collision>
+    <!-- Fixed ArUco reference marker pad at (0, 0, 0.180) -->
+    <visual>
+      <origin xyz="0.000 0.000 0.181" rpy="0 0 0"/>
+      <geometry><box size="0.060 0.060 0.002"/></geometry>
+      <material name="ref_marker_white"><color rgba="0.95 0.95 0.95 1.0"/></material>
+    </visual>
+    <!-- SLOT_A ([+0.045, +0.095, 0.180]) -->
+    <visual>
+      <origin xyz="0.045 0.095 0.186" rpy="0 0 0"/>
       <geometry><box size="0.125 0.090 0.012"/></geometry>
       <material name="slot_a_green"><color rgba="0.15 0.68 0.38 1.0"/></material>
     </visual>
-    <!-- SLOT_B (195mm, +70mm, Z=180mm) -->
+    <!-- SLOT_B ([+0.045, +0.235, 0.180]) -->
     <visual>
-      <origin xyz="0.195 0.070 0.186" rpy="0 0 0"/>
+      <origin xyz="0.045 0.235 0.186" rpy="0 0 0"/>
       <geometry><box size="0.125 0.090 0.012"/></geometry>
       <material name="slot_b_blue"><color rgba="0.20 0.60 0.86 1.0"/></material>
     </visual>
-    <!-- TB3 Deck Pad (-30mm, +245mm, Z=200mm) -->
+    <!-- NG_ZONE ([+0.215, +0.340, 0.180]) -->
     <visual>
-      <origin xyz="-0.030 0.245 0.100" rpy="0 0 0"/>
-      <geometry><box size="0.140 0.136 0.200"/></geometry>
-      <material name="tb3_amber"><color rgba="0.85 0.58 0.12 1.0"/></material>
+      <origin xyz="0.215 0.320 0.184" rpy="0 0 0"/>
+      <geometry><box size="0.080 0.060 0.008"/></geometry>
+      <material name="ng_zone_red"><color rgba="0.82 0.22 0.22 1.0"/></material>
     </visual>
+    <!-- Optional standalone TB3 Deck stand-in pad at [-0.180, +0.410, Z=0.200] -->
+    <xacro:if value="$(arg include_tb3_pad)">
+      <visual>
+        <origin xyz="-0.180 0.410 0.100" rpy="0 0 0"/>
+        <geometry><box size="0.140 0.136 0.200"/></geometry>
+        <material name="tb3_amber"><color rgba="0.85 0.58 0.12 1.0"/></material>
+      </visual>
+    </xacro:if>
     <inertial>
-      <origin xyz="0.05 0.05 0.09" rpy="0 0 0"/>
-      <mass value="12.0"/>
-      <inertia ixx="0.2" ixy="0" ixz="0" iyy="0.2" iyz="0" izz="0.2"/>
+      <origin xyz="0.05 0.12 0.09" rpy="0 0 0"/>
+      <mass value="15.0"/>
+      <inertia ixx="0.3" ixy="0" ixz="0" iyy="0.3" iyz="0" izz="0.3"/>
     </inertial>
   </link>
   <joint name="world_to_bench_joint" type="fixed">
@@ -51,17 +72,11 @@
     <origin xyz="0 0 0" rpy="0 0 0"/>
   </joint>
 
-  <!-- Dobot Base Pedestal sitting on worktable Z=0.180m -->
+  <!-- Dobot Base mounted at config.yaml workspace_offsets_m.dobot_base=[-0.150, +0.165, 0.180] -->
   <link name="dobot_base_link">
     <visual>
-      <origin xyz="0 0 0.055" rpy="0 0 0"/>
-      <geometry><box size="0.158 0.158 0.110"/></geometry>
-      <material name="dobot_white"><color rgba="0.90 0.92 0.95 1.0"/></material>
-    </visual>
-    <visual>
-      <origin xyz="0 0 0.120" rpy="0 0 0"/>
-      <geometry><cylinder radius="0.045" length="0.022"/></geometry>
-      <material name="dobot_dark"><color rgba="0.18 0.20 0.24 1.0"/></material>
+      <origin xyz="0 0 0.131305" rpy="0 0 0"/>
+      <geometry><mesh filename="package://bearing_logistics/meshes/dobot/magicianBase.dae"/></geometry>
     </visual>
     <inertial>
       <origin xyz="0 0 0.06" rpy="0 0 0"/>
@@ -72,15 +87,14 @@
   <joint name="bench_to_dobot_base" type="fixed">
     <parent link="dobot_bench_link"/>
     <child link="dobot_base_link"/>
-    <origin xyz="0 0 0.180" rpy="0 0 0"/>
+    <origin xyz="-0.150 0.165 0.180" rpy="0 0 0"/>
   </joint>
 
-  <!-- Joint 1: Base Yaw (Z_abs = 0.180 + 0.131 = 0.311m) -->
+  <!-- Joint 1: Base Yaw (Z_abs = 0.180 + 0.131305 = 0.311305m) -->
   <link name="dobot_shoulder_link">
     <visual>
-      <origin xyz="0 0 0.000" rpy="0 0 0"/>
-      <geometry><cylinder radius="0.036" length="0.036"/></geometry>
-      <material name="dobot_white"><color rgba="0.90 0.92 0.95 1.0"/></material>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="package://bearing_logistics/meshes/dobot/magicianLink1.dae"/></geometry>
     </visual>
     <inertial>
       <origin xyz="0 0 0" rpy="0 0 0"/>
@@ -91,7 +105,7 @@
   <joint name="dobot_joint_1" type="revolute">
     <parent link="dobot_base_link"/>
     <child link="dobot_shoulder_link"/>
-    <origin xyz="0 0 0.131" rpy="0 0 0"/>
+    <origin xyz="0 0 0.131305" rpy="0 0 0"/>
     <axis xyz="0 0 1"/>
     <limit lower="-2.25" upper="2.25" effort="50.0" velocity="2.0"/>
     <dynamics damping="0.8" friction="0.1"/>
@@ -100,9 +114,8 @@
   <!-- Joint 2: Shoulder Pitch (+Y rotates +Z toward +X), L2 = 0.135m -->
   <link name="dobot_upper_arm_link">
     <visual>
-      <origin xyz="0 0 0.0675" rpy="0 0 0"/>
-      <geometry><box size="0.032 0.028 0.135"/></geometry>
-      <material name="dobot_blue"><color rgba="0.15 0.45 0.85 1.0"/></material>
+      <origin xyz="0 0 0" rpy="0 -0.34906585 0"/>
+      <geometry><mesh filename="package://bearing_logistics/meshes/dobot/magicianLink2.dae"/></geometry>
     </visual>
     <inertial>
       <origin xyz="0 0 0.0675" rpy="0 0 0"/>
@@ -122,9 +135,8 @@
   <!-- Joint 3: Elbow Pitch (+Y), L3 = 0.147m along local +Z -->
   <link name="dobot_forearm_link">
     <visual>
-      <origin xyz="0 0 0.0735" rpy="0 0 0"/>
-      <geometry><box size="0.026 0.024 0.147"/></geometry>
-      <material name="dobot_white"><color rgba="0.90 0.92 0.95 1.0"/></material>
+      <origin xyz="0.133994 0 0.016452" rpy="0 -2.04203522 0"/>
+      <geometry><mesh filename="package://bearing_logistics/meshes/dobot/magicianLink3.dae"/></geometry>
     </visual>
     <inertial>
       <origin xyz="0 0 0.0735" rpy="0 0 0"/>
@@ -141,24 +153,15 @@
     <dynamics damping="0.6" friction="0.1"/>
   </joint>
 
-  <!-- Joint 4: Wrist Leveling Pitch (j2+j3+j4 = pi/2 => local +Z points radial +X, local +X points world -Z) -->
+  <!-- Joint 4: Wrist Leveling Pitch + Suction Cup (j2+j3+j4 = pi/2) -->
   <link name="dobot_wrist_link">
-    <!-- Horizontal tool arm (+0.060m radial) -->
     <visual>
-      <origin xyz="0 0 0.030" rpy="0 0 0"/>
-      <geometry><box size="0.022 0.024 0.060"/></geometry>
-      <material name="dobot_dark"><color rgba="0.18 0.20 0.24 1.0"/></material>
-    </visual>
-    <!-- Vacuum Suction Cup Assembly at tool_reach=+0.060m (local Z), dropping +0.055m (local X -> world -Z) -->
-    <visual>
-      <origin xyz="0.022 0 0.060" rpy="0 1.5707963 0"/>
-      <geometry><cylinder radius="0.006" length="0.044"/></geometry>
-      <material name="suction_stem"><color rgba="0.65 0.68 0.72 1.0"/></material>
+      <origin xyz="0.058595 0 -0.177151" rpy="0 -1.57079633 0"/>
+      <geometry><mesh filename="package://bearing_logistics/meshes/dobot/magicianLink4.dae"/></geometry>
     </visual>
     <visual>
-      <origin xyz="0.049 0 0.060" rpy="0 1.5707963 0"/>
-      <geometry><cylinder radius="0.014" length="0.012"/></geometry>
-      <material name="suction_cup_blue"><color rgba="0.10 0.55 0.90 1.0"/></material>
+      <origin xyz="0.011843 0 0.059919" rpy="0 -1.57079633 0"/>
+      <geometry><mesh filename="package://bearing_logistics/meshes/dobot/suction_cup.dae"/></geometry>
     </visual>
     <inertial>
       <origin xyz="0.015 0 0.045" rpy="0 0 0"/>
@@ -175,29 +178,29 @@
     <dynamics damping="0.4" friction="0.05"/>
   </joint>
 
-  <!-- ros2_control for Gazebo Classic 11 -->
+  <!-- ros2_control starting in retracted FOV-clear home pose (j1=+90 deg, Z_tcp ~ 415mm) -->
   <ros2_control name="DobotGazeboSystem" type="system">
     <hardware>
       <plugin>gazebo_ros2_control/GazeboSystem</plugin>
     </hardware>
     <joint name="dobot_joint_1">
       <command_interface name="position"/>
-      <state_interface name="position"><param name="initial_value">0.0</param></state_interface>
+      <state_interface name="position"><param name="initial_value">1.57079633</param></state_interface>
       <state_interface name="velocity"/>
     </joint>
     <joint name="dobot_joint_2">
       <command_interface name="position"/>
-      <state_interface name="position"><param name="initial_value">0.35</param></state_interface>
+      <state_interface name="position"><param name="initial_value">0.15</param></state_interface>
       <state_interface name="velocity"/>
     </joint>
     <joint name="dobot_joint_3">
       <command_interface name="position"/>
-      <state_interface name="position"><param name="initial_value">1.75</param></state_interface>
+      <state_interface name="position"><param name="initial_value">1.25</param></state_interface>
       <state_interface name="velocity"/>
     </joint>
     <joint name="dobot_joint_4">
       <command_interface name="position"/>
-      <state_interface name="position"><param name="initial_value">-0.52920367</param></state_interface>
+      <state_interface name="position"><param name="initial_value">0.17079633</param></state_interface>
       <state_interface name="velocity"/>
     </joint>
   </ros2_control>

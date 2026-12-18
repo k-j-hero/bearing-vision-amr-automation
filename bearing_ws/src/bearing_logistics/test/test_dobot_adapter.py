@@ -116,8 +116,8 @@ def test_gazebo_trajectory_transport_executes_load_and_cancels_on_estop() -> Non
     res = ctrl.execute_handover("LOAD_TO_AMR", "SLOT_A")
     assert res.success is True
     assert grip_events == [True, False]
-    # 1 home + 6 PTP moves + 2 suction commands = 9 trajectory points (4-DOF)
-    assert len(dispatched) == 9
+    # 1 init home + 6 PTP moves + 2 suction commands + 1 final FOV-clear home return = 10 points (4-DOF)
+    assert len(dispatched) == 10
     assert all(len(pos) == 4 for pos, _ in dispatched)
 
     ctrl.set_estop(True)

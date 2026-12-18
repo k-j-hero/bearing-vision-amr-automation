@@ -23,10 +23,10 @@ DOBOT_SHOULDER_ABS_Z_MM = 311.0  # worktable 180mm + base_link_to_shoulder 131mm
 DOBOT_GRIP_OPEN_M = 0.012
 DOBOT_GRIP_CLOSED_M = 0.0
 DOBOT_HOME_JOINTS_RAD: Tuple[float, float, float, float] = (
-    0.0,
-    0.35,
-    1.75,
-    math.pi * 0.5 - 2.10,
+    math.pi * 0.5,
+    0.15,
+    1.25,
+    math.pi * 0.5 - 1.40,
 )
 
 
@@ -459,6 +459,15 @@ class DobotHandoverController:
                     if err_g == "CANCELLED":
                         return HandoverExecResult(success=False, step_ms=elapsed, fail_code="NONE", cancelled=True)
                     return HandoverExecResult(success=False, step_ms=elapsed, fail_code="COM_TIMEOUT")
+
+        # Return to retracted FOV-clear home pose after handover so D435i / SO-101 view is unobstructed
+        h_idx = self._transport.home()
+        ok_h, err_h = self._wait_for_queue_index(h_idx, timeout_s=self.handover_timeout_s)
+        if not ok_h:
+            elapsed = max(0, int(round((self._monotonic() - started) * 1000.0)))
+            if err_h == "CANCELLED":
+                return HandoverExecResult(success=False, step_ms=elapsed, fail_code="NONE", cancelled=True)
+            return HandoverExecResult(success=False, step_ms=elapsed, fail_code="COM_TIMEOUT")
 
         if feedback_cb is not None:
             feedback_cb("DONE", 1.0)

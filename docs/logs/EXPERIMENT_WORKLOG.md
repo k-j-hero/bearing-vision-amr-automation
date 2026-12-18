@@ -483,3 +483,16 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
 - **검증 결과** ·
   - `bearing_logistics` 단위 테스트 (`python3 -m pytest -p no:anyio -v`): **42 / 42 통과** (IK/FK `<0.05mm` 검증 및 `GazeboTrajectoryDobotTransport` E-Stop 취소 테스트 2건 포함, 7.43s).
   - 라이브 Gazebo Classic 11 헤드리스 검증(`ros2 launch bearing_logistics gazebo_dobot_demo.launch.py gui:=false`): `LOAD_TO_AMR(SLOT_A)` `SUCCEEDED` (`step_ms=6353`), `RETURN_TO_SLOT(SLOT_A)` `SUCCEEDED` (`step_ms=5992`), `/dobot/joint_states`에서 `SLOT_A` 목표 조인트 각도(`j1=-0.3446rad`, `j2+j3+j4=pi/2`) 도달 확인.
+
+## 2026-12-18 · 파트 B · Dobot 오픈소스 `.dae` 메쉬 · FOV 회피 홈 포즈 · L자 작업대 및 통합 Gazebo 셀 런치
+
+- **담당 및 기준** · 강주호, `feat/b-mes-and-recovery` (파트 A/공용 패키지 수정 0건).
+- **현상(근거)** · 팀원 시뮬레이션 장면(`/home/ssafy/Downloads/image.webp`) 대조 결과, 기존 프리미티브 박스형 Dobot 대신 실물 CAD 외형이 필요하며, 홈 포즈가 상단 D435i / 기준 ArUco 마커 `(0, 0)` 시야(FOV)를 가려 `CAL_MARKER_MISS` 위험이 있었고, Dobot과 TurtleBot3 Waffle Pi 도킹을 한 Gazebo 화면에서 동시 검증할 통합 런치가 필요했다. 또한 `dobot_magician`을 먼저 스폰하면 `libgazebo_ros2_control.so`의 `<namespace>/dobot</namespace>`가 후속 TurtleBot3 플러그인에 전파되어 `/camera/image_raw`·`/cmd_vel`이 `/dobot/*` 아래로 밀리는 네임스페이스 오염이 확인됐다.
+- **조치(이유)** ·
+  1. [meshes/dobot/](../../bearing_ws/src/bearing_logistics/meshes/dobot/): MIT 라이선스 오픈소스 Dobot Magician 3D `.dae` 메쉬 6종(`magicianBase.dae`, `magicianLink1~4.dae`, `suction_cup.dae`) 및 `LICENSE`를 파트 B 패키지 내에 배치했다.
+  2. [dobot_adapter.py](../../bearing_ws/src/bearing_logistics/bearing_logistics_py/dobot_adapter.py): `DOBOT_HOME_JOINTS_RAD`를 `(pi/2, 0.15, 1.25, pi/2 - 1.40)`(TB3 방향 `+90°` 회전 및 상단 퇴피)로 조정하고 `execute_handover()` 완료 후 자동 홈 복귀를 추가해 카메라/마커 FOV 침범을 방지했다.
+  3. [dobot_magician_gazebo.urdf.xacro](../../bearing_ws/src/bearing_logistics/urdf/dobot_magician_gazebo.urdf.xacro): Waffle Pi 진입부(`x < -0.020, y > +0.240`)를 비운 L자 컷아웃 작업대(`SLOT_A`·`SLOT_B`·`NG_ZONE` 표시 포함) 및 초기 조인트 각도(`DOBOT_HOME_JOINTS_RAD` 일치)를 반영했다.
+  4. [gazebo_logistics_cell.launch.py](../../bearing_ws/src/bearing_logistics/launch/gazebo_logistics_cell.launch.py): `waffle_pi`(`-robot_namespace /`)를 먼저 스폰 완료한 뒤(`OnProcessExit`) `dobot_magician` 및 컨트롤러 스포너를 순차 기동해 `/camera/image_raw`·`/cmd_vel`·`/odom`과 `/dobot/*` 네임스페이스를 완전 분리했고, `aruco_dock_marker`(ID 10) + `tb3_twist_mux` + `tb3_aruco_dock_detector` + `tb3_precision_dock`을 단일 런치로 통합했다.
+- **검증 결과** ·
+  - `colcon build --packages-select bearing_logistics` 성공, `bearing_logistics` pytest (`python3 -m pytest -p no:anyio -v src/bearing_logistics/test/`): **43 / 43 통과** (8.14s, 10-포인트 홈 복귀 궤적 검증 포함).
+  - 통합 Gazebo 런치(`ros2 launch bearing_logistics gazebo_logistics_cell.launch.py gui:=true`) 라이브 검증: `/camera/image_raw`·`/cmd_vel`·`/odom`·`/amr/marker_pose`(`x=0.417m, y=-0.012m` 검지)·`/amr/precision_dock`·`/cell/handover_tray`·`/dobot/joint_trajectory_controller/follow_joint_trajectory` 네임스페이스 분리 확인 및 `LOAD_TO_AMR(SLOT_A)` `SUCCEEDED` (`step_ms=11769`, `fail_code=NONE`).
