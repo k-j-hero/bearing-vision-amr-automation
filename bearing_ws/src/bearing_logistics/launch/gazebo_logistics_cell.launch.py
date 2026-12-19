@@ -18,7 +18,7 @@ from launch.actions import (
 from launch.conditions import IfCondition
 from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 
 
@@ -32,6 +32,10 @@ def generate_launch_description() -> LaunchDescription:
     x_pose = LaunchConfiguration("x_pose")
     y_pose = LaunchConfiguration("y_pose")
     yaw_pose = LaunchConfiguration("yaw_pose")
+    enable_orchestrator = LaunchConfiguration("enable_orchestrator")
+    auto_start = LaunchConfiguration("auto_start")
+    mes_api_url = LaunchConfiguration("mes_api_url")
+    enable_mes_bridge = LaunchConfiguration("enable_mes_bridge")
 
     model_path = ":".join(
         p
@@ -110,12 +114,55 @@ def generate_launch_description() -> LaunchDescription:
         output="screen",
     )
 
+    orchestrator_node = Node(
+        package="bearing_logistics",
+        executable="orchestrator_node.py",
+        name="bearing_orchestrator",
+        condition=IfCondition(enable_orchestrator),
+        parameters=[
+            {
+                "mode": "sim",
+                "auto_start": auto_start,
+                "mock_step_delay_ms": 150,
+                "sim_workcell_mock": True,
+                "sim_nav_bypass": True,
+                "use_sim_time": True,
+            }
+        ],
+        output="screen",
+    )
+
+    mes_cond = IfCondition(
+        PythonExpression(["'", enable_orchestrator, "' == 'true' and '", enable_mes_bridge, "' == 'true'"])
+    )
+    mes_bridge_node = Node(
+        package="bearing_logistics",
+        executable="mes_bridge_node.py",
+        name="mes_bridge",
+        condition=mes_cond,
+        parameters=[{"mes_api_url": mes_api_url}],
+        output="screen",
+    )
+
+    log_shipper_node = Node(
+        package="bearing_logistics",
+        executable="log_shipper_node.py",
+        name="log_shipper",
+        condition=mes_cond,
+        arguments=["--mes-url", mes_api_url, "--poll-interval-s", "0.8"],
+        output="screen",
+    )
+
     return LaunchDescription(
         [
             DeclareLaunchArgument("gui", default_value="true"),
             DeclareLaunchArgument("x_pose", default_value="-0.70"),
             DeclareLaunchArgument("y_pose", default_value="0.41"),
             DeclareLaunchArgument("yaw_pose", default_value="0.02"),
+            DeclareLaunchArgument("enable_orchestrator", default_value="false"),
+            DeclareLaunchArgument("auto_start", default_value="false"),
+            DeclareLaunchArgument("mes_api_url", default_value="http://127.0.0.1:8000"),
+            DeclareLaunchArgument("enable_mes_bridge", default_value="true"),
             SetEnvironmentVariable("TURTLEBOT3_MODEL", "waffle_pi"),
             SetEnvironmentVariable("GAZEBO_MODEL_DATABASE_URI", ""),
             SetEnvironmentVariable("GAZEBO_MODEL_PATH", model_path),
@@ -144,7 +191,12 @@ def generate_launch_description() -> LaunchDescription:
             ),
             RegisterEventHandler(OnProcessExit(target_action=spawn_tb3, on_exit=[spawn_dobot])),
             RegisterEventHandler(OnProcessExit(target_action=spawn_dobot, on_exit=[spawner_node])),
-            RegisterEventHandler(OnProcessExit(target_action=spawner_node, on_exit=[handover_node])),
+            RegisterEventHandler(
+                OnProcessExit(
+                    target_action=spawner_node,
+                    on_exit=[handover_node, orchestrator_node, mes_bridge_node, log_shipper_node],
+                )
+            ),
             # 3. Vertical ArUco ID=10 docking marker on table edge facing -X
             Node(
                 package="gazebo_ros",
@@ -192,7 +244,7 @@ def generate_launch_description() -> LaunchDescription:
                 package="bearing_logistics",
                 executable="precision_dock_node.py",
                 name="tb3_precision_dock",
-                parameters=[{"use_sim_time": True, "mode": "sim"}],
+                parameters=[{"use_sim_time": True, "mode": "sim", "target_dx_m": 0.16}],
                 output="screen",
             ),
         ]

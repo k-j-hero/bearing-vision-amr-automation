@@ -462,3 +462,10 @@
 - **배경** · 초기 `DEC-005`/`docs/08` 문서는 Dobot 공압 그리퍼+T-핸들 파지를 가정했으나, 실제 트레이 이송 운용 방식을 진공 흡착컵(`suction`)으로 확정했다.
 - **고려한 대안** · (A) 기존 `grip()` 하드코딩 유지, (B) `end_effector` 파라미터(`suction` 기본 / `gripper` 선택 가능)로 실물 `.suck(..., wait=False)` 및 Gazebo 4축+흡착컵 URDF로 전환.
 - **선택 근거** · (B)를 채택해 실물 흡착컵 제어(`pydobotplus.suck(..., wait=False)`)와 Gazebo 4축(`dobot_joint_1..4`) 흡착컵 시각 모델을 기본으로 맞추면서도, 필요 시 `end_effector:=gripper`로 즉시 되돌릴 수 있는 호환성을 보존했다.
+
+## DEC-049 · 실물 Z 좌표계 통일(`world_abs_mm`), `pydobotplus` 정합 및 도킹 미검출 즉시 중단 안전 가드
+
+- **일자와 범위** · 2026-12-19, 강주호, `bearing_logistics/` (`dobot_adapter.py`, `dobot_teach.yaml`, `dobot_teach_cli.py`, `precision_dock_core.py`, `aruco_pose_core.py`, `aruco_dock_detector_node.py`, `tb3_cam_calibrate.py`).
+- **배경** · 월요일 실물 투입 전 코드 감사에서 (1) `PyDobotPlusTransport.enqueue_ptp()`가 작업대 바닥 기준 Z(`210~270mm`)를 Dobot 로컬 원점 API에 그대로 보내 물리 상한을 초과하는 문제와 `home()`/`suck()`/`_set_queued_cmd_stop_exec()` 시그니처 불일치, (2) `PrecisionDockController`가 `APPROACH` 중 마커 미검출 시 `0.04 m/s` 블라인드 전진하는 충돌 위험, (3) `target_dx_m` 불일치(`0.30` vs `0.16`) 및 카메라 `calibration_yaml` 부재가 확인됐다.
+- **고려한 대안** · (A) 실물만 Dobot 로컬 Z로 따로 관리하는 안 vs (B) 시뮬·IK·추후 학습 좌표계와 일치하도록 티칭 저장소([dobot_teach.yaml](../../bearing_ws/src/bearing_logistics/config/dobot_teach.yaml), `bearing_interfaces` 동결 유지)와 컨트롤러는 `world_abs_mm`로 통일하고 실물 전송층(`PyDobotPlusTransport.to_local_z_mm()`)에서만 `table_height_abs_mm=180mm`를 감산·범위 검사하는 안.
+- **선택 근거** · 향후 학습/Sim-to-Real 확장성과 작업대 안전을 모두 확보하기 위해 (B)를 채택했다. 도킹 `APPROACH`는 마커 미검출 시 정지 후 `blind_abort_s` 초과 시 즉시 `DOCK_TOL_EXCEED`로 중단하도록 강화했고, 전면 카메라 토픽 리맵·`calibration_yaml` fallback 및 5-노드 배포 번들([config/network/](../../bearing_ws/src/bearing_logistics/config/network))을 분리 추가했다.

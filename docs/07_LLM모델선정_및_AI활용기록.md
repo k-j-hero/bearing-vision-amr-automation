@@ -100,3 +100,28 @@
 ---
 
 *(※ 이후 **진행 중(기능 구현 · 트러블슈팅 · 안전 복구 · UI 개선)** 및 **마무리(전체 코드 기준 문서/로직 정리)** 사례는 작업 완료 시 이 아래에 계속 추가한다.)*
+
+### [단계: 진행 중] [2026-12-17] [담당: 파트 B] 경량 MES 풀 스택 구축, HMI UX 고도화 및 E-Stop 이중 적재 방지 인터록 (`DEC-045`~`047`)
+- **사용 에이전트**: Antigravity (파트 B)
+- **프롬프트 요약**:
+  - IT/OT 완전 분리 원칙을 지키면서 `FastAPI + Docker PG16 + Vue 3` 경량 MES 풀 스택과 `log_shipper`/`mes_bridge`를 구현하고, 실사용 UX 관점에서 대시보드를 재설계하며, E-Stop 복구 이후 `ON_AMR` 슬롯 잔류 및 이중 적재 위험을 원천 차단해 줘.
+- **결과 요약**:
+  - `mes_app/` 전체(PG16 Range 파티션 DDL, `ON CONFLICT` 멱등 적재, SSE `state_snapshot`/`alert_fail_code`/`db_updated`, Read-Only AI Tool 4종 + Rule-based 폴백)와 2-트랙 E2E 스텝퍼·2D SVG 셀 맵·Poka-Yoke 운전 잠금 UI 구현
+  - E-Stop 이후 `IN_TRANSIT_SLOT_STATES` 점유 시 신규 상차 차단 인터록과 `RESET_SLOT` / `RESUME_RETURN` 2-트랙 복구 경로 구현 (`test_mes_backend_unit.py` · `test_mes_pg_integration.py` 통과)
+- **Before → After (전후 비교)**:
+  - **Before**: Edge CSV/JSONL 로그만 로컬에 남고 실시간 관제·전후 비교 시각화 부재; E-Stop 해제 후 재시작 시 `SLOT_B`가 `ON_AMR`로 고착돼 1-슬롯 축소 및 TB3 이중 적재 충돌 위험 존재
+  - **After**: Event-driven SSE(~250ms 반영) + PG16 0유실/0중복 영속화 + `RESET_SLOT`/`RESUME_RETURN` 명시적 안전 복구 완결
+- **캡처/증빙 경로**: 커밋 `8b6bc8b`, `docs/logs/DECISION_LOG.md` (`DEC-045~047`), `docs/logs/EXPERIMENT_WORKLOG.md`
+
+### [단계: 진행 중] [2026-12-18 ~ 2026-12-19] [담당: 파트 B] Dobot 흡착컵 `.dae` Gazebo E2E 시뮬레이션 · 실물 안전 결함 보완 & Pre-Real 패키지 (`DEC-048`)
+- **사용 에이전트**: Antigravity (파트 B)
+- **프롬프트 요약**:
+  - Dobot 엔드이펙터를 진공 흡착컵(`.dae` 3D 메쉬 · FOV 회피 홈 포즈 · L자 작업대) + Waffle Pi 통합 Gazebo E2E로 확장하고, 월요일 실물 투입 전 코드 결함(Z 좌표계, `pydobotplus` API, 도킹 블라인드 전진, 카메라 `calibration_yaml`, 5-노드 DDS/`udev`/`chrony`)을 전수 보완해 줘.
+- **결과 요약**:
+  - `dobot_adapter.py`: `PyDobotPlusTransport` 로컬 Z(`table_height_abs=180mm`) 자동 변환·안전 범위 가드 및 실제 `pydobotplus 0.1.2` 시그니처(`home()`, `suck()`, `_set_queued_cmd_stop_exec()`) 수정, `dobot_teach.yaml` + `dobot_teach_cli.py`(`F-B14`) 구현
+  - `precision_dock_core.py` · `aruco_dock_detector_node.py` · `tb3_cam_calibrate.py`: 마커 미검출 시 블라인드 전진 제거(정지 후 즉시 중단), `target_dx_m=0.16` 동기화, `calibration_yaml` fallback + 체커보드 캘리브 CLI(`F-B15a`) 구현
+  - `config/network/`(`cyclonedds.xml`, `99-bearing-ot.rules`, `chrony_rpi_master.conf`), `tb3_nav2_real.launch.py`, `gazebo_logistics_cell.launch.py` Full E2E 옵션(`enable_orchestrator`) 구축
+- **Before → After (전후 비교)**:
+  - **Before**: 실물 Dobot `move_to()`에 바닥 Z(`210~270mm`) 전달·없는 메서드 호출(`AttributeError`) 위험, 마커 유실 시 벽면 블라인드 전진(`0.04 m/s`), `target_dx_m` 불일치(`0.30` vs `0.16`), 5-노드 배포 설정 부재
+  - **After**: `bearing_logistics` 단위 테스트 **45/45 통과**, Gazebo E2E(`PrecisionDock` + `Dobot` 흡착컵) 1배치 완주 검증 및 월요일 실물 즉시 브링업 패키지 완비
+- **캡처/증빙 경로**: `bearing_ws/src/bearing_logistics/`, `docs/logs/EXPERIMENT_WORKLOG.md`

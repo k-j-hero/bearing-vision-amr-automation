@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- F-C02: 5-Node Unicast CycloneDDS Configuration (ROS_DOMAIN_ID=42)
+     Usage on each node:
+       export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+       export CYCLONEDDS_URI=file:///path/to/cyclonedds.xml
+       export ROS_DOMAIN_ID=42
+     Replace NetworkInterfaceAddress with local subnet/NIC if different from 192.168.50.x. -->
+<CycloneDDS xmlns="https://cdds.io/config" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:schemaLocation="https://cdds.io/config https://raw.githubusercontent.com/eclipse-cyclonedds/cyclonedds/master/etc/cyclonedds.xsd">
+  <Domain id="any">
+    <General>
+      <Interfaces>
+        <NetworkInterface autodetermine="true" priority="default" multicast="default" />
+      </Interfaces>
+      <AllowMulticast>false</AllowMulticast>
+      <MaxMessageSize>65500B</MaxMessageSize>
+    </General>
+    <Discovery>
+      <ParticipantIndex>auto</ParticipantIndex>
+      <Peers>
+        <Peer address="192.168.50.10" /> <!-- ① Laptop IT (MES, optional debug) -->
+        <Peer address="192.168.50.20" /> <!-- ② Jetson Orin Nano (Part A D435i/SO-101) -->
+        <Peer address="192.168.50.30" /> <!-- ③ Master RPi (Part B Orchestrator/Dobot) -->
+        <Peer address="192.168.50.40" /> <!-- ④ Conveyor RPi (Part A Modbus :5020) -->
+        <Peer address="192.168.50.50" /> <!-- ⑤ TB3 Waffle Pi RPi (Part B Nav2/Dock) -->
+      </Peers>
+    </Discovery>
+  </Domain>
+</CycloneDDS>

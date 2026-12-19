@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass
-from typing import Optional
+from pathlib import Path
+from typing import Optional, Tuple
 
 import cv2
 import numpy as np
+import yaml
 
 
 @dataclass(frozen=True)
@@ -94,3 +97,68 @@ def estimate_marker_pose(
         dyaw_deg=dyaw_deg,
         raw_distance_m=tz,
     )
+
+
+def load_camera_calibration_yaml(yaml_path: str | Path) -> Tuple[np.ndarray, np.ndarray]:
+    """Load (K, D) from standard ROS camera_calibration YAML (or flat K/D keys)."""
+    path = Path(yaml_path).expanduser().resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"Camera calibration YAML not found: {path}")
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"Invalid calibration YAML format: {path}")
+
+    if isinstance(raw.get("camera_matrix"), dict) and "data" in raw["camera_matrix"]:
+        k_data = raw["camera_matrix"]["data"]
+    elif "K" in raw:
+        k_data = raw["K"]
+    else:
+        raise ValueError(f"Missing camera_matrix.data in {path}")
+    K = np.array(k_data, dtype=np.float64).reshape(3, 3)
+    if float(K[0, 0]) <= 0.0:
+        raise ValueError(f"Invalid camera_matrix fx<=0 in {path}")
+
+    if isinstance(raw.get("distortion_coefficients"), dict) and "data" in raw["distortion_coefficients"]:
+        d_data = raw["distortion_coefficients"]["data"]
+    elif "D" in raw:
+        d_data = raw["D"]
+    else:
+        d_data = [0.0, 0.0, 0.0, 0.0, 0.0]
+    D = np.array(d_data, dtype=np.float64).reshape(-1, 1)
+    return K, D
+
+
+def save_camera_calibration_yaml(
+    yaml_path: str | Path,
+    camera_matrix: np.ndarray,
+    dist_coeffs: np.ndarray,
+    image_width: int,
+    image_height: int,
+    camera_name: str = "tb3_front_camera",
+) -> Path:
+    """Save (K, D) in standard ROS camera_calibration YAML format (LF line endings)."""
+    path = Path(yaml_path).expanduser().resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    K = np.asarray(camera_matrix, dtype=np.float64).reshape(3, 3)
+    D = np.asarray(dist_coeffs, dtype=np.float64).reshape(-1)
+    payload = {
+        "image_width": int(image_width),
+        "image_height": int(image_height),
+        "camera_name": camera_name,
+        "camera_matrix": {
+            "rows": 3,
+            "cols": 3,
+            "data": [float(v) for v in K.reshape(-1)],
+        },
+        "distortion_model": "plumb_bob",
+        "distortion_coefficients": {
+            "rows": 1,
+            "cols": int(D.size),
+            "data": [float(v) for v in D],
+        },
+    }
+    tmp = path.with_suffix(".yaml.tmp")
+    text = yaml.safe_dump(payload, sort_keys=False, default_flow_style=False)
+    tmp.write_text(text.replace("\r\n", "\n"), encoding="utf-8", newline="\n")
+    os.replace(tmp, path)
+    return path

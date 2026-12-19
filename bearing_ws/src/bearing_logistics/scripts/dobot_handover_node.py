@@ -23,6 +23,7 @@ from bearing_logistics_py.dobot_adapter import (
     DobotHandoverController,
     GazeboTrajectoryDobotTransport,
     MockDobotTransport,
+    load_dobot_teach_config,
 )
 
 _STAGE_TO_PHASE = {
@@ -127,12 +128,15 @@ class DobotHandoverNode(Node):
     def __init__(self) -> None:
         super().__init__("dobot_handover")
         self.declare_parameter("config_path", "")
+        self.declare_parameter("teach_config_path", "")
         self.declare_parameter("mode", "")
         self.declare_parameter("sim_backend", "auto")
         self.declare_parameter("end_effector", "")
 
         cfg_path = self.get_parameter("config_path").get_parameter_value().string_value
+        teach_path = self.get_parameter("teach_config_path").get_parameter_value().string_value
         cfg = load_config(cfg_path or None)
+        teach_cfg = load_dobot_teach_config(teach_path or None)
         mode_override = self.get_parameter("mode").get_parameter_value().string_value
         mode = mode_override or str(cfg["system"]["mode"])
         sim_backend = (
@@ -178,6 +182,9 @@ class DobotHandoverNode(Node):
             acc_scale=float(limits.get("dobot_max_acc_scale", 0.3)),
             handover_timeout_s=float(tmo.get("handover_action", 20000)) / 1000.0,
             end_effector=end_effector,
+            table_height_abs_mm=float(teach_cfg["table_height_abs_mm"]),
+            slot_coords_mm=teach_cfg["slots_mm"],
+            tb3_dock_coords_mm=teach_cfg["tb3_dock_mm"],
             transport=transport,
         )
         if skip_init_home:

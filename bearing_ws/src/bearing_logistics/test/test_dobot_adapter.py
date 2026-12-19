@@ -124,31 +124,85 @@ def test_gazebo_trajectory_transport_executes_load_and_cancels_on_estop() -> Non
     assert cancelled[0] >= 1
 
 
-def test_real_transport_routes_suction_and_gripper_commands() -> None:
+def test_real_transport_routes_suction_and_gripper_commands_and_z_offset(tmp_path) -> None:
+    import importlib.util
+    from pathlib import Path
+    import pytest
+    from bearing_logistics_py.dobot_adapter import (
+        DobotPose,
+        PyDobotPlusTransport,
+        load_dobot_teach_config,
+    )
+
     calls = []
 
-    class _FakeDev:
-        def suck(self, enable: bool, wait: bool = True) -> int:
-            calls.append(("suck", enable, wait))
+    class _FakePydobotplusDev:
+        def home(self) -> int:
+            calls.append(("home",))
+            return 10
+
+        def suck(self, enable: bool) -> int:
+            calls.append(("suck", enable))
             return 1
 
-        def grip(self, enable: bool, wait: bool = True) -> int:
-            calls.append(("grip", enable, wait))
+        def grip(self, enable: bool) -> int:
+            calls.append(("grip", enable))
             return 2
 
-    t_suc = PyDobotPlusTransport(end_effector="suction")
-    t_suc._device = _FakeDev()
+        def move_to(self, x: float, y: float, z: float, r: float = 0.0, wait: bool = True) -> int:
+            calls.append(("move_to", round(x, 1), round(y, 1), round(z, 1), round(r, 1), wait))
+            return 11
+
+        def _set_queued_cmd_start_exec(self) -> None:
+            calls.append(("start_exec",))
+
+        def _set_queued_cmd_stop_exec(self) -> None:
+            calls.append(("stop_exec",))
+
+        def _set_queued_cmd_clear(self) -> None:
+            calls.append(("clear_exec",))
+
+    t_suc = PyDobotPlusTransport(end_effector="suction", table_height_abs_mm=180.0)
+    t_suc._device = _FakePydobotplusDev()
+    assert t_suc.home() == 10
+    assert t_suc.enqueue_ptp(DobotPose(195.0, -70.0, 210.0)) == 11
     assert t_suc.enqueue_grip(True) == 1
     assert t_suc.enqueue_grip(False) == 1
+    t_suc.force_stop_and_clear()
+
+    with pytest.raises(ValueError, match="outside safe range"):
+        t_suc.to_local_z_mm(400.0)  # 400 - 180 = 220mm exceeds physical stroke
 
     t_grp = PyDobotPlusTransport(end_effector="gripper")
-    t_grp._device = _FakeDev()
+    t_grp._device = _FakePydobotplusDev()
     assert t_grp.enqueue_grip(True) == 2
 
     assert calls == [
-        ("suck", True, False),
-        ("suck", False, False),
-        ("grip", True, False),
+        ("start_exec",),
+        ("home",),
+        ("move_to", 195.0, -70.0, 30.0, 0.0, False),
+        ("suck", True),
+        ("suck", False),
+        ("stop_exec",),
+        ("clear_exec",),
+        ("grip", True),
     ]
+
+    # Verify F-B14 dobot_teach_cli dry-run writes world_abs_mm teach YAML
+    cli_path = Path(__file__).resolve().parents[1] / "scripts" / "dobot_teach_cli.py"
+    spec = importlib.util.spec_from_file_location("dobot_teach_cli", cli_path)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(mod)
+
+    teach_yaml = tmp_path / "dobot_teach.yaml"
+    rc = mod.run_cli(
+        ["--dry-run", "--teach-file", str(teach_yaml), "--table-height-mm", "180.0"],
+        commands=["move 190 -65 35", "record SLOT_A", "save", "quit"],
+    )
+    assert rc == 0
+    loaded = load_dobot_teach_config(str(teach_yaml))
+    assert loaded["slots_mm"]["SLOT_A"] == (190.0, -65.0, 215.0)
+
 
 

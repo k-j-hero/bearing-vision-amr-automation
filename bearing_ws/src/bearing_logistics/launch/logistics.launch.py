@@ -29,6 +29,13 @@ def generate_launch_description() -> LaunchDescription:
     enable_shipper = LaunchConfiguration("enable_shipper")
     enable_laser_filter = LaunchConfiguration("enable_laser_filter")
     enable_dock_detector = LaunchConfiguration("enable_dock_detector")
+    camera_image_topic = LaunchConfiguration("camera_image_topic")
+    camera_info_topic = LaunchConfiguration("camera_info_topic")
+    camera_calibration_yaml = LaunchConfiguration("camera_calibration_yaml")
+    dock_marker_id = LaunchConfiguration("dock_marker_id")
+    dock_marker_size_m = LaunchConfiguration("dock_marker_size_m")
+    dock_target_dx_m = LaunchConfiguration("dock_target_dx_m")
+    dobot_teach_config_path = LaunchConfiguration("dobot_teach_config_path")
 
     non_mock_cond = IfCondition(
         PythonExpression(["'", enable_dock_detector, "' == 'true' and '", mode, "' != 'mock'"])
@@ -48,6 +55,13 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument("enable_shipper", default_value="true"),
             DeclareLaunchArgument("enable_dock_detector", default_value="true"),
             DeclareLaunchArgument("enable_laser_filter", default_value="false"),
+            DeclareLaunchArgument("camera_image_topic", default_value="/tb3/front_camera/image_raw/compressed"),
+            DeclareLaunchArgument("camera_info_topic", default_value="/tb3/front_camera/camera_info"),
+            DeclareLaunchArgument("camera_calibration_yaml", default_value=""),
+            DeclareLaunchArgument("dock_marker_id", default_value="10"),
+            DeclareLaunchArgument("dock_marker_size_m", default_value="0.06"),
+            DeclareLaunchArgument("dock_target_dx_m", default_value="0.30"),
+            DeclareLaunchArgument("dobot_teach_config_path", default_value=""),
             Node(
                 package="bearing_logistics",
                 executable="twist_mux_node.py",
@@ -59,14 +73,28 @@ def generate_launch_description() -> LaunchDescription:
                 package="bearing_logistics",
                 executable="dobot_handover_node.py",
                 name="dobot_handover",
-                parameters=[{"config_path": config_path, "mode": mode, "use_sim_time": use_sim_time}],
+                parameters=[
+                    {
+                        "config_path": config_path,
+                        "teach_config_path": dobot_teach_config_path,
+                        "mode": mode,
+                        "use_sim_time": use_sim_time,
+                    }
+                ],
                 output="screen",
             ),
             Node(
                 package="bearing_logistics",
                 executable="precision_dock_node.py",
                 name="tb3_precision_dock",
-                parameters=[{"config_path": config_path, "mode": mode, "use_sim_time": use_sim_time}],
+                parameters=[
+                    {
+                        "config_path": config_path,
+                        "mode": mode,
+                        "target_dx_m": dock_target_dx_m,
+                        "use_sim_time": use_sim_time,
+                    }
+                ],
                 output="screen",
             ),
             Node(
@@ -74,7 +102,17 @@ def generate_launch_description() -> LaunchDescription:
                 executable="aruco_dock_detector_node.py",
                 name="tb3_aruco_dock_detector",
                 condition=non_mock_cond,
-                parameters=[{"use_sim_time": use_sim_time}],
+                parameters=[
+                    {
+                        "image_topic": camera_image_topic,
+                        "camera_info_topic": camera_info_topic,
+                        "calibration_yaml": camera_calibration_yaml,
+                        "marker_id": dock_marker_id,
+                        "marker_size_m": dock_marker_size_m,
+                        "target_dx_m": dock_target_dx_m,
+                        "use_sim_time": use_sim_time,
+                    }
+                ],
                 output="screen",
             ),
             Node(

@@ -1,0 +1,10 @@
+# Part B Dobot Magician teach coordinates (F-B14)
+# Kept in bearing_logistics to preserve frozen bearing_interfaces/config/config.yaml.
+# coord_frame: "world_abs_mm" matches Gazebo / IK / future training datasets.
+# PyDobotPlusTransport subtracts table_height_abs_mm automatically when commanding real Dobot local Z.
+coord_frame: "world_abs_mm"
+table_height_abs_mm: 180.0
+slots_mm:
+  SLOT_A: [195.0, -70.0, 210.0]
+  SLOT_B: [195.0, 70.0, 210.0]
+tb3_dock_mm: [-30.0, 245.0, 230.0]
