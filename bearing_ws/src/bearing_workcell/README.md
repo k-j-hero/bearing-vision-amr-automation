@@ -1,8 +1,16 @@
 # 파트 A 개발 및 시뮬레이션 인수인계
 
+> **12월 19일 현장 준비** · [실행기와 검토 절차](FIELD_RUN.md)에서 시작한다. 아래는 그 이전 시험 기록이다. 실물 구동 승인과 실측 검증은 남아 있다.
+
 2026-12-16 · 임나경 · `feat/a-init` · `dev_test` · Ubuntu 노트북과 Jetson Orin Nano
 
-**[최신 시험 범위와 재현 방법](GATE2_RETEST.md#5-12월-15일-병합-제어기-재점검)**
+**[12월 19일 모의 D435i 검사와 SO-101 연동](GATE2_RETEST.md#jetson-없이-자동-이송-주문-두-건-재현하기)**
+
+노트북 단독 시험과 [실물 Jetson 연동 시험](GATE2_RETEST.md#실물-jetson에서-모의-d435i-영상-검사하기) 모두 상부 영상은 모니터링에 사용한다. 연동 시험에서는 Jetson이 벨트의 근접 RGB 영상으로 모의 표식과 규격을 판별하고 SO-101 파지 위치를 계산한다. 두봇 인계와 TB3 이동은 모의 응답이다.
+
+**[12월 18일 실물 전환 준비와 현장 확인 순서](FIELD_READINESS.md)**
+
+**[12월 15일 시험 범위와 재현 방법](GATE2_RETEST.md#5-12월-15일-병합-제어기-재점검)**
 
 팀 제어기의 검사와 적재 경로를 실물 Jetson, Gazebo 모의 카메라·컨베이어·SO-101로 시험했다. 고정 지그에서 매회 18개를 처리해 12개를 적재하고 6개를 배출했다. 세 회차 중 한 회차에는 흐림과 반사를 넣어 재촬영 4건을 확인했다. 자동 트레이 이송 스레드는 이 시험에서만 대기시켰다.
 
@@ -78,7 +86,7 @@ sudo apt install build-essential cmake python3-colcon-common-extensions python3-
   ros-humble-rosidl-default-generators ros-humble-rmw-cyclonedds-cpp
 ```
 
-2. 새로 받은 저장소 루트에서 Mock이 쓰는 Python 패키지를 팀 버전 범위 안에서 설치하고 두 ROS 패키지를 빌드한다. 가상환경에서 시스템 ROS 모듈과 배포판의 pip를 함께 읽는다.
+2. 새로 받은 저장소 루트에서 Mock이 쓰는 Python 패키지를 팀 버전 범위 안에서 설치하고 ROS 패키지 세 개(`bearing_interfaces`, `bearing_workcell_interfaces`, `bearing_workcell`)를 빌드한다. 가상환경에서 시스템 ROS 모듈과 배포판의 pip를 함께 읽는다.
 
 ```bash
 cd "$(git rev-parse --show-toplevel)"
@@ -93,8 +101,11 @@ colcon build --packages-up-to bearing_workcell --cmake-args \
 source install/local_setup.bash
 ros2 interface show bearing_interfaces/srv/InspectPart
 ros2 interface show bearing_interfaces/action/PickPlace
+ros2 interface show bearing_workcell_interfaces/srv/VerifyPlace
 cd ..
 ```
+
+공동 인터페이스는 `InspectPart`와 `PickPlace`다. [VerifyPlace](../bearing_workcell_interfaces/srv/VerifyPlace.srv)는 SO-101이 물러난 뒤 파트 A가 트레이 안착을 확인하는 내부 서비스 `/workcell/verify_place`에 쓴다. 위 명령은 설치된 타입을 조회한다.
 
 3. **각 터미널에서** 저장소 루트로 이동하고 다음 환경을 불러온다. 두 터미널이 같은 ROS 도메인과 가상환경을 사용해야 한다.
 
@@ -137,7 +148,7 @@ do
 done
 ```
 
-여기까지는 파트 A 독립 시험에 필요한 패키지다. [팀 제어기 시험](UT01.md#팀-제어기-시험-재현-절차)에서는 네 패키지를 빌드하기 전에 `nav2_msgs`도 확인한다. 팀 제어기가 시작할 때 읽는 액션 메시지이며, 노트북에서 Nav2 주행 서버를 실행할 필요는 없다.
+여기까지는 파트 A 독립 시험에 필요한 패키지다. [팀 제어기 시험](UT01.md#팀-제어기-시험-재현-절차)에서는 `bearing_description`과 `bearing_logistics`를 포함한 다섯 패키지를 빌드하기 전에 `nav2_msgs`도 확인한다. 팀 제어기가 시작할 때 읽는 액션 메시지이며, 노트북에서 Nav2 주행 서버를 실행할 필요는 없다.
 
 로컬 임시 결합 플러그인은 파트 A 독립 시험에만 쓴다. 팀 통합 전에는 공동 모델과 서비스 어댑터를 별도로 확인한다.
 
@@ -162,7 +173,7 @@ nvidia-smi
 cd ~/projects/bearing-part-a-20261212
 source .vscode/part-a.bash
 cd bearing_ws
-colcon build --packages-select bearing_interfaces --cmake-args -DAMENT_CMAKE_SYMLINK_INSTALL=OFF
+colcon build --packages-select bearing_interfaces bearing_workcell_interfaces --cmake-args -DAMENT_CMAKE_SYMLINK_INSTALL=OFF
 source install/local_setup.bash
 colcon build --symlink-install --packages-select bearing_workcell \
   --cmake-args -DPython3_EXECUTABLE="$VIRTUAL_ENV/bin/python3"
@@ -172,6 +183,7 @@ cd ..
 source .vscode/part-a.bash
 ros2 interface show bearing_interfaces/srv/InspectPart
 ros2 interface show bearing_interfaces/action/PickPlace
+ros2 interface show bearing_workcell_interfaces/srv/VerifyPlace
 python -m pytest -q -p no:cacheprovider bearing_ws/src/bearing_workcell/test
 python -m bearing_workcell.survey
 ```

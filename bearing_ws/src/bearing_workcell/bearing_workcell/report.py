@@ -114,9 +114,10 @@ def inspection(file, debug_images=None):
     frame = file.with_name(source_filename(data))
     if data.get('sha256') and sha256(frame.read_bytes()).hexdigest() != data['sha256']:
         raise ValueError('Source checksum mismatch')
+    discarded = data.get('discarded') is True
     stamp = data.get('camera', {}).get('stamp_ns')
     debug = None
-    if debug_images and isinstance(stamp, int):
+    if not discarded and debug_images and isinstance(stamp, int):
         debug = picture(debug_images/f'{stamp}.jpg')
     other = data.get('alternate')
     alternate = None
@@ -125,12 +126,16 @@ def inspection(file, debug_images=None):
         if sha256(second.read_bytes()).hexdigest() != other['sha256']:
             raise ValueError('Alternate source checksum mismatch')
         alternate = dict(before=picture(second), after=picture(file.with_name('alternate-roi.png')),
-                         stamp=other['camera']['stamp_ns'], result=other['result'],
+                         stamp=other['camera']['stamp_ns'], result=None if discarded else other['result'],
                          focus=other.get('marker_focus'), stamp_text=str(other['camera']['stamp_ns']),
-                         scores=other.get('candidates', []), wait=other.get('frame_wait_ms'),
+                         scores=[] if discarded else other.get('candidates', []), wait=other.get('frame_wait_ms'),
                          inference=other.get('inference_and_geometry_ms'))
+    if discarded:
+        # Preserve verified source frames and timing without suggesting a usable pick.
+        data = {k: v for k, v in data.items() if k in (
+            'result', 'camera', 'error', 'marker_focus', 'frame_wait_ms', 'inference_and_geometry_ms')}
     initial = other if data.get('recapture') == 'confirmed' else data
-    return dict(name=file.parent.name, result=data['result'], before=picture(frame),
+    return dict(name=file.parent.name, result=data['result'], before=picture(frame), discarded=discarded,
                 recapture=data.get('recapture'), alternate=alternate,
                 initial_reason=initial.get('hold_reason'), block=data.get('recapture_block'),
                 focus=data.get('marker_focus'), stamp_text=str(stamp) if stamp is not None else None,

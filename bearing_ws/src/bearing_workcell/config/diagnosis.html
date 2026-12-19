@@ -91,13 +91,17 @@ if(data.inspections.length)tab('Jetson 검사 근거',box=>select(box,data.inspe
  const x=data.inspections[i], r=x.result
  stats(b,[['처리 시간',r.step_ms+' ms'],['프레임 대기',(x.timing[0]??'—')+' ms'],['기하와 추론',(x.timing[1]??'—')+' ms'],['포화 비율',(r.glare_pixel_ratio*100).toFixed(2)+'%']])
  const scores=items=>items.map(([c,v])=>(c?'표식':'링')+' '+v.toFixed(3)).join('　')||'판정 후보 없음'
- el(b,'h2',x.advice);el(b,'p',scores(x.scores))
+ el(b,'h2',x.discarded?'검사 결과 폐기 · 집기 금지 · '+x.advice:x.advice)
+ if(!x.discarded)el(b,'p',scores(x.scores))
  if(x.method)el(b,'p','표면 검사 '+x.method+'　·　정지 중심 편차 '+mm(x.offset))
  let row=el(b,'div',null,'figure');photo(row,'보드가 받은 원본',x.before);photo(row,'검사 영역 · 확대',x.after,true)
  if(x.debug)photo(b,'같은 촬영 시각의 디버그 영상 · 표시용 JPEG',x.debug)
  el(b,'p','검사 기록 '+x.name+'　·　프레임 '+(x.stamp_text??'없음')+' ns')
  if(x.focus!=null)el(b,'p','마커 선명도 '+x.focus.toFixed(3))
- if(x.recapture){
+ if(x.discarded&&x.alternate){
+  const a=x.alternate, other=el(b,'div',null,'figure')
+  photo(other,'폐기된 비교 원본 · '+a.stamp_text+' ns',a.before);photo(other,'비교 검사 영역',a.after,true)
+ }else if(x.recapture){
   const ok=x.recapture==='confirmed', a=x.alternate
   const reason={focus_uncertain:'초점 저하',reflection_uncertain:'국소 반사',surface_uncertain:'표면 판정 불확실'}
   const block={stop_mismatch:'동일 위치 또는 새 검사 영상 확인 실패',focus_not_restored:'선명도 회복 부족',

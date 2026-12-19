@@ -1,7 +1,8 @@
 """MOD-01/02. One request = one feed, until the requester explicitly resets."""
 import asyncio
 from enum import IntEnum
-from math import isfinite
+from math import dist, isfinite
+from random import Random
 from time import monotonic
 
 from gazebo_msgs.srv import GetEntityState, GetModelList, SetEntityState
@@ -93,9 +94,27 @@ def staged_part(names, index):
     return candidates[0]
 
 
+def spawn_position(start, seed, index):
+    """Offset the loose bearing only. A retry of the same serial gets the same pose."""
+    if seed == -1:
+        return start
+    dx, dy = BENCH['spawn_half_range_m']
+    radius = max(spec[1] for spec in BENCH['bearings'].values())/2
+    clearance = radius + BENCH['pick_tolerance_m']
+    if not (0 <= dx <= BENCH['belt_width_m']/2-clearance and
+            0 <= dy <= BENCH['belt_end_margin_m']-clearance):
+        raise RuntimeError('Invalid simulated belt entry range')
+    rng = Random(f'{seed}:{index}')
+    x, y, z = start
+    return x + rng.uniform(-dx, dx), y + rng.uniform(-dy, dy), z
+
+
 class GazeboBelt:
     """Set the part down once, then drive only the contact surface. No pose forcing in transit."""
-    def __init__(self, node, part, trial=0, *, route_feed=False):
+    def __init__(self, node, part, trial=0, *, route_feed=False, spawn_seed=-1):
+        if spawn_seed < -1 or (spawn_seed != -1 and not route_feed):
+            raise ValueError('A nonnegative spawn_seed requires a mixed conveyor')
+        self.spawn_seed = spawn_seed
         self.trial = trial
         self.index = 0
         group = ReentrantCallbackGroup()
@@ -143,7 +162,16 @@ class GazeboBelt:
         await self.set_body('tread', (x, y0, self.surface_z), 0., deadline)
         if not active():
             return
-        await self.set_body(body, self.start, 0., deadline)
+        entry = spawn_position(self.start, self.spawn_seed, self.index)
+        # Predict the stop before moving. Neither sensor feedback nor the final
+        # observation is used to choose the reference for the 3 mm transport check.
+        expected = self.goal
+        if self.spawn_seed != -1:
+            dx, dy = entry[0]-x, entry[1]-y0
+            expected = (self.goal[0]+dx, y1+dy, self.goal[2])
+            self.logger.info(f'{body} spawn_seed={self.spawn_seed} '
+                             f'dx_mm={dx*1000:.3f} dy_mm={dy*1000:.3f} expected_xyz={expected}')
+        await self.set_body(body, entry, 0., deadline)
         await asyncio.sleep(poll)
         if not active():
             return
@@ -196,7 +224,10 @@ class GazeboBelt:
         # Stop or reset may have arrived while waiting for the last measurement.
         if not active():
             return
-        error = sum((a-b)**2 for a, b in zip(actual, self.goal)) ** 0.5
+        error = dist(actual, expected)
+        if self.spawn_seed != -1:
+            self.logger.info(f'{body} nominal_delta_mm={dist(actual, self.goal)*1000:.3f} '
+                             f'transport_error_mm={error*1000:.3f}')
         self.logger.info(f'contact feed: xyz={actual}, error={error*1000:.3f} mm')
         if not isfinite(error) or error > BENCH['pick_tolerance_m']:
             raise RuntimeError('Bearing outside pickup tolerance')

@@ -1,0 +1,8 @@
+# Internal A-only measurement after RETRACT_CLEAR. See docs/08 ROS-SRV-05.
+string target_slot
+int32 pocket_idx
+---
+bool placed
+float32 place_err_mm
+int32 step_ms
+string fail_code
