@@ -21,37 +21,38 @@
 
 ### 1.2 후보 모델 및 평가 설계 (SSAFY GMS 프록시)
 
-* **후보 모델군 (SSAFY GMS 제공 기준 — 트랙별 집중 3종, 최종 2개 모델 분리 채택)**:
-  * **트랙 A (경량/고속군 → `LLM_MODEL_TRACK_A`)**: `gpt-4.1-nano`, `gpt-4o-mini`, `gemini-2.5-flash-lite`
-  * **트랙 B (정밀/분석군 → `LLM_MODEL_TRACK_B`)**: `gpt-4o-mini`, `gpt-4.1-mini`, `gemini-2.5-flash` *(GMS 프로바이더별 Base URL `GMS_BASE_URL` / `GMS_GEMINI_BASE_URL` 가용성 사전 확인 후 확정)*
-* **평가 데이터셋 (자동 벤치마크 스크립트 — Gate 2 `baseline_sim` 직후 구축)**:
-  * **트랙 A 테스트 케이스 (`6건` — `fail_code`별 1건 + 복합 장애 1건)**: 각 장애 직전 `events.jsonl` `15줄` 타임라인 입력 (`window_events=15`)
+* **후보 모델군 (SSAFY GMS 실 제공 카탈로그 기준 — 트랙별 분리 평가)**:
+  * **트랙 A (경량/고속군 → `LLM_MODEL_TRACK_A`)**: `gpt-5-nano` (`gpt-4.1-nano` 미제공 대체), `gpt-4o-mini`, `gemini-2.5-flash-lite`
+  * **트랙 B (정밀/분석군 → `LLM_MODEL_TRACK_B`)**: `gpt-4o-mini`, `gpt-4.1-mini`, `gpt-5-mini`, `gemini-2.5-flash` *(OpenAI: `Authorization: Bearer` · Gemini: `v1beta :generateContent` + `x-goog-api-key` 분리 적용)*
+* **평가 데이터셋 (자동 벤치마크 스크립트 — `benchmark_llm.py`)**:
+  * **트랙 A 테스트 케이스 (`6건` — `fail_code`별 1건 + 복합 장애 1건)**: 각 장애 직전 `events` 타임라인 입력 (`window_events=15`)
   * **트랙 B 테스트 케이스 (`4건`)**: `exp_tag`별 평균 지표 비교, 최대 도킹 오차 run 추적, `Baseline` vs `imp1` 개선율(%) 계산 및 배치 요약 생성
 * **정량 평가 지표**:
-  1. **정확도 / 수치 일치율 (%)**: 실제 `runs.csv`/`events.jsonl` 원본 수치와 `fail_code` 근본 원인을 환각 없이 정확히 지목한 비율
-  2. **형식 준수율 (%)**: 트랙 A의 경우 3줄 이내(원인/근거/작업자 조치) JSON/텍스트 스키마 준수 여부
+  1. **실시간 LLM 성공률 (`live_ok`) & 정확도 / 수치 일치율 (%)**: 실제 `runs`/`events` 원본 수치와 `fail_code` 근본 원인을 환각 없이 정확히 지목한 비율
+  2. **형식 준수율 (%)**: 트랙 A의 경우 3줄 이내(원인/근거/작업자 조치) 스키마 준수 여부
   3. **평균 응답 시간 (`ms`)**: `timeouts_ms.llm_agent (5000ms)` 이내 안정 응답 여부
-  4. **크레딧 비용 (`Credit / 100 calls`)**: SSAFY GMS 크레딧 효율
+  4. **크레딧 & 평균 토큰 효율**: SSAFY GMS 공시 크레딧 (`Credit/call`) 및 평균 토큰 소모량
 
-### 1.3 모델 비교 평가 결과표 (Gate 3 실측 후 기입)
+### 1.3 모델 비교 평가 결과표 (2026-12-19 SSAFY GMS 실측 결과)
 
-#### 트랙 A — 이상 원인 3줄 진단 (`POST /api/agent/diagnose`)
-| 후보 모델 | 원인·Tool 정확도 (%) | 3줄 형식 준수 (%) | 평균 응답시간 (ms) | 크레딧 (C) | 비고 / 채택 여부 |
+#### 트랙 A — 이상 원인 3줄 진단 (`POST /api/agent/diagnose`, 6케이스)
+| 후보 모델 | Live 성공률 (`live_ok`) | 원인 정확도 (%) | 3줄 형식 준수 (%) | 평균 응답시간 (ms) | 평균 토큰 / 공시 크레딧 | 비고 / 채택 여부 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| `gpt-5-nano` | `0/6` *(폴백)* | `100.0%` *(폴백)* | `100.0%` | `1645.8` | `0` / `1 C` | `chat.completions` 호환 실패로 전건 Rule 폴백 · 제외 |
+| `gpt-4o-mini` | `6/6` | `100.0%` | `100.0%` | `3382.7` | `820.2 tok` / `2 C` | 정상 동작하나 Gemini 대비 지연 2.3배 · 비용 2배 |
+| **`gemini-2.5-flash-lite`** | **`6/6`** | **`100.0%`** | **`100.0%`** | **`1478.3`** | `1063.0 tok` / **`1 C`** | **최고속(`1.48s`) · 최저 크레딧(`1 C`) · 100% 정확 → 최종 채택** |
+
+#### 트랙 B — 자연어 로그 조회 & 배치 리포트 (`POST /api/agent/query`, `/report`, 4케이스)
+| 후보 모델 | Live 성공률 (`live_ok`) | 수치 무환각률 (%) | 평균 응답시간 (ms) | 평균 토큰 / 공시 크레딧 | 비고 / 채택 여부 |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| `gpt-4.1-nano` | *TBD* | *TBD* | *TBD* | *TBD* | |
-| `gpt-4o-mini` | *TBD* | *TBD* | *TBD* | *TBD* | |
-| `gemini-2.5-flash-lite` | *TBD* | *TBD* | *TBD* | *TBD* | |
+| `gpt-4o-mini` | `4/4` | `100.0%` | `5435.2` *(>5s)* | `1738.2 tok` / `2 C` | 정확하나 평균 응답시간이 `5000ms` SLA 상한 초과 |
+| `gpt-4.1-mini` | `4/4` | `100.0%` | `5414.8` *(>5s)* | `3362.2 tok` / `4 C` | 정확하나 토큰 최다·평균 응답시간 `5000ms` 초과 |
+| `gpt-5-mini` | `0/4` *(폴백)* | `75.0%` | `1111.2` | `0` / `5 C` | `chat.completions` 호환 실패 · 제외 |
+| **`gemini-2.5-flash`** | **`4/4`** | **`100.0%`** | **`2098.5`** | `2257.8 tok` / `30 C` | **유일하게 `5000ms` SLA 내(`2.10s`, 2.6배 빠름) · 100% 무환각 → 최종 채택** |
 
-#### 트랙 B — 자연어 로그 조회 & 배치 리포트 (`POST /api/agent/query`, `/report`)
-| 후보 모델 | 수치 무환각률 (%) | 인사이트/요약 품질 (5점) | 평균 응답시간 (ms) | 크레딧 (C) | 비고 / 채택 여부 |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| `gpt-4o-mini` | *TBD* | *TBD* | *TBD* | *TBD* | |
-| `gpt-4.1-mini` | *TBD* | *TBD* | *TBD* | *TBD* | |
-| `gemini-2.5-flash` | *TBD* | *TBD* | *TBD* | *TBD* | |
-
-* **최종 채택 결론 *(Gate 3 실측 완료 후 작성)***:
-  * 트랙 A 채택 모델: `TBD` (사유: ...)
-  * 트랙 B 채택 모델: `TBD` (사유: ...)
+* **최종 채택 결론 *(2026-12-19 실측 확정)***:
+  * 트랙 A 채택 모델: **`gemini-2.5-flash-lite`** (사유: `live_ok=6/6`, 원인·형식 `100%`, 평균 `1478.3ms`로 `gpt-4o-mini` 대비 **2.3배 빠르고** GMS 비용도 최저 **`1 Credit`**)
+  * 트랙 B 채택 모델: **`gemini-2.5-flash`** (사유: `live_ok=4/4`, 수치 무환각 `100%`, 평균 `2098.5ms`로 `gpt-4o-mini`/`gpt-4.1-mini`(`~5420ms`) 대비 **2.6배 빠르며 `5000ms` SLA를 유일하게 안정 충족**; 비실시간/저빈도 조회이므로 `30 C` 비용 허용 가능)
 
 ---
 
@@ -125,3 +126,15 @@
   - **Before**: 실물 Dobot `move_to()`에 바닥 Z(`210~270mm`) 전달·없는 메서드 호출(`AttributeError`) 위험, 마커 유실 시 벽면 블라인드 전진(`0.04 m/s`), `target_dx_m` 불일치(`0.30` vs `0.16`), 5-노드 배포 설정 부재
   - **After**: `bearing_logistics` 단위 테스트 **45/45 통과**, Gazebo E2E(`PrecisionDock` + `Dobot` 흡착컵) 1배치 완주 검증 및 월요일 실물 즉시 브링업 패키지 완비
 - **캡처/증빙 경로**: `bearing_ws/src/bearing_logistics/`, `docs/logs/EXPERIMENT_WORKLOG.md`
+
+### [단계: 진행 중] [2026-12-19] [담당: 파트 B] SSAFY GMS 실측 벤치마크 & 현장형 Read-Only 관제 에이전트 4종 고도화 (`DEC-050`)
+- **사용 에이전트**: Antigravity (파트 B)
+- **프롬프트 요약**:
+  - SSAFY GMS 실 카탈로그·가이드 기준으로 OpenAI + Gemini 멀티프로바이더 에이전트를 구현·실측해 최적 2모델을 확정하고, 실제 생산 현장에서 설비/생산기술 엔지니어가 바로 활용할 수 있는 Read-Only 관제 서비스로 고도화해 줘.
+- **결과 요약**:
+  - Gemini `v1beta :generateContent` (`x-goog-api-key`) Tool-Calling 구현 후 `benchmark_llm.py` 실측으로 `gemini-2.5-flash-lite`(Track A, `1478.3ms`) · `gemini-2.5-flash`(Track B, `2098.5ms`) 확정
+  - 선제 병목·드리프트 진단(`POST /api/agent/health-brief` · `get_cell_health_brief`), 진단 시 실시간 `interrupted_slots`/`recurring_count` 연동, Vue UI `GMS Live`·Tool·DB 근거 뷰어·프리셋 질문 4종·리포트 `.md` 내보내기 구현 및 전 엔드포인트 라이브 검증(`fallback=False`) 완료
+- **Before → After (전후 비교)**:
+  - **Before**: OpenAI Bearer 클라이언트 단일 지원으로 Gemini 호출 불가(`fallback=True`), `gpt-4o-mini`/`4.1-mini` Track B `~5.4s`로 SLA(`5s`) 초과, UI에 호출 근거/선제 병목 분석 부재
+  - **After**: Track A/B 모두 `~1.5~2.6s` 내 `5000ms` SLA 충족(`100%` 무환각), 사후 장애 대응뿐 아니라 2-Slot 대기·도킹 드리프트 선제 브리핑까지 완비
+- **캡처/증빙 경로**: `mes_app/`, `docs/07_LLM모델선정_및_AI활용기록.md` 1.3절, `docs/logs/DECISION_LOG.md` (`DEC-050`)

@@ -469,3 +469,10 @@
 - **배경** · 월요일 실물 투입 전 코드 감사에서 (1) `PyDobotPlusTransport.enqueue_ptp()`가 작업대 바닥 기준 Z(`210~270mm`)를 Dobot 로컬 원점 API에 그대로 보내 물리 상한을 초과하는 문제와 `home()`/`suck()`/`_set_queued_cmd_stop_exec()` 시그니처 불일치, (2) `PrecisionDockController`가 `APPROACH` 중 마커 미검출 시 `0.04 m/s` 블라인드 전진하는 충돌 위험, (3) `target_dx_m` 불일치(`0.30` vs `0.16`) 및 카메라 `calibration_yaml` 부재가 확인됐다.
 - **고려한 대안** · (A) 실물만 Dobot 로컬 Z로 따로 관리하는 안 vs (B) 시뮬·IK·추후 학습 좌표계와 일치하도록 티칭 저장소([dobot_teach.yaml](../../bearing_ws/src/bearing_logistics/config/dobot_teach.yaml), `bearing_interfaces` 동결 유지)와 컨트롤러는 `world_abs_mm`로 통일하고 실물 전송층(`PyDobotPlusTransport.to_local_z_mm()`)에서만 `table_height_abs_mm=180mm`를 감산·범위 검사하는 안.
 - **선택 근거** · 향후 학습/Sim-to-Real 확장성과 작업대 안전을 모두 확보하기 위해 (B)를 채택했다. 도킹 `APPROACH`는 마커 미검출 시 정지 후 `blind_abort_s` 초과 시 즉시 `DOCK_TOL_EXCEED`로 중단하도록 강화했고, 전면 카메라 토픽 리맵·`calibration_yaml` fallback 및 5-노드 배포 번들([config/network/](../../bearing_ws/src/bearing_logistics/config/network))을 분리 추가했다.
+
+## DEC-050 · SSAFY GMS Gemini v1beta 멀티프로바이더 라우팅 및 선제 병목·드리프트 진단(`health-brief`) 채택
+
+- **일자와 범위** · 2026-12-19, 강주호, `mes_app/` (`agent.py`, `analytics.py`, `main.py`, `config.py`, `App.vue`, `docs/07`).
+- **배경** · SSAFY GMS 실측 벤치마크에서 OpenAI 계열(`gpt-4o-mini`/`gpt-4.1-mini`)은 Track B 평균 응답시간이 `~5420ms`로 `5000ms` SLA를 초과했고 `gpt-5-nano`/`gpt-5-mini`는 `chat.completions` 호출이 실패(`0/6`, `0/4`)했다. 반면 Gemini(`gemini-2.5-flash-lite` · `gemini-2.5-flash`)는 GMS에서 OpenAI Bearer와 다른 `x-goog-api-key` + `v1beta :generateContent` 엔드포인트를 요구했다.
+- **고려한 대안** · (A) OpenAI 단일 클라이언트만 유지하고 `gpt-4o-mini` 단독 운용, (B) `agent.py` 내부에 `httpx` 기반 Gemini `v1beta` Tool-Calling 경로를 분리 구현하고 실측 최적 2모델(`gemini-2.5-flash-lite` + `gemini-2.5-flash`)을 채택.
+- **선택 근거** · (B)를 채택해 외부 의존성 추가 없이 Track A `1478.3ms`(1 Credit, `6/6`) · Track B `2098.5ms`(`4/4`, 2.6배 고속)로 `5000ms` SLA를 안정 충족했다. 추가로 사후 진단 외에 `POST /api/agent/health-brief`로 2-Slot 대기 비율·도킹 드리프트 추세·재발 장애를 선제 브리핑하고, UI에 `GMS Live`/`Fallback`·Tool·DB 근거 뷰어를 노출했다.

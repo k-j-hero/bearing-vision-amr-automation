@@ -136,6 +136,11 @@ class AgentReportRequest(BaseModel):
     target_jig_ver: Optional[str] = None
 
 
+class HealthBriefRequest(BaseModel):
+    exp_tag: Optional[str] = None
+    recent_batches: int = Field(default=12, ge=2, le=30)
+
+
 def extract_ingest_rows(body: Dict[str, Any]) -> List[Any]:
     """Accept both docs/08 ('items') and log_shipper.py ('rows') batch keys."""
     if "items" in body and isinstance(body["items"], list):

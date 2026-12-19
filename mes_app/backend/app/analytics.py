@@ -445,3 +445,141 @@ async def runs_summary(
         },
         "top_rows": top_rows,
     }
+
+
+async def cell_health_brief(
+    sess: AsyncSession,
+    *,
+    exp_tag: Optional[str] = None,
+    recent_batches: int = 12,
+    dock_pos_tol_mm: float = 10.0,
+    dock_yaw_tol_deg: float = 3.0,
+) -> Dict[str, Any]:
+    """Read-Only SQL line health, 2-slot bottleneck, docking drift, and recurring-fault summary."""
+    where_sql, params = _build_runs_where(exp_tag=exp_tag, include_dev=True)
+    cycle_sql = text(
+        f"""
+        SELECT
+            COUNT(*) FILTER (WHERE record_type = 'CYCLE') AS cycle_n,
+            COUNT(*) FILTER (WHERE record_type = 'CYCLE' AND verdict = 'OK') AS ok_n,
+            COUNT(*) FILTER (WHERE record_type = 'CYCLE' AND verdict = 'NG') AS ng_n,
+            COUNT(*) FILTER (WHERE record_type = 'CYCLE' AND handover_wait_ms > 0) AS wait_events_n,
+            COALESCE(SUM(handover_wait_ms) FILTER (WHERE record_type = 'CYCLE'), 0) AS wait_total_ms,
+            AVG(handover_wait_ms) FILTER (WHERE record_type = 'CYCLE' AND handover_wait_ms > 0) AS wait_nonzero_avg,
+            AVG(place_err_mm) FILTER (WHERE record_type = 'CYCLE' AND place_err_mm IS NOT NULL) AS place_avg,
+            PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY place_err_mm)
+                FILTER (WHERE record_type = 'CYCLE' AND place_err_mm IS NOT NULL) AS place_p95,
+            COUNT(*) FILTER (WHERE record_type = 'BATCH') AS batch_n,
+            COALESCE(SUM(recovery_ms) FILTER (WHERE recovery_ms > 0), 0) AS recovery_total_ms,
+            COUNT(*) FILTER (WHERE recovery_ms > 0) AS recovery_n
+        FROM runs
+        {where_sql}
+        """
+    )
+    row = (await sess.execute(cycle_sql, params)).mappings().one()
+
+    # Recent batch dock errors (oldest->newest slice for drift trend detection)
+    b_where, b_params = _build_runs_where(exp_tag=exp_tag, record_type="BATCH", include_dev=True)
+    b_params["lim"] = max(2, min(30, int(recent_batches)))
+    batch_sql = text(
+        f"""
+        SELECT run_id, dock_pos_err_mm, dock_yaw_err_deg, total_ms, fail_code, recorded_at
+        FROM runs
+        {b_where}
+        ORDER BY recorded_at DESC, id DESC
+        LIMIT :lim
+        """
+    )
+    recent_batch_rows = [dict(r) for r in (await sess.execute(batch_sql, b_params)).mappings().all()]
+    pos_vals = [float(r["dock_pos_err_mm"]) for r in reversed(recent_batch_rows) if r.get("dock_pos_err_mm") is not None]
+    yaw_vals = [float(r["dock_yaw_err_deg"]) for r in reversed(recent_batch_rows) if r.get("dock_yaw_err_deg") is not None]
+
+    dock_trend_delta_mm: Optional[float] = None
+    if len(pos_vals) >= 4:
+        mid = len(pos_vals) // 2
+        early_avg = sum(pos_vals[:mid]) / mid
+        late_avg = sum(pos_vals[mid:]) / (len(pos_vals) - mid)
+        dock_trend_delta_mm = round(late_avg - early_avg, 3)
+
+    dock_pos_max = round(max(pos_vals), 3) if pos_vals else None
+    dock_pos_avg = round(sum(pos_vals) / len(pos_vals), 3) if pos_vals else None
+    dock_yaw_max = round(max(yaw_vals), 3) if yaw_vals else None
+
+    # Recurring faults in runs & events
+    fault_sql = text(
+        f"""
+        SELECT fail_code, COUNT(*) AS cnt
+        FROM runs
+        {where_sql}
+        GROUP BY fail_code
+        ORDER BY cnt DESC
+        """
+    )
+    fault_counts = {
+        r["fail_code"]: int(r["cnt"])
+        for r in (await sess.execute(fault_sql, params)).mappings().all()
+        if r["fail_code"] != "NONE"
+    }
+
+    cycle_n = int(row["cycle_n"] or 0)
+    ok_n = int(row["ok_n"] or 0)
+    ng_n = int(row["ng_n"] or 0)
+    wait_events_n = int(row["wait_events_n"] or 0)
+    wait_ratio_pct = round((wait_events_n / cycle_n) * 100.0, 1) if cycle_n > 0 else 0.0
+    yield_pct = round((ok_n / cycle_n) * 100.0, 1) if cycle_n > 0 else None
+
+    warnings: List[str] = []
+    severity = "HEALTHY"
+    if dock_pos_max is not None and dock_pos_max > dock_pos_tol_mm:
+        severity = "CRITICAL"
+        warnings.append(f"도킹 위치 오차 최대 {dock_pos_max}mm로 허용치({dock_pos_tol_mm}mm) 초과")
+    elif dock_pos_avg is not None and dock_pos_avg >= dock_pos_tol_mm * 0.75:
+        severity = "CAUTION"
+        warnings.append(f"최근 도킹 평균 오차 {dock_pos_avg}mm로 허용치({dock_pos_tol_mm}mm)의 75% 이상 근접")
+    if dock_trend_delta_mm is not None and dock_trend_delta_mm >= 1.5:
+        if severity == "HEALTHY":
+            severity = "CAUTION"
+        warnings.append(f"도킹 오차 상승 추세(+{dock_trend_delta_mm}mm) 감지 — 마커/가이드 점검 권장")
+    if dock_yaw_max is not None and dock_yaw_max > dock_yaw_tol_deg:
+        severity = "CRITICAL"
+        warnings.append(f"도킹 각도 오차 최대 {dock_yaw_max}°로 허용치({dock_yaw_tol_deg}°) 초과")
+    if wait_ratio_pct >= 20.0:
+        if severity == "HEALTHY":
+            severity = "CAUTION"
+        warnings.append(f"2-Slot 대기 병목(WAIT_AVAILABLE_SLOT) 비율 {wait_ratio_pct}% — 물류 회수 주기 병목")
+    if sum(fault_counts.values()) >= 2:
+        if severity == "HEALTHY":
+            severity = "CAUTION"
+        top_fc, top_cnt = next(iter(fault_counts.items()))
+        warnings.append(f"장애 재발 감지: {top_fc} {top_cnt}회 (복구 누적 {int(row['recovery_total_ms'] or 0)}ms)")
+
+    return {
+        "exp_tag_filter": exp_tag or "ALL",
+        "severity": severity,
+        "warnings": warnings,
+        "cycle_n": cycle_n,
+        "batch_n": int(row["batch_n"] or 0),
+        "yield_pct": yield_pct,
+        "ng_n": ng_n,
+        "handover_wait": {
+            "wait_events_n": wait_events_n,
+            "wait_ratio_pct": wait_ratio_pct,
+            "wait_total_ms": int(row["wait_total_ms"] or 0),
+            "wait_avg_nonzero_ms": _round_opt(row["wait_nonzero_avg"], 1),
+        },
+        "precision": {
+            "place_err_avg_mm": _round_opt(row["place_avg"], 3),
+            "place_err_p95_mm": _round_opt(row["place_p95"], 3),
+            "dock_pos_avg_mm": dock_pos_avg,
+            "dock_pos_max_mm": dock_pos_max,
+            "dock_pos_tol_mm": dock_pos_tol_mm,
+            "dock_trend_delta_mm": dock_trend_delta_mm,
+            "dock_yaw_max_deg": dock_yaw_max,
+            "dock_yaw_tol_deg": dock_yaw_tol_deg,
+        },
+        "faults": {
+            "by_fail_code": fault_counts,
+            "recovery_n": int(row["recovery_n"] or 0),
+            "recovery_total_ms": int(row["recovery_total_ms"] or 0),
+        },
+    }

@@ -512,4 +512,17 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
   - 파트 A 회귀 검증: `check_batch_recovery.py` **7 / 7 통과**, `check_stop_race.py` **16 / 16 통과**.
   - **라이브 Gazebo Full E2E 1배치 완주 (`gazebo_logistics_cell.launch.py gui:=false enable_orchestrator:=true auto_start:=true enable_mes_bridge:=false`)**: `CYCLE` 12회(2-Slot 교대) → `DOCKED_FOR_LOAD` (`dock_pos_err_mm=7.01mm`, `yaw=0.26°`) → Dobot `LOAD_TO_AMR` → 하역 복귀 도킹 `RETURN_DOCKED` → Dobot `RETURN_TO_SLOT` → **`BATCH` 1배치 완주** (`runs.csv`: `total_ms=69944`, `dock_pos_err_mm=7.238`, `dock_yaw_err_deg=0.104`, `fail_code=NONE`).
 - **남은 항목** ·
-  - 호스트 `sudo apt install ros-humble-laser-filters ros-humble-rmw-cyclonedds-cpp` 및 Docker 소켓 권한(PG16 E2E 확인), GMS API 키 확보 후 LLM 벤치마크(`F-B28`), 월요일 실물 연동(`OP-05`/`IT-02`).
+  - 호스트 `sudo apt install ros-humble-laser-filters ros-humble-rmw-cyclonedds-cpp` 및 Docker 소켓 권한(PG16 E2E 확인), 월요일 실물 연동(`OP-05`/`IT-02`).
+
+## 2026-12-19 · 파트 B · SSAFY GMS LLM 벤치마크 확정(`F-B28`) 및 현장형 Read-Only AI 관제 서비스 4종 고도화
+
+- **담당 및 기준** · 강주호, `feat/b-mes-and-recovery`, [DEC-050](DECISION_LOG.md#dec-050--ssafy-gms-gemini-v1beta-멀티프로바이더-라우팅-및-선제-병목드리프트-진단health-brief-채택).
+- **현상(근거)** · SSAFY GMS 카탈로그(`30,000 Credit`) 확인 결과 OpenAI(`Bearer`)와 Gemini(`x-goog-api-key` + `v1beta :generateContent`)의 인증/호출 규약이 달랐으며, 기존 MES UI는 Q&A·리포트의 `fallback`/`tools_used`/DB 근거 표시와 선제 병목 분석 기능이 부족했다.
+- **조치(이유)** ·
+  1. [agent.py](../../mes_app/backend/app/agent.py) · [config.py](../../mes_app/backend/app/config.py): Gemini `v1beta :generateContent`(`x-goog-api-key`, `nullable` 스키마 변환) 멀티프로바이더 Tool-Calling 루프와 `gpt-5` 파라미터 안전 분기 구현.
+  2. [benchmark_llm.py](../../mes_app/backend/scripts/benchmark_llm.py) · [docs/07](../07_LLM모델선정_및_AI활용기록.md): Track A(3모델×6건) + Track B(4모델×4건) 실측 후 `gemini-2.5-flash-lite`(Track A) · `gemini-2.5-flash`(Track B) 채택 확정.
+  3. [analytics.py](../../mes_app/backend/app/analytics.py) · [main.py](../../mes_app/backend/app/main.py) · [App.vue](../../mes_app/frontend/src/App.vue): `get_cell_health_brief` + `POST /api/agent/health-brief`(2-Slot 대기·도킹 드리프트·재발 경보), 진단 시 실시간 `interrupted_slots`/`recurring_count` 맥락 연동, UI 근거/Tool/폴백 배지·프리셋 질문 4종·마크다운 복사/다운로드 추가.
+- **검증 결과** ·
+  - `benchmark_llm.py` 라이브 실측: Track A `gemini-2.5-flash-lite` `live_ok=6/6`, 정확도 `100%`, `1478.3ms`(`1 C`) vs `gpt-4o-mini` `3382.7ms` / Track B `gemini-2.5-flash` `live_ok=4/4`, 무환각 `100%`, `2098.5ms` vs `gpt-4o-mini`(`5435.2ms`)·`gpt-4.1-mini`(`5414.8ms`).
+  - `mes_app/frontend` 빌드(`npm run build`, 5.20s) 및 `test_mes_backend_unit.py` **7 / 7 통과** (4.11s).
+  - 라이브 PG16 + SSAFY GMS 4종 엔드포인트 전수 프로브 (`fallback=False`): `/api/agent/diagnose`(`1645ms`), `/api/agent/health-brief`(`1672ms`), `/api/agent/query`(`1526ms`), `/api/agent/report`(`2600ms`) 전건 정상 응답.

@@ -24,8 +24,8 @@ from app.config import Settings
 from app.db import Database
 
 KST = timezone(timedelta(hours=9))
-TRACK_A_MODELS = ("gpt-4.1-nano", "gpt-4o-mini", "gemini-2.5-flash-lite")
-TRACK_B_MODELS = ("gpt-4o-mini", "gpt-4.1-mini", "gemini-2.5-flash")
+TRACK_A_MODELS = ("gpt-5-nano", "gpt-4o-mini", "gemini-2.5-flash-lite")
+TRACK_B_MODELS = ("gpt-4o-mini", "gpt-4.1-mini", "gpt-5-mini", "gemini-2.5-flash")
 
 TRACK_A_CASES = [
     ("bench_a_glare", "VIS_GLARE_FAIL", ["조명", "난반사", "디퓨저", "glare", "D435i"]),
@@ -133,9 +133,8 @@ async def main(allow_fallback: bool = False) -> int:
             cfg = base_settings.model_copy(
                 update={
                     "llm_model_track_a": model,
-                    "gms_base_url": _base_url_for_model(base_settings.gms_base_url, model),
                     "agent_rate_limit_per_min": 200,
-                    "agent_timeout_ms": 8000,
+                    "agent_timeout_ms": 10000,
                 }
             )
             agent = MonitoringAgent(db, cfg)
@@ -174,9 +173,8 @@ async def main(allow_fallback: bool = False) -> int:
             cfg = base_settings.model_copy(
                 update={
                     "llm_model_track_b": model,
-                    "gms_base_url": _base_url_for_model(base_settings.gms_base_url, model),
                     "agent_rate_limit_per_min": 200,
-                    "agent_timeout_ms": 10000,
+                    "agent_timeout_ms": 12000,
                 }
             )
             agent = MonitoringAgent(db, cfg)

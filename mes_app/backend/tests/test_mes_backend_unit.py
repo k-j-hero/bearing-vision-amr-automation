@@ -172,3 +172,89 @@ def test_delta_pct_zero_and_none_safety() -> None:
     assert _delta_pct(10.0, None) is None
     assert _delta_pct(0.0, 5.0) is None
     assert _delta_pct(100.0, 80.0) == -20.0
+
+
+@pytest.mark.asyncio
+async def test_gemini_gms_rest_tool_calling_and_header() -> None:
+    from app.agent import MonitoringAgent
+
+    seen_headers = []
+    call_count = [0]
+
+    async def _gemini_handler(request: httpx.Request) -> httpx.Response:
+        seen_headers.append(request.headers.get("x-goog-api-key"))
+        call_count[0] += 1
+        if call_count[0] == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "usageMetadata": {"promptTokenCount": 120, "candidatesTokenCount": 25},
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {"functionCall": {"name": "get_recovery_sop", "args": {"fail_code": "VIS_GLARE_FAIL"}}}
+                                ]
+                            }
+                        }
+                    ],
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "usageMetadata": {"promptTokenCount": 180, "candidatesTokenCount": 40},
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {"text": "원인: D435i 난반사 초과.\n영향: 적재 일시 대기.\n조치: 디퓨저 점검 후 CONFIRM_RECOVERY."}
+                            ]
+                        }
+                    }
+                ],
+            },
+        )
+
+    transport = httpx.MockTransport(_gemini_handler)
+    cfg = Settings(gms_api_key="test-gms-secret", llm_model_track_a="gemini-2.5-flash-lite")
+    agent = MonitoringAgent(_DownDatabase(), cfg, gemini_transport=transport)
+    res = await agent.diagnose(run_id="r1", fail_code="VIS_GLARE_FAIL")
+
+    assert seen_headers == ["test-gms-secret", "test-gms-secret"]
+    assert res["fallback"] is False
+    assert res["model_used"] == "gemini-2.5-flash-lite"
+    assert len(res["summary_lines"]) == 3
+    assert "get_recovery_sop" in res["tools_used"]
+    assert res["token_usage"] == {"prompt": 300, "completion": 65}
+
+
+@pytest.mark.asyncio
+async def test_health_brief_and_diagnose_slot_interlock_context() -> None:
+    hub = TelemetryHub()
+    hub.publish_snapshot(
+        {
+            "cell_state": "ERROR",
+            "amr_state": "MOVING_NEXT",
+            "estop_latched": False,
+            "interrupted_slots": [{"slot": "SLOT_B", "fsm": "ON_AMR"}],
+        }
+    )
+    cfg = Settings(gms_api_key="")
+    app = create_app(settings=cfg, db=_DownDatabase(), telemetry=hub)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+        diag = await api.post("/api/agent/diagnose", json={"run_id": "r_slot", "fail_code": "COM_TIMEOUT"})
+        assert diag.status_code == 200
+        d = diag.json()
+        assert d["fallback"] is True
+        assert "RESUME_RETURN" in "\n".join(d["summary_lines"])
+        assert d["interrupted_slots"] == [{"slot": "SLOT_B", "fsm": "ON_AMR"}]
+
+        hb = await api.post("/api/agent/health-brief", json={"exp_tag": "dev_test", "recent_batches": 10})
+        assert hb.status_code == 200
+        b = hb.json()
+        assert b["severity"] == "UNKNOWN"
+        assert b["fallback"] is True
+        assert len(b["brief_lines"]) >= 2
+
+

@@ -26,6 +26,7 @@ from .models import (
     AgentReportRequest,
     DiagnoseRequest,
     EventIngestRow,
+    HealthBriefRequest,
     OperatorCommandRequest,
     RunIngestRow,
     WorkOrderCreate,
@@ -561,12 +562,17 @@ def create_app(
             raise HTTPException(status_code=503, detail=f"Database unavailable: {exc}")
 
     # ------------------------------------------------------------------
-    # API-13 ~ API-15: Read-Only AI Agent Endpoints
+    # API-13 ~ API-15 + Health Brief: Read-Only AI Agent Endpoints
     # ------------------------------------------------------------------
     @app.post("/api/agent/diagnose")
     async def post_agent_diagnose(body: DiagnoseRequest) -> Dict[str, Any]:
         try:
-            return await agent.diagnose(body.run_id, body.fail_code, body.window_events)
+            return await agent.diagnose(
+                body.run_id,
+                body.fail_code,
+                body.window_events,
+                live_snapshot=hub.current_status().get("snapshot"),
+            )
         except RateLimitExceeded as exc:
             raise HTTPException(status_code=429, detail=str(exc))
 
@@ -585,6 +591,17 @@ def create_app(
                 baseline_jig_ver=body.baseline_jig_ver,
                 target_exp_tag=body.target_exp_tag,
                 target_jig_ver=body.target_jig_ver,
+            )
+        except RateLimitExceeded as exc:
+            raise HTTPException(status_code=429, detail=str(exc))
+
+    @app.post("/api/agent/health-brief")
+    async def post_agent_health_brief(body: HealthBriefRequest) -> Dict[str, Any]:
+        try:
+            return await agent.health_brief(
+                exp_tag=body.exp_tag,
+                recent_batches=body.recent_batches,
+                live_snapshot=hub.current_status().get("snapshot"),
             )
         except RateLimitExceeded as exc:
             raise HTTPException(status_code=429, detail=str(exc))
