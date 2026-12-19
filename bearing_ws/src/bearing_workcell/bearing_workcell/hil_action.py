@@ -2,7 +2,7 @@
 import argparse
 from contextlib import suppress
 import json
-from math import dist, isfinite
+from math import isfinite
 import os
 from pathlib import Path
 import platform
@@ -24,7 +24,7 @@ from unique_identifier_msgs.msg import UUID as RosUUID
 from bearing_interfaces.action import PickPlace
 from .hil import finish_worker, require_simulation, spinning, usb_environment
 from .pick_action import ENDPOINT, PICK_PHASES, PickFailure, PickServer, failure_code, record_pick, send_pick, supported, test_goal
-from .settings import BENCH, CFG, OFFSETS, timeout
+from .settings import BENCH, CFG, OFFSETS, entry_error_m, timeout
 
 
 SERVER = 'jetson_sim_pick_server'
@@ -53,8 +53,8 @@ def stopped_belt_goal(goal):
     if not routed_goal(goal):
         return False
     x, y, z = OFFSETS['conveyor_pick_zone']
-    xyz = (goal.pick_x_m, goal.pick_y_m, goal.pick_z_m)
-    return dist(xyz, (x, y, z+part_height(goal.part_type))) <= BENCH['pick_tolerance_m']
+    error = entry_error_m(goal.pick_x_m-x, goal.pick_y_m-y, goal.pick_z_m-(z+part_height(goal.part_type)))
+    return error <= BENCH['pick_tolerance_m']
 
 
 def wire_goal(goal):

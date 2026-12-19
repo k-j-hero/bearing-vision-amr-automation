@@ -1,4 +1,5 @@
 """One BGR + CameraInfo interface for ROS RGB, JPEG, PNG and the mock source."""
+from struct import pack
 from threading import Condition
 from time import monotonic
 
@@ -7,11 +8,31 @@ import numpy as np
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, CompressedImage, Image
 
-from .settings import VISION, resolution, timeout
+from .settings import BELT_FRAME, BENCH, CFG, VISION, resolution, timeout
 
 
-def hil_encoding(frame, info):
-    """Allow only the two measured HIL profiles. Check the bitstream as well as its ROS label."""
+BELT_TOPIC = '/belt_inspection/belt_color'
+TOPIC = '/camera/color'
+
+
+def require_belt_profile():
+    if CFG['system']['mode'] != 'sim' or CFG['system']['exp_tag'] != 'dev_test':
+        raise ValueError('Belt inspection requires a sim/dev_test bench')
+
+
+def hil_encoding(frame, info, *, belt=False):
+    """Keep the belt profile separate from the two existing overhead HIL profiles."""
+    if belt:
+        require_belt_profile()
+        width, height = BENCH['belt_camera']['image_px']
+        # Validate IHDR before decoding. Only 8-bit truecolour PNG is advertised.
+        header = b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' + pack('>II', width, height) + b'\x08\x02'
+        if (not isinstance(frame, CompressedImage) or frame.header != info.header
+                or info.header.frame_id != BELT_FRAME or (info.width, info.height) != (width, height)
+                or not np.isfinite(info.k).all() or min(info.k[0], info.k[4]) <= 0
+                or 'png' not in frame.format.lower() or bytes(frame.data[:len(header)]) != header):
+            raise ValueError('Expected a synchronized lossless Gazebo belt frame')
+        return 'png'
     if (frame.header != info.header or info.header.frame_id != 'camera_d435i_optical_frame'
             or min(info.k[0], info.k[4]) <= 0):
         raise ValueError('HIL expects a synchronized frame and camera intrinsics')
@@ -25,11 +46,17 @@ def hil_encoding(frame, info):
 
 
 class Camera:
-    def __init__(self, node, compressed=False, *, native_png=False):
+    def __init__(self, node, compressed=False, *, native_png=False, belt=False):
+        if belt:
+            require_belt_profile()
+            if not native_png:
+                raise ValueError('Belt inspection requires a lossless simulation stream')
+        self.belt = belt
         if native_png and not compressed:
             raise ValueError("Native PNG requires the compressed image topic")
         self.native_png = native_png
-        self.size = resolution(compressed and not native_png)
+        self.size = (tuple(BENCH['belt_camera']['image_px']) if belt
+                     else resolution(compressed and not native_png))
         self.condition = Condition()
         self.pending = {}
         self.latest = None
@@ -38,12 +65,13 @@ class Camera:
         self.latest_stamp = None
         self.received = 0
         self.timeout = timeout('camera_frame')
-        topic = '/camera/color/image_raw'
+        base = BELT_TOPIC if belt else TOPIC
+        topic = base + '/image_raw'
         if compressed:
             topic += '/compressed'
         node.create_subscription(CompressedImage if compressed else Image, topic,
                                  self.receive, qos_profile_sensor_data)
-        node.create_subscription(CameraInfo, '/camera/color/camera_info',
+        node.create_subscription(CameraInfo, base + '/camera_info',
                                  self.receive, qos_profile_sensor_data)
 
     def receive(self, msg):
@@ -96,9 +124,11 @@ class Camera:
         image, info = pair
         if (info.width, info.height) != self.size or info.k[0] <= 0 or info.k[4] <= 0:
             raise ValueError('Invalid CameraInfo for selected profile')
+        if self.belt:
+            hil_encoding(image, info, belt=True)
         data = np.frombuffer(image.data, dtype=np.uint8)
         if isinstance(image, CompressedImage):
-            if self.native_png and hil_encoding(image, info) != 'png':
+            if self.native_png and not self.belt and hil_encoding(image, info) != 'png':
                 raise ValueError('Native HIL inspection requires lossless PNG')
             bgr = cv2.imdecode(data, cv2.IMREAD_COLOR)
         else:

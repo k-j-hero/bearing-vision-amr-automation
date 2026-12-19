@@ -26,7 +26,7 @@ from bearing_workcell.evidence import dev_path
 from bearing_workcell.hil import usb_environment
 from bearing_workcell.hil_action import SERVER
 from bearing_workcell.pick_action import ENDPOINT, PICK_PHASES, wait
-from bearing_workcell.settings import CFG, LOCAL, timeout
+from bearing_workcell.settings import CFG, LOCAL, PORT, UNIT, timeout
 
 from controller_log import SCOPE
 
@@ -34,6 +34,32 @@ from controller_log import SCOPE
 def operator_target(command):
     # A cycle pause must not release a separately paused logistics worker.
     return {'START': 'ALL', 'PAUSE': 'CYCLE', 'RESUME': 'CYCLE', 'ESTOP': 'ALL'}[command]
+
+
+def require_local_controller(master):
+    """The trial must exercise the A endpoints and B's navigation client."""
+    cycle = master._orchestrator
+    gateway = master._batch_gateway
+    conveyor = cycle._conveyor
+    # B added these optional switches after the original simulation controller.
+    bypass = any(master.has_parameter(name) and master.get_parameter(name).value is not False
+                 for name in ('sim_workcell_mock', 'sim_nav_bypass'))
+    endpoint = tuple(getattr(conveyor, key, None) for key in ('host', 'port', 'unit_id'))
+    if (bypass or getattr(gateway, '_sim_nav_bypass', False)
+            or master.get_parameter('mode').value != 'sim' or gateway._mode != 'sim'
+            or master.get_parameter('auto_start').value is not False or cycle.running
+            or master._cfg['system']['exp_tag'] != 'dev_test'
+            or master._cfg['network']['conveyor_modbus_host'] != LOCAL
+            or endpoint != (LOCAL, PORT, UNIT)):
+        raise RuntimeError('Expected idle local sim/dev_test controller without bypass')
+
+
+def check_master_publishers(node, started):
+    expected = [('bearing_orchestrator', '/')] if started else []
+    for topic in ('/cell/state', '/cell/emergency_stop'):
+        owners = [(pub.node_name, pub.node_namespace) for pub in node.get_publishers_info_by_topic(topic)]
+        if owners != expected:
+            raise ValueError('Unexpected controller publishers on '+topic)
 
 
 def fixed_tray_class(base):
@@ -201,12 +227,9 @@ def controller(channel, folder):
                 raise TimeoutError('COM_TIMEOUT: need one Jetson inspection and action endpoint')
             sleep(.05)
         master = fixed_tray_class(node_class)()
-        if (not master.transport_parked.wait(timeout('operator_cmd_service'))
-                or master._orchestrator.running or master.get_parameter('auto_start').value
-                or master.get_parameter('mode').value != 'sim'
-                or master._cfg['network']['conveyor_modbus_host'] != LOCAL
-                or master._cfg['system']['exp_tag'] != 'dev_test'):
-            raise RuntimeError('Expected an idle, local sim/dev_test controller')
+        require_local_controller(master)
+        if not master.transport_parked.wait(timeout('operator_cmd_service')):
+            raise TimeoutError('COM_TIMEOUT: transport worker did not park')
         require_parked(master)
         print('Controller scope:', SCOPE, '(automatic transport parked)', flush=True)
         pool.add_node(master)

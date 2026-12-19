@@ -87,7 +87,7 @@ def add_bearing(root, part, directory, body_name='bearing', position=None):
         shape(link, name, (0, 0, 0), mesh, '0.80 0.78 0.52' if part=='DUMMY_608' else color, False)
 
 
-def conveyor(root, link):
+def conveyor(root, link, *, gate_open=False):
     x, y, z = OFFSETS['conveyor_pick_zone']
     z += OFFSETS['table_height_abs']
     length, width = BENCH['belt_length_m'], BENCH['belt_width_m']
@@ -126,6 +126,12 @@ def conveyor(root, link):
     shape(link, 'motor', (x-body/2-0.016, mid-length/2+0.02, z-0.027),
           (0.035, 0.041, 0.042), '0.08 0.09 0.105')
     shape(link, 'gate_servo', (x, end+0.019, z-0.005), (0.013, 0.025, 0.023), '0.03 0.20 0.6')
-    shape(link, 'gate', (x+0.025, end-0.006, z+0.009), (0.009, 0.066, 0.005),
-          white, True, (0, 0, pi/4))
+    # Only the opt-in hand-fed simulation parks the gate along the outlet.
+    # Keep the blade and its collision geometry. The diagonal rest position
+    # overlaps a 608ZZ at the positive XY corner of the wider feed window.
+    gx, gy, yaw = (.033, .018, pi/2) if gate_open else (.025, -.006, pi/4)
+    # In the open fixture the underside must also clear the 8 mm chute wall.
+    gate_height = .012 if gate_open else .009
+    shape(link, 'gate', (x+gx, end+gy, z+gate_height), (0.009, 0.066, 0.005),
+          white, True, (0, 0, yaw))
     shape(link, 'pivot', (x, end+0.018, z+0.013), (0.003, 0.004), steel, False)

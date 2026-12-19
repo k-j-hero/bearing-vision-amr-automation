@@ -18,7 +18,7 @@ from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import Bool
 from bearing_interfaces.srv import InspectPart
 
-from .camera import Camera
+from .camera import BELT_TOPIC, TOPIC, Camera, require_belt_profile
 from .evidence import Evidence, InspectionTrace, metadata
 from .hil import require_simulation, spinning, usb_environment
 from .inspection import (INSPECT_TARGET_MS, Inspection, SimulationModel, confirm_weak_surface, estimate,
@@ -26,10 +26,12 @@ from .inspection import (INSPECT_TARGET_MS, Inspection, SimulationModel, confirm
 from .settings import timeout
 
 
-def check_source(node):
-    for topic in ('/camera/color/image_raw/compressed', '/camera/color/camera_info'):
+def check_source(node, *, belt=False):
+    base = BELT_TOPIC if belt else TOPIC
+    for topic in (base + '/image_raw/compressed', base + '/camera_info'):
         endpoints = node.get_publishers_info_by_topic(topic)
-        if len(endpoints) != 1 or endpoints[0].node_name != 'part_a_usb_camera':
+        if (len(endpoints) != 1 or endpoints[0].node_name != 'part_a_usb_camera'
+                or (belt and endpoints[0].node_namespace != '/')):
             raise RuntimeError('Expected exactly one Part A simulation publisher on USB')
 
 
@@ -176,7 +178,12 @@ class DebugImages:
 
 def register_inspection(node, camera, worker, writer, checksum, *, debug=None, source_check=None):
     """Invalidate any in-flight inference that overlaps an observed master stop."""
-    validate_source = check_source if source_check is None else source_check
+    def validate_source(provider):
+        if source_check is None:
+            check_source(provider, belt=getattr(camera, 'belt', False) is True)
+        else:
+            source_check(provider)
+
     lock = Lock()
     stopped = False
     stop_epoch = 0
@@ -271,7 +278,7 @@ def observe(node, camera, frames, wall_stamps, offset_ms):
         limit = monotonic() + timeout('pick_place_action')
         while not camera.received and monotonic() < limit:
             sleep(0.05)
-        check_source(node)
+        check_source(node, belt=camera.belt)
         times, stamps, latencies = [], [], []
         for _ in range(frames):
             image, info = camera.read(fresh=True)
@@ -297,12 +304,18 @@ def main(argv=None, *, camera_factory=Camera):
     parser.add_argument('--replay-wall-time', action='store_true')
     parser.add_argument("--device-offset-ms", type=float, default=0.)
     parser.add_argument('--native', action='store_true', help='Require native-resolution, lossless Gazebo input')
+    parser.add_argument('--belt', action='store_true', help='Use only the USB D435i belt camera (implies --native)')
     parser.add_argument('--record', action='store_true')
     parser.add_argument('--serve-sim', action='store_true')
     parser.add_argument('--debug-image', action='store_true', help='Publish ROS-TOP-04 for captured inspections')
     parser.add_argument('--warmup-roi', type=Path, help='Use one archived simulated ROI at model startup')
     parser.add_argument('--warmup-sha256', help='Expected SHA-256 of the archived PNG bytes')
     args = parser.parse_args(argv)
+    if args.belt:
+        require_belt_profile()
+    options = dict(compressed=True, native_png=args.native or args.belt)
+    if args.belt:
+        options['belt'] = True
     if args.debug_image and not args.serve_sim:
         parser.error('--debug-image needs --serve-sim')
     if bool(args.warmup_roi) != bool(args.warmup_sha256) or (args.warmup_roi and not args.serve_sim):
@@ -330,13 +343,13 @@ def main(argv=None, *, camera_factory=Camera):
                     worker = InspectionWorker(pool, path, args.warmup_roi, args.warmup_sha256)
                     # The relay uses these subscriptions as its start gate. Do not
                     # fill the sensor queues while the model is still warming up.
-                    camera = camera_factory(node, compressed=True, native_png=args.native)
+                    camera = camera_factory(node, **options)
                     serve(node, camera, worker, writer, manifest[path.name], debug_image=args.debug_image)
             finally:
                 if writer:
                     writer.close()
         else:
-            camera = camera_factory(node, compressed=True, native_png=args.native)
+            camera = camera_factory(node, **options)
             observe(node, camera, args.frames, args.replay_wall_time, args.device_offset_ms)
     except KeyboardInterrupt:
         pass

@@ -18,8 +18,8 @@ from rclpy.serialization import deserialize_message, serialize_message
 from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import CameraInfo, CompressedImage
 
-from .camera import Camera, hil_encoding
-from .settings import CFG, NET, local_only, resolution, timeout
+from .camera import BELT_TOPIC, TOPIC, Camera, hil_encoding, require_belt_profile
+from .settings import BENCH, CFG, NET, local_only, resolution, timeout
 
 
 def require_simulation():
@@ -91,7 +91,7 @@ def send_pair(sock, frame, info):
     sock.sendall(struct.pack('!II', len(meta), len(image)) + meta + image)
 
 
-def read_pairs(stream):
+def read_pairs(stream, *, belt=False):
     while True:
         header = stream.read(8)
         if not header:
@@ -99,7 +99,7 @@ def read_pairs(stream):
         if len(header) != 8:
             raise ConnectionError('Incomplete camera relay header')
         info_size, image_size = struct.unpack('!II', header)
-        w,h = resolution(False)
+        w, h = BENCH['belt_camera']['image_px'] if belt else resolution(False)
         if not 0 < info_size <= 65536 or not 0 < image_size <= 4*w*h+65536:
             raise ValueError('Unexpected serialized camera pair length')
         meta, payload = stream.read(info_size), stream.read(image_size)
@@ -145,22 +145,25 @@ def await_receiver(sender, stopping):
     return False
 
 
-def forward(sock):
+def forward(sock, *, belt=False):
     """A separate participant on the USB NIC only. Do not expose Modbus or /so101."""
+    if belt:
+        require_belt_profile()
     os.environ.update(usb_environment('pc'))
     rclpy.init()
     node = rclpy.create_node('part_a_usb_camera')
     qos = qos_profile_sensor_data
-    frames = node.create_publisher(CompressedImage, '/camera/color/image_raw/compressed', qos)
-    infos = node.create_publisher(CameraInfo, '/camera/color/camera_info', qos)
+    base = BELT_TOPIC if belt else TOPIC
+    frames = node.create_publisher(CompressedImage, base + '/image_raw/compressed', qos)
+    infos = node.create_publisher(CameraInfo, base + '/camera_info', qos)
     try:
         if not signal_receiver_ready(sock, node, frames, infos):
             return
         with sock.makefile('rb') as stream:
-            for frame, info in read_pairs(stream):
+            for frame, info in read_pairs(stream, belt=belt):
                 if not rclpy.ok():
                     break
-                hil_encoding(frame, info)
+                hil_encoding(frame, info, belt=belt)
                 infos.publish(info)
                 frames.publish(frame)
     finally:
@@ -186,13 +189,15 @@ def relay_signals():
 
 
 @contextmanager
-def usb_publisher():
+def usb_publisher(*, belt=False):
     """Close the stream before waiting for the child, including on setup failure."""
     receiver, sender = socket.socketpair()
     with receiver, sender:
         sender.settimeout(timeout('camera_frame'))
-        process = subprocess.Popen([sys.executable, '-m', 'bearing_workcell.hil', '--fd', str(receiver.fileno())],
-                                   pass_fds=[receiver.fileno()], start_new_session=True)
+        command = [sys.executable, '-m', 'bearing_workcell.hil', '--fd', str(receiver.fileno())]
+        if belt:
+            command.append('--belt')
+        process = subprocess.Popen(command, pass_fds=[receiver.fileno()], start_new_session=True)
         receiver.close()
         try:
             yield process, sender
@@ -212,10 +217,14 @@ def usb_publisher():
                 raise RuntimeError(f'USB publisher exited with code {process.returncode}')
 
 
-def relay(native=False):
+def relay(native=False, *, belt=False):
     local_only()
+    if belt:
+        require_belt_profile()
+        native = True
+    options = {'belt': True} if belt else {}
     usb_environment('pc')
-    with relay_signals() as stopping, usb_publisher() as (process, sender):
+    with relay_signals() as stopping, usb_publisher(**options) as (process, sender):
         # Subscribe on loopback only after the USB child is ready. Never queue
         # pre-warmup frames or block sendall against a waiting child.
         print('Waiting for Jetson image and CameraInfo subscriptions', flush=True)
@@ -226,15 +235,15 @@ def relay(native=False):
         try:
             node = rclpy.create_node('part_a_camera_tap')
             try:
-                stream_camera(node, native, stopping, process, sender)
+                stream_camera(node, native, stopping, process, sender, **options)
             finally:
                 node.destroy_node()
         finally:
             rclpy.try_shutdown()
 
 
-def stream_camera(node, native, stopping, process, sender):
-    camera = Camera(node, compressed=True, native_png=native)
+def stream_camera(node, native, stopping, process, sender, *, belt=False):
+    camera = Camera(node, compressed=True, native_png=native, belt=belt)
     encoding = 'png' if native else 'jpeg'
     with spinning(node):
         printed = False
@@ -248,7 +257,12 @@ def stream_camera(node, native, stopping, process, sender):
                     break
                 node.get_logger().warning('COM_TIMEOUT: waiting for local camera pair')
                 continue
-            if hil_encoding(frame, info) != encoding:
+            if belt:
+                for suffix in ('/image_raw/compressed', '/camera_info'):
+                    sources = node.get_publishers_info_by_topic(BELT_TOPIC + suffix)
+                    if [(p.node_namespace, p.node_name) for p in sources] != [('/belt_inspection', 'belt_rgb')]:
+                        raise RuntimeError('Expected one Gazebo belt camera source')
+            if hil_encoding(frame, info, belt=belt) != encoding:
                 raise ValueError('Gazebo camera format differs from the selected HIL profile')
             send_pair(sender, frame, info)
             if not printed:
@@ -260,12 +274,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--fd', type=int)
     parser.add_argument('--native', action='store_true', help='Require native PNG from the Gazebo camera')
+    parser.add_argument('--belt', action='store_true', help='Relay only the D435i belt camera (implies --native)')
     args = parser.parse_args()
     try:
         if args.fd is None:
-            relay(args.native)
+            relay(args.native, belt=args.belt)
         else:
             with socket.socket(fileno=args.fd) as channel:
-                forward(channel)
+                forward(channel, belt=args.belt)
     except KeyboardInterrupt:
         pass

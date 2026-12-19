@@ -25,6 +25,53 @@ def tools():
         yield SimpleNamespace(trial=verify_team_hil, operator=team_test_operator, audit=audit_team_hil)
 
 
+@pytest.mark.parametrize('case', [
+    'legacy', 'current', 'sim_workcell_mock', 'sim_nav_bypass', 'gateway_bypass', 'mock_conveyor',
+    'host', 'port', 'unit_id', 'running', 'auto_start', 'real', 'wrong_tag',
+])
+def test_trial_checks_actual_controller_endpoints(tools, case):
+    cfg = deepcopy(CFG)
+    cfg['network']['conveyor_modbus_host'] = 'localhost'
+    if case == 'wrong_tag':
+        cfg['system']['exp_tag'] = 'baseline_real'
+    params = dict(mode='real' if case == 'real' else 'sim', auto_start=case == 'auto_start')
+    gateway = SimpleNamespace(_mode='sim')
+    if case != 'legacy':
+        params.update(sim_workcell_mock=case == 'sim_workcell_mock', sim_nav_bypass=case == 'sim_nav_bypass')
+        gateway._sim_nav_bypass = case == 'gateway_bypass'
+    endpoint = {k: cfg['network']['conveyor_modbus_'+k] for k in ('host', 'port', 'unit_id')}
+    if case in endpoint:
+        endpoint[case] = None
+    conveyor = SimpleNamespace(**({} if case == 'mock_conveyor' else endpoint))
+    master = SimpleNamespace(
+        _cfg=cfg, _batch_gateway=gateway, has_parameter=params.__contains__,
+        get_parameter=lambda key: SimpleNamespace(value=params[key]),
+        _orchestrator=SimpleNamespace(running=case == 'running', _conveyor=conveyor))
+    if case in ('legacy', 'current'):
+        tools.operator.require_local_controller(master)
+    else:
+        with pytest.raises(RuntimeError, match='without bypass'):
+            tools.operator.require_local_controller(master)
+
+
+@pytest.mark.parametrize('topic', ['/cell/state', '/cell/emergency_stop'])
+def test_only_expected_controller_publishes_during_trial(tools, topic):
+    pub = SimpleNamespace(node_name='bearing_orchestrator', node_namespace='/')
+    other = SimpleNamespace(node_name=pub.node_name, node_namespace='/other')
+    owners = {}
+    node = SimpleNamespace(get_publishers_info_by_topic=lambda name: owners.get(name, []))
+    check = tools.operator.check_master_publishers
+    check(node, False)
+    owners.update({'/cell/state': [pub], '/cell/emergency_stop': [pub]})
+    check(node, True)
+    with pytest.raises(ValueError):
+        check(node, False)
+    for invalid in ([], [other], [pub, pub]):
+        owners[topic] = invalid
+        with pytest.raises(ValueError, match=topic):
+            check(node, True)
+
+
 def test_resume_never_releases_separate_batch_pause(tools):
     target = tools.operator.operator_target
     assert target('PAUSE') == target('RESUME') == 'CYCLE'
@@ -445,6 +492,21 @@ def test_live_and_shutdown_are_separate_checks(line):
         if e['event'] == 'OPERATOR_RESUME':
             e['meta']['target_fsm'] = 'ALL'
     assert audit()['controller_scope'] == 'legacy'
+
+
+@pytest.mark.parametrize('event', ['CYCLE_COMPLETE', 'TRAY_FULL'])
+def test_current_controller_cannot_drop_a_single_completion_payload(line, event):
+    events, data, audit = line
+    ends = [e for e in events if e['event'] in ('CYCLE_COMPLETE', 'TRAY_FULL')]
+    for end, cycle in zip(ends, data['cycles'], strict=True):
+        end['meta'].update(target_slot=cycle['slot'], pocket_idx=cycle['pocket'],
+                           place_err_mm=cycle['action']['place_err_mm'])
+    assert audit()['controller_cycles'] == 18
+    meta = next(e['meta'] for e in ends if e['event'] == event)
+    for key in ('target_slot', 'pocket_idx', 'place_err_mm'):
+        del meta[key]
+    with pytest.raises(ValueError, match='completion metadata'):
+        audit()
 
 
 def test_legacy_resume_all_is_replay_only_and_cannot_mix_with_cycle(line):

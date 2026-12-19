@@ -17,6 +17,8 @@ STOPPED = {'PAUSE_5': 'PAUSE', 'ESTOP_6': 'ESTOP', 'PAUSE_6': 'PAUSE'}
 FAULTS = {'RUN_6': ('HANDOVER_LOAD', 'FAULT_LOAD_ERROR'),
           'HANDOVER_RETURN': ('HANDOVER_RETURN', 'FAULT_RETURN_DOCK_ERROR'),
           'RETURN_TO_SLOT': ('RETURN_TO_SLOT', 'FAULT_RETURN_HANDOVER_ERROR')}
+INTERRUPTED = {'RUN_6': 'HANDOVER_LOCKED', 'HANDOVER_RETURN': 'ON_AMR',
+               'RETURN_TO_SLOT': 'RETURNING_LOCKED'}
 CASES = (*STOPPED, *FAULTS, 'RETURN_SUCCESS')
 
 
@@ -95,8 +97,10 @@ def passed(row):
                 and row['slot_before'] == row['slot_after'])
     if case in FAULTS:
         target, fault = FAULTS[case]
-        return (calls[-1:] == [target] and fault in events and 'GLOBAL_ESTOP' in events
-                and events.index(fault) < events.index('GLOBAL_ESTOP'))
+        return (calls[-1:] == [target] and fault in events and 'BATCH_ABORT' in events
+                and 'GLOBAL_ESTOP' in events
+                and events.index(fault) < events.index('BATCH_ABORT') < events.index('GLOBAL_ESTOP')
+                and row['slot_after'] == dict(row['slot_before'], fsm=INTERRUPTED[case]))
     return (case == 'RETURN_SUCCESS' and calls[-1:] == ['RETURN_TO_SLOT']
             and row['slot_after']['fsm'] == 'READY_EMPTY' and row['slot_after']['count'] == 0
             and 1 in row['published_batch_counts'] and 'GLOBAL_ESTOP' not in events)

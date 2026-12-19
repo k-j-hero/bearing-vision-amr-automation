@@ -99,7 +99,7 @@ python bearing_ws/src/bearing_workcell/tools/check_recovery.py "$events" --run-i
 
 ### 장비 없이 정지와 복귀 재현
 
-[팀 제어기 시험 준비](UT01.md#팀-제어기-시험-재현-절차) 1단계로 같은 소스의 네 패키지를 빌드하고 환경을 불러온다. 저장소 루트에서 두 시험을 각각 실행한다. ROS 노드, 실제 Jetson, Gazebo, 모터를 기동하지 않는다. 첫 명령이 실패하더라도 두 번째 시험은 독립적으로 실행할 수 있다.
+[팀 제어기 시험 준비](UT01.md#팀-제어기-시험-재현-절차) 1단계로 같은 소스의 다섯 패키지를 빌드하고 환경을 불러온다. 저장소 루트에서 두 시험을 각각 실행한다. ROS 노드, 실제 Jetson, Gazebo, 모터를 기동하지 않는다. 첫 명령이 실패하더라도 두 번째 시험은 독립적으로 실행할 수 있다.
 
 ```bash
 pkg=bearing_ws/src/bearing_workcell
@@ -141,7 +141,7 @@ python bearing_ws/src/bearing_workcell/tools/audit_auto_orders.py "$central_dir"
 
 ### Jetson 없이 자동 이송 주문 두 건 재현하기
 
-[팀 제어기 시험 준비](UT01.md#팀-제어기-시험-재현-절차) 1단계로 네 패키지를 빌드한다. 두 터미널에서 같은 저장소 루트와 설치 환경을 사용한다. 각 터미널에서 아래 환경을 적용한다. 다른 시뮬레이터나 제어기는 함께 실행하지 않는다. 모의 표식용 가중치와 같은 폴더의 `SHA256SUMS`가 필요하다.
+[팀 제어기 시험 준비](UT01.md#팀-제어기-시험-재현-절차) 1단계로 다섯 패키지를 빌드한다. 두 터미널에서 같은 저장소 루트와 설치 환경을 사용한다. 각 터미널에서 아래 환경을 적용한다. 다른 시뮬레이터나 제어기는 함께 실행하지 않는다. 모의 표식용 가중치와 같은 폴더의 `SHA256SUMS`가 필요하다.
 
 ```bash
 source bearing_ws/install/local_setup.bash
@@ -154,13 +154,34 @@ pkg=bearing_ws/src/bearing_workcell
 
 ```bash
 ros2 launch bearing_workcell bench.launch.py mode:=sim gui:=false hil:=true \
-  native_inspection:=true tray:=reference route_fixture:=true route_feed:=true
+  native_inspection:=true tray:=reference route_fixture:=true route_feed:=true belt_camera:=true
 ```
+
+무작위 투입은 첫 번째 터미널의 실행 명령 끝에 `spawn_seed:=1218`을 붙인다. 두 번째 터미널의 자동 시험은 아래 별도 명령으로 실행한다. 둘 중 하나만 설정하면 공급과 검사 범위가 달라질 수 있다. 기본 시드 `-1`은 고정 투입이다. 같은 시드와 공급 순번은 같은 위치를 재현한다.
+
+- [모의 작업대](config/bench.yaml)의 `spawn_half_range_m`은 벨트를 가로로 보았을 때 폭 방향 X ±15 mm, 진행 방향 Y ±8 mm다. 수작업 투입을 가정한 값이다. 개방 상태의 게이트는 기존 회전축에서 배출부 쪽으로 돌리고 중심을 벨트 위 12 mm에 둔다. 실물에서는 개방 가능 여부와 고정벽 간격을 확인해야 한다.
+- 벨트 이동량은 유지한다. 투입 편차 `dx_mm`, `dy_mm`와 정지점의 중심선 기준 위치 편차 `nominal_delta_mm`, 예상 정지점 대비 이송 오차 `transport_error_mm`를 구분한다. 이송 오차와 검출 좌표 대비 실제 물체 중심 오차는 각각 기존 3 mm 한계를 적용한다. 투입 예정 좌표를 영상 분류기나 피킹 목표에 주입하지 않는다.
+- 이 자동 시험의 기본 검사 입력은 컨베이어 옆 모의 D435i다. 작업대 기준 (330, −160, 350) mm에서 정지점을 향한다. `gui:=true`로 배치를 볼 수 있다. `/camera/color/image_raw`는 작업 환경을 확인하는 탑뷰다. 기존 TF 이름과 공용 좌표는 그대로 둔다.
+
+#### D435i 검사에서 SO-101까지
+
+1. `/belt_inspection/belt_color/image_raw/compressed`의 1920×1080 무손실 PNG와 같은 시각의 `camera_info`만 사용한다. 두 토픽의 유일한 발행자가 `/belt_inspection/belt_rgb`인지 확인한다. 영상이 끊기거나 프레임이 맞지 않으면 파지 좌표를 주지 않는다. 탑뷰로 자동 전환하지 않는다.
+2. 매 검사마다 같은 영상의 ArUco 네 변으로 자세를 추정한다. 모의 마커 두께에 따른 옆면 시차를 보정한다. 원본 윤곽에서 외경을 재고 규격별 두께의 중간 평면에 중심 광선을 투영해 작업대 기준 X·Y를 구한다. Z는 벨트 높이와 규격별 두께의 합이다. 깊이 센서는 사용하지 않는다.
+3. 상면을 44mm 정사각형에 펴고 내경 안쪽과 외경 바깥을 배경으로 가린다. 기존 모의 표식용 YOLO와 OpenCV 검사로 표면을 판정한다. 원본, 보정 영상과 영상별 판정은 `logs/dev/inspect-*`에 남긴다.
+4. `/cell/inspect` 결과를 받은 팀 제어기가 주문 규격과 목적지를 결정한다. 시험기는 검사 기록과 `/cell/pick_place` 목표의 X·Y·Z가 같은지 확인한다. Gazebo 모델 위치는 시험 검증과 가상 결합에만 사용한다.
+
+이 경로는 파트 A의 `sim/dev_test` 노트북 전용이다. 과거 탑뷰 방식은 `--inspection-camera overhead`로 명시한 경우에만 사용한다. 실물·Jetson 경로와 공동 카메라 명세를 변경하지 않는다.
 
 두 번째 터미널에서는 노트북 GPU에서 동작하는 프로젝트의 PyTorch·Ultralytics 환경으로 [자동 시험](tools/verify_auto_line.py)을 실행한다. 이 시험은 매 동작마다 다음 공급을 잠시 보류하고 실제 지시와 안착을 대조하므로 연속 생산 속도의 기준으로 쓰지 않는다.
 
 ```bash
-python -u "$pkg/tools/verify_auto_line.py" --weights logs/dev/models/sim-mark-v1.pt
+python -u "$pkg/tools/verify_auto_line.py" --inspection-camera d435i --weights logs/dev/models/sim-mark-v1.pt
+```
+
+무작위 투입 시험에서는 위의 기본 명령 대신 아래 한 줄을 실행한다. 확장 영역은 모의 환경에만 적용되며 명령이 끝나면 해제된다.
+
+```bash
+BEARING_SIM_RANDOM_ENTRY=1 python -u "$pkg/tools/verify_auto_line.py" --inspection-camera d435i --weights logs/dev/models/sim-mark-v1.pt
 ```
 
 시작할 때 출력한 `Automatic simulation` 뒤의 폴더를 `trial`에 지정한다. 종료 후에는 원본을 수정하지 않고 재검증할 수 있다.
@@ -173,6 +194,48 @@ python "$pkg/tools/audit_auto_orders.py" "$trial/central" --trial "$trial/local.
 - `--trial`은 같은 회차의 원본 영상 폴더도 사용한다. PNG 해시와 저장한 최종 검사 결과를 확인하고, 좌표와 난반사 비율은 서비스의 `float32` 변환 후 대조한다. 동작 ID, 포켓과 분리 위치, 응답 시간, 안착 오차, B 집계를 확인한다. 다른 규격의 양품은 검사 `OK`와 분리 `NG`가 함께 정상일 수 있다.
 - 정지를 관찰한 검사는 응답 확정 전까지 폐기한다. 저장과 디버그 표시는 확정된 결과를 기다린다. `discarded=true`면 원본과 원인은 보존하고 이전 좌표와 양품 표시를 숨긴다. B의 완료 기록과 현장 상태가 다르면 자동 재개하지 말고 담당자가 이전 요청, 실제 부품과 트레이 위치, 양쪽 슬롯, 완료 수를 대조한다.
 - 두봇과 정밀 도킹은 모의 노드이고 주행은 성공 응답을 모사한다. Jetson을 연결하면 새 버전으로 다시 빌드하고 [고정 트레이 시험](UT01.md#팀-제어기-시험-재현-절차)에서 USB 영상 송수신, 추론 지연, 정지 중 응답·진단 일치부터 확인한다. 이 로컬 자동 시험을 실물에 연결하지 않는다.
+
+### 실물 Jetson에서 모의 D435i 영상 검사하기
+
+실물 장치는 Jetson Orin Nano 한 대다. 노트북에서 Gazebo와 팀 제어기를 실행한다. SO-101의 파지는 가상 결합과 분리로 처리한다. 두봇과 TB3는 모의 노드로 인계·도킹을 처리하고 주행은 성공 응답을 보낸다. 실제 구동기와 다른 제어기는 연결하지 않는다. 이 절차는 `sim/dev_test` 전용이다.
+
+1. [USB 세션](HIL_RETEST.md#같은-시험을-실행하는-순서)에서 `session_dir/master`를 열고 양쪽의 공용 설정과 인터페이스, `logs/dev/models/sim-mark-v1.pt`와 `SHA256SUMS`를 대조한다. 기존 Jetson 작업 공간을 보존하려면 `~/part-a-20261212` 아래 새 `logs/dev/<회차>/bearing_ws/src/`에 노트북과 같은 `bearing_workcell`과 `bearing_workcell_interfaces` 두 디렉터리를 준비한다. 공용 `bearing_interfaces`는 기존 설치본에서 읽는다. 두 장치에서 `overlay`는 `logs/dev/<회차>` 형태의 같은 상대 경로로 지정한다. 회차 이름에는 영문, 숫자, 밑줄, 하이픈만 쓴다. Jetson에서 해당 회차를 빌드한다.
+
+   ```bash
+   cd ~/part-a-20261212
+   source /opt/ros/humble/setup.bash
+   source bearing_ws/install/local_setup.bash
+   (cd "${overlay:?}/bearing_ws" && colcon build --symlink-install --packages-select bearing_workcell_interfaces bearing_workcell --cmake-args -DBUILD_TESTING=OFF)
+   ```
+
+2. 노트북에서는 각 터미널에서 위의 로컬 환경을 설정한다. Gazebo를 새로 열고 제어기가 활성화될 때까지 기다린다. 시드를 1219로 바꾸면 다른 위치를 재현한다.
+
+   ```bash
+   ros2 launch bearing_workcell bench.launch.py mode:=sim gui:=false hil:=true \
+     native_inspection:=true tray:=reference route_fixture:=true route_feed:=true \
+     belt_camera:=true spawn_seed:=1218
+   ```
+
+3. Jetson에서 전용 터미널에 검사 서비스를 띄운다. 이번 시험은 기존 모의 정사 보정 영상 한 장을 `--warmup-roi`, 해당 파일의 SHA-256을 `--warmup-sha256`으로 추가해 예열했다. 예열을 생략하면 첫 검사 지연이 달라질 수 있다.
+
+   ```bash
+   cd ~/part-a-20261212
+   source jetson.bash
+   source "${overlay:?}/bearing_ws/install/local_setup.bash"
+   ros2 interface show bearing_workcell_interfaces/srv/VerifyPlace
+   BEARING_SIM_RANDOM_ENTRY=1 python -u -m bearing_workcell.jetson --belt --serve-sim --record
+   ```
+
+4. 보드에 `/cell/inspect ready`가 표시되면 노트북 두 번째 터미널에서 `python -u -m bearing_workcell.hil --belt`를 실행한다. `1920x1080 png + CameraInfo`를 확인한다. 노트북의 세 번째 터미널에서 `remote_evidence`에 Jetson의 이번 `Evidence` 경로를 지정한다. `session_dir`는 로그인한 노트북 터미널의 경로다.
+
+   ```bash
+   BEARING_SIM_RANDOM_ENTRY=1 python -u "$pkg/tools/verify_auto_jetson.py" \
+     --control-socket "${session_dir:?}/master" --overlay "${overlay:?}" --evidence "${remote_evidence:?}"
+   ```
+
+5. 노트북의 `Automatic simulation` 경로를 `trial`에 넣고 위의 `audit_auto_orders.py` 명령으로 대조한다. 시험기는 Jetson 검사 기록을 새 폴더에 복사하고 원본 해시와 검사 응답, 피킹 목표, 단계 완료, 안착과 중앙 집계를 확인한다. 새 회차마다 빈 월드와 새 보드 기록이 필요하다. 종료 시 영상 송신기, Gazebo, 보드 검사를 차례로 종료한 뒤 시험 소켓을 닫는다. 회귀 시험은 별도로 실행한다. 같은 ROS 도메인에서 동시 실행하면 CycloneDDS 참가자 번호가 부족할 수 있다.
+
+영상은 연속 전송하고 추론은 검사 요청 시 새 프레임에서 수행한다. 빈 벨트 한 번과 베어링 18개가 기준이다. 보드에서 `/cell/inspect`와 `/cell/pick_place`, 역기구학을 수행하고 노트북이 경로와 Gazebo 상태를 대조한다. 검사 시간은 서비스 내부의 `step_ms`다. 전체 USB 왕복 시간과 구별한다. 이 시험의 좌표는 모의 RGB와 규격별 두께로 산출한다. 실제 깊이 측정, 금속 결함 검출률, 실물 로봇의 안착 정밀도는 별도 시험이 필요하다.
 
 ### TB3 도킹과 자동 주문 기록 재점검
 

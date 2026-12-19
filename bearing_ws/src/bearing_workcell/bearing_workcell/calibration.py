@@ -4,8 +4,8 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from .overhead import marker_dictionary
-from .settings import BENCH, CFG
+from .overhead import MARKER_THICKNESS_M, marker_dictionary
+from .settings import BENCH, CFG, is_belt_frame
 
 
 class CalibrationError(ValueError):
@@ -41,6 +41,45 @@ def marker_corners(image):
     return points.astype(np.float64)
 
 
+def belt_marker_edges(image, initial):
+    """Fit the four outer black edges, avoiding corner bias in oblique views."""
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
+    corners = initial.marker_pixels
+    lines = []
+    for a, b in zip(corners, np.roll(corners, -1, axis=0)):
+        direction = b - a
+        length = np.linalg.norm(direction)
+        if length < 60:
+            raise CalibrationError('Insufficient belt marker resolution')
+        normal = np.array([-direction[1], direction[0]]) / length
+        # Stay inside one border module and exclude the ends of each side.
+        points = a + np.linspace(.1, .9, 100)[:, None] * direction
+        distances = np.arange(-4, 5)
+        samples = points[:, None] + distances[None, :, None] * normal
+        if (samples < 0).any() or (samples >= np.array(gray.shape[::-1]) - 1).any():
+            raise CalibrationError('Clipped belt marker')
+        values = cv2.remap(gray, samples.astype(np.float32), None, cv2.INTER_LINEAR)
+        weights = np.maximum(0., -np.diff(values.astype(float), axis=1))
+        valid = (values[:, 0].astype(float) - values[:, -1]) > 100
+        if valid.mean() < .9:
+            raise CalibrationError('Unclear belt marker edge')
+        shift = (weights[valid] @ (distances[:-1]+.5)) / weights[valid].sum(axis=1)
+        # The near silhouette includes the black marker's thin vertical wall.
+        # Remove only its outward projection using the initial observed pose.
+        face = initial.intersect(points[valid], BENCH['marker_surface_z_m'])
+        face[:, 2] -= MARKER_THICKNESS_M
+        shift -= np.minimum(0., (initial.project(face) - points[valid]) @ normal)
+        if np.max(np.abs(shift)) > 1.:
+            raise CalibrationError('Unstable belt marker edge')
+        edge = points[valid] + shift[:, None] * normal
+        vx, vy, x, y = cv2.fitLine(edge, cv2.DIST_L2, 0, .01, .01).ravel().astype(float)
+        lines.append([-vy, vx, vy*x - vx*y])
+    intersections = np.cross(np.roll(lines, 1, axis=0), lines)
+    if np.min(np.abs(intersections[:, 2])) < .1:
+        raise CalibrationError('Degenerate belt marker edges')
+    return intersections[:, :2] / intersections[:, 2:]
+
+
 @dataclass
 class Calibration:
     camera_matrix: np.ndarray
@@ -56,7 +95,14 @@ class Calibration:
     def from_frame(cls, image, info):
         if image.shape[:2] != (info.height, info.width):
             raise CalibrationError('Image and CameraInfo dimensions differ')
-        return cls.from_corners(marker_corners(image), info)
+        corners = marker_corners(image)
+        if is_belt_frame(info):
+            if (CFG['system']['mode'] != 'sim' or CFG['system']['exp_tag'] != 'dev_test'
+                    or (info.width, info.height) != tuple(BENCH['belt_camera']['image_px'])
+                    or np.any(getattr(info, 'd', ()))):
+                raise CalibrationError('Expected the undistorted simulated belt camera')
+            corners = belt_marker_edges(image, cls.from_corners(corners, info))
+        return cls.from_corners(corners, info)
 
     @classmethod
     def from_corners(cls, pixels, info):

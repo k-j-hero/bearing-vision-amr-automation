@@ -35,6 +35,10 @@ def new_run(root, kind):
     folder.mkdir(parents=True, mode=0o700, exist_ok=False)
     for src in (INTERFACES/'config/config.yaml', SHARE/'config/bench.yaml'):
         shutil.copyfile(src, folder/src.name)
+    if kind == 'field':
+        # field_host activates the reviewed, measured copy in process memory only.
+        import yaml
+        (folder/'config.yaml').write_text(yaml.safe_dump(CFG, sort_keys=False))
     if (SHARE/'config/hardware.yaml').is_file():
         shutil.copyfile(SHARE/'config/hardware.yaml', folder/'hardware.yaml')
     return folder

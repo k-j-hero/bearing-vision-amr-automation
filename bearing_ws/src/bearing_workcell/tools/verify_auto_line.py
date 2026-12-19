@@ -1,7 +1,7 @@
 """Two local Gazebo orders with B's automatic loop and simulated logistics only.
 
 Start bench.launch.py with mode:=sim hil:=true native_inspection:=true
-tray:=reference route_fixture:=true route_feed:=true. No Jetson or real Nav2.
+tray:=reference route_fixture:=true route_feed:=true belt_camera:=true. No Jetson or real Nav2.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -28,25 +28,33 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 import yaml
 
+from bearing_workcell.camera import BELT_TOPIC, TOPIC
 from bearing_workcell.evidence import Evidence, dump, new_run
 from bearing_workcell.jetson import InspectionWorker, register_inspection
 from bearing_workcell.pick_action import wait
 from bearing_workcell.route_action import RouteServer, RouteTrial, destination
-from bearing_workcell.settings import CFG, LOCAL, local_only, timeout
+from bearing_workcell.settings import CFG, local_only, timeout
 from audit_auto_orders import audit, check_images, require, require_order_boundary
 from audit_mixed_hil import check_retention
 from auto_test_operator import send_order
-from team_test_operator import close_controller, operator_target, profile
+from team_test_operator import (check_master_publishers, close_controller, operator_target, profile,
+                                require_local_controller)
 import verify_team_hil as fixture
 
 
-def local_source(node):
-    for topic in ('/camera/color/image_raw/compressed', '/camera/color/camera_info'):
+def local_source(node, profile):
+    # Never use a different camera when the chosen stream disappears.
+    base, owner = {
+        'd435i': (BELT_TOPIC, ('/belt_inspection', 'belt_rgb')),
+        'overhead': (TOPIC, ('/camera', 'rgb')),
+    }[profile]
+    for topic in (base + '/image_raw/compressed', base + '/camera_info'):
         publishers = node.get_publishers_info_by_topic(topic)
-        require([p.node_name for p in publishers] == ['rgb'], 'Expected one Gazebo camera on '+topic)
+        require([(p.node_namespace, p.node_name) for p in publishers] == [owner],
+                'Expected one Gazebo camera on '+topic)
 
 
-def check_graph(node, *, started=True):
+def check_graph(node, camera, *, started=True):
     expected = {'/cell/inspect': 'laptop_sim_vision', '/cell/pick_place/_action/send_goal': 'laptop_route_pick',
                 '/cell/operator_cmd': 'bearing_orchestrator', '/mes/set_work_order': 'bearing_orchestrator',
                 '/cell/handover_tray/_action/send_goal': 'dobot_handover',
@@ -59,8 +67,8 @@ def check_graph(node, *, started=True):
                 owners[service].append((name, ns))
     for key, name in expected.items():
         require(owners[key] == ([(name, '/')] if started else []), 'Unexpected providers for '+key)
-    require(node.count_publishers('/cell/emergency_stop') == int(started), 'Unexpected stop publisher')
-    local_source(node)
+    check_master_publishers(node, started)
+    local_source(node, camera)
 
 
 def call(client, request, limit):
@@ -95,12 +103,12 @@ def run_orders(node, master, server, folder, report):
     trial = server.trial
 
     def command(op):
-        check_graph(node)
+        check_graph(node, report['inspection_camera'])
         req = OperatorCmd.Request(command=op, target_fsm=operator_target(op), operator_note='dev_test Gazebo')
         reply = call(control, req, 'operator_cmd_service')
         require(reply.accepted, reply.message)
 
-    check_graph(node)
+    check_graph(node, report['inspection_camera'])
     empty = call(vision, InspectPart.Request(trigger=True), 'inspect_service')
     require((empty.part_type, empty.verdict, empty.fail_code) == ('UNKNOWN', 'NONE', 'NONE'), 'Occupied stop')
     with TemporaryDirectory() as meshes:
@@ -109,7 +117,7 @@ def run_orders(node, master, server, folder, report):
             run = datetime.now().strftime('%Y%m%d_sim_%H%M%S%f')
             order = SetWorkOrder.Request(target_part_type=inputs[0][0], run_id=run, exp_tag='dev_test',
                                          tray_capacity=CFG['system']['tray_capacity'], jig_ver=CFG['system']['jig_ver'])
-            check_graph(node)
+            check_graph(node, report['inspection_camera'])
             reply = send_order(master, folder/'central', orders, order, initial=batch == 0)
             require(reply.accepted, reply.message)
             loaded = {}
@@ -195,7 +203,8 @@ def run(folder, report, weights, digest):
 
         obs = add(rclpy.create_node('local_trial_observer'))
         vision = add(rclpy.create_node('laptop_sim_vision'))
-        trial = RouteTrial(add(rclpy.create_node('laptop_route_pick')), native=True)
+        camera = report['inspection_camera']
+        trial = RouteTrial(add(rclpy.create_node('laptop_route_pick')), native=True, belt=camera == 'd435i')
         report.update(trial=str(trial.trace), images=str(writer.root))
         for kind, topic in ((SpawnEntity, '/spawn_entity'), (DeleteEntity, '/delete_entity')):
             trial.calls[kind] = trial.node.create_client(kind, topic, callback_group=ReentrantCallbackGroup())
@@ -209,9 +218,10 @@ def run(folder, report, weights, digest):
             mode, feed, compressed = call(params, req, 'inspect_service').values
             require(mode.string_value == 'sim' and feed.bool_value and compressed.bool_value, 'Wrong bench mode')
             trial.guard()
-            check_graph(obs, started=False)
+            check_graph(obs, camera, started=False)
             trial.prepare_compact_park(view_check=fixture.require_clear_view)
-            register_inspection(vision, trial.camera, worker, writer, digest, source_check=local_source)
+            register_inspection(vision, trial.camera, worker, writer, digest,
+                                source_check=lambda node: local_source(node, camera))
             dock = logistics('precision_dock_node.py', 'PrecisionDockNode')
             dobot = logistics('dobot_handover_node.py', 'DobotHandoverNode')
             require(dock._mode == dobot._ctrl.mode == 'mock', 'Expected simulated logistics')
@@ -220,11 +230,10 @@ def run(folder, report, weights, digest):
             server = ObservedRoute(trial)
             resources.callback(server.server.destroy)
             master = logistics('orchestrator_node.py', 'OrchestratorNode', controller=True)
-            require(master._batch_gateway._mode == 'sim' and not master._orchestrator.running
-                    and master._cfg['network']['conveyor_modbus_host'] == LOCAL, 'Wrong controller profile')
+            require_local_controller(master)
             sleep(.5)
             run_orders(obs, master, server, folder, report)
-            check_graph(obs)
+            check_graph(obs, camera)
             expected = [CFG['amr_waypoints'][key][:2] for key in ('drop_off', 'handover_pre_dock')]
             require(len(report['cycles']) == 18 and report['nav'] == expected*2
                     and report['audit'] == dict(orders=2, loaded=12, batches=2), 'Incomplete automatic run')
@@ -245,7 +254,10 @@ def run(folder, report, weights, digest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--weights', type=Path, required=True, help='sim-mark-v1.pt next to SHA256SUMS')
-    weights = parser.parse_args().weights
+    parser.add_argument('--inspection-camera', choices=['d435i', 'overhead'], default='d435i',
+                        help='Use the belt D435i. The previous overhead run requires explicit selection.')
+    args = parser.parse_args()
+    weights = args.weights
     local_only()
     require(not rclpy.ok() and os.getenv('RMW_IMPLEMENTATION') == 'rmw_cyclonedds_cpp'
             and not os.getenv('CYCLONEDDS_URI') and CFG['system']['mode'] == 'sim'
@@ -257,7 +269,8 @@ def main():
             'Unexpected simulation checkpoint')
     folder = new_run(Path.cwd(), 'auto_line')
     print('Automatic simulation', folder, flush=True)
-    report = dict(team_controller=True, controller_scope='automatic_ros_mock_transport', retention_version=1,
+    report = dict(inspection_camera=args.inspection_camera, team_controller=True,
+                  controller_scope='automatic_ros_mock_transport', retention_version=1,
                   device='laptop_gpu_loopback', model_sha256=digest, cycles=[], nav=[], passed=False)
     try:
         run(folder, report, weights, digest)

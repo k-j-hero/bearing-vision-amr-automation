@@ -11,8 +11,21 @@ from pathlib import Path
 from struct import pack, unpack
 from uuid import UUID
 
-from bearing_workcell.settings import CFG
+from bearing_workcell.settings import BENCH, CFG
+from audit_team_hil import check_completions, compare_cycle
 from controller_log import COLUMNS, KEYS, check_counts, idle_abort, timestamp
+
+
+TRANSFER = {
+    'SLOT_CLAIMED_FULL': 'TRAY_FULL', 'DOCKED_FOR_LOAD': 'DOCKED',
+    'TRAY_LOADED_ON_AMR': 'TRAY_LOADED', 'MOVING_TO_DROPOFF': 'MOVING_NEXT',
+    'RETURN_DOCKED_READY': 'RETURN_DOCKED', 'BATCH_COMPLETE': 'WAIT_TRAY',
+}
+CYCLE_STATES = {
+    'WORK_ORDER_APPLIED': 'IDLE', 'CONVEYOR_STEP_DONE': 'IDLE', 'INSPECT_START': 'INSPECT',
+    'INSPECT_DONE': 'INSPECT', 'PICK_PLACE_START': 'PICK', 'TRAY_FULL': 'TRAY_FULL_EVENT',
+    'CYCLE_COMPLETE': 'IDLE', 'CYCLE_COMPLETE_SWITCH_SLOT': 'IDLE',
+}
 
 
 def require(condition, message):
@@ -46,9 +59,9 @@ def _records(folder, *, live, strict):
         if not live and idx == len(events)-1 and idle_abort(event, 'NODE_SHUTDOWN'):
             continue
         raise ValueError(f"Controller fault {event['run_id']} {event['event']} {event['fail_code']}")
+    require(all(type(e['step_ms']) is int and e['step_ms'] >= 0 for e in events),
+            'Invalid controller step time')
     if strict:
-        require(all(type(e['step_ms']) is int and e['step_ms'] >= 0 for e in events),
-                'Invalid controller step time')
         if not live:
             require(len(events) > 1 and idle_abort(events[-1], 'NODE_SHUTDOWN')
                     and events[-1]['run_id'] == events[-2]['run_id']
@@ -57,6 +70,9 @@ def _records(folder, *, live, strict):
         events.pop()
     aborted = False
     for e in events:
+        require(e['event'] not in ('SLOT_MANUAL_RESET', 'BATCH_SLOT_RESET', 'SLOT_RETURN_RESUME_REQUESTED',
+                                   'RESUME_ON_AMR_DELIVERY', 'RESUME_ON_AMR_RETURN'),
+                'Manual slot recovery requires reconciliation')
         if e['event'] in ('GLOBAL_ESTOP', 'BATCH_ABORT'):
             aborted = True
         if aborted and e['event'] in ('BATCH_COMPLETE', 'CYCLE_COMPLETE', 'CYCLE_COMPLETE_SWITCH_SLOT'):
@@ -67,7 +83,7 @@ def _records(folder, *, live, strict):
     return rows, events
 
 
-def _check_snapshot(state, run, cycles, completed, loaded):
+def _check_snapshot(state, run, cycles, batches, loaded):
     counts = state['counters']
     require(state['run_id'] == run and state['mode'] == 'sim' and state['exp_tag'] == 'dev_test'
             and state['cell_state'] == 'IDLE' and state['amr_state'] == 'WAIT_TRAY'
@@ -76,9 +92,23 @@ def _check_snapshot(state, run, cycles, completed, loaded):
     empty = dict(fsm='READY_EMPTY', count=0, capacity=CFG['system']['tray_capacity'])
     require(state['slots'] == dict(SLOT_A=empty, SLOT_B=empty), 'Missing empty return')
     check_counts(counts, ({'part': row['part_type']} for row in cycles))
-    expected = dict(batches_done=completed, ok_total=loaded, ng_total=len(cycles)-loaded)
+    expected = dict(batches_done=len(batches), ok_total=loaded, ng_total=len(cycles)-loaded)
     require(all(type(counts[k]) is int and counts[k] == v for k, v in expected.items()),
             'Controller totals disagree with the recorded cycles or batches')
+    # Older saved trials predate the batch/recovery flags in B's merged snapshot.
+    if 'batch_active' in state or 'interrupted_slots' in state:
+        require(state.get('batch_active') is False and state.get('interrupted_slots') == []
+                and state.get('running') is True and state.get('paused') is True
+                and state.get('batch_paused') is False and state.get('estop_latched') is False,
+                'Unexpected transfer or recovery state at order boundary')
+    dock = state.get('amr_dock')
+    limits = CFG['docking']
+    require(isinstance(dock, dict) and type(dock.get('retries_used')) is int
+            and 0 <= dock['retries_used'] <= limits['dock_max_retries'], 'Invalid return dock retries')
+    for field, limit in (('dock_pos_err_mm', 'dock_pos_tol_mm'), ('dock_yaw_err_deg', 'dock_yaw_tol_deg')):
+        value = dock.get(field)
+        require(type(value) in (int, float) and 0 <= value <= limits[limit]
+                and format(value, '.3f') == batches[-1][field], 'Return dock disagrees with BATCH')
 
 
 def _check_docks(rows, events):
@@ -88,17 +118,22 @@ def _check_docks(rows, events):
         if event['event'] in ('DOCKED_FOR_LOAD', 'RETURN_DOCKED_READY'):
             require(limits['settle_ms'] <= event['step_ms'] <= CFG['timeouts_ms']['docking_action'],
                     'Invalid docking duration')
-    for record in ([e['meta'] for e in events if e['event'] == 'DOCKED_FOR_LOAD']
-                   + [r for r in rows if r['record_type'] == 'BATCH']):
-        require(0 <= float(record['dock_pos_err_mm']) <= limits['dock_pos_tol_mm']
-                and 0 <= float(record['dock_yaw_err_deg']) <= limits['dock_yaw_tol_deg'],
-                'Docking outside configured tolerance')
+        if event['event'] == 'DOCKED_FOR_LOAD':
+            meta = event['meta']
+            for field, limit in (('dock_pos_err_mm', 'dock_pos_tol_mm'), ('dock_yaw_err_deg', 'dock_yaw_tol_deg')):
+                value = meta.get(field)
+                require(type(value) in (int, float) and 0 <= value <= limits[limit],
+                        'Invalid approach docking measurement')
+    for row in rows:
+        if row['record_type'] == 'BATCH':
+            require(0 <= float(row['dock_pos_err_mm']) <= limits['dock_pos_tol_mm']
+                    and 0 <= float(row['dock_yaw_err_deg']) <= limits['dock_yaw_tol_deg'],
+                    'Docking outside configured tolerance')
 
 
 def _compare_actions(events, rows, cycles):
     """Replay this two-order fixture without assigning a slot on B's behalf."""
     from audit_mixed_hil import check_retention
-    from audit_team_hil import compare_cycle
     from verify_mixed_hil import order_inputs
 
     goals = set()
@@ -144,6 +179,27 @@ def _compare_actions(events, rows, cycles):
     require(cursor == len(events), 'Extra cycle events')
 
 
+def _d435i_frame(record, image, previous):
+    """Check the belt camera on every exposure, including an empty stop or retry."""
+    import cv2
+    import numpy as np
+
+    camera = record.get('camera')
+    width, height = BENCH['belt_camera']['image_px']
+    require(isinstance(camera, dict) and camera.get('frame_id') == 'belt_camera_optical_frame'
+            and (camera.get('width'), camera.get('height')) == (width, height),
+            'Expected D435i belt camera frame and resolution')
+    stamp = camera.get('stamp_ns')
+    require(type(stamp) is int and stamp > previous, 'Stale or missing D435i capture timestamp')
+    # Check the actual PNG dimensions before allocating a decoded image.
+    header = b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' + pack('>II', width, height)
+    require(image.startswith(header), 'Invalid D435i PNG header or resolution')
+    pixels = cv2.imdecode(np.frombuffer(image, np.uint8), cv2.IMREAD_UNCHANGED)
+    require(pixels is not None and pixels.shape == (height, width, 3) and pixels.dtype == np.uint8,
+            'Invalid D435i RGB image')
+    return stamp
+
+
 def check_images(images, data):
     """Use the actual vision worker output as an independent source for INSPECT_DONE."""
     if data.get('controller_scope') == 'automatic_ros_mock_transport':
@@ -155,6 +211,9 @@ def check_images(images, data):
     paths = sorted(images.glob('*/inspection.json'))
     require(len(paths) == len(data['cycles'])+1, 'Expected an empty stop followed by one image per action')
     digest = data.get('model_sha256')  # Older trials recorded the digest only in the individual images.
+    source = data.get('inspection_camera', 'overhead')
+    require(source in ('overhead', 'd435i'), 'Unknown inspection camera')
+    previous = 0
     for i, path in enumerate(paths):
         trace = json.loads(path.read_text())
         if i == 0 and digest is None:
@@ -163,6 +222,18 @@ def check_images(images, data):
         require(str(trace['received_ns']) == path.parent.name and not trace.get('discarded')
                 and digest and trace['model_sha256'] == digest and trace['source_file'] == 'source.png'
                 and sha256(image).hexdigest() == trace['sha256'], 'Invalid or discarded camera evidence')
+        if source == 'd435i':
+            alternate = path.with_name('alternate.png')
+            if 'recapture' in trace or 'alternate' in trace or alternate.exists():
+                # On a confirmed retry the first exposure is stored as alternate.png.
+                original = trace.get('alternate')
+                require(trace.get('recapture') == 'confirmed' and isinstance(original, dict)
+                        and original.get('source_file') == alternate.name and alternate.is_file(),
+                        'Incomplete D435i recapture')
+                raw = alternate.read_bytes()
+                require(sha256(raw).hexdigest() == original.get('sha256'), 'Invalid D435i recapture checksum')
+                previous = _d435i_frame(original, raw, previous)
+            previous = _d435i_frame(trace, image, previous)
         result = trace['result']
         if not i:
             require((result['part_type'], result['verdict'], result['fail_code']) == ('UNKNOWN', 'NONE', 'NONE'),
@@ -180,12 +251,16 @@ def audit(folder, *, snapshot=None, next_run_id=None, cycles=None, live=False):
     capacity = CFG['system']['tray_capacity']
     orders, trays, completed, picks = {}, {}, [], []
     active = inspected = terminal = None
-    # The loading and transfer workers can interleave. A slot claim may even precede
-    # the TRAY_FULL log write. Check each slot's evidence, not global adjacency.
-    transfer = ['SLOT_CLAIMED_FULL', 'DOCKED_FOR_LOAD', 'TRAY_LOADED_ON_AMR',
-                'MOVING_TO_DROPOFF', 'RETURN_DOCKED_READY', 'BATCH_COMPLETE']
+    # Loading can overlap a transfer, but B's single AMR cannot claim two slots at once.
+    # SLOT_CLAIMED_FULL may precede the TRAY_FULL log write.
+    in_transit = None
     for e in events:
         run, name, meta = e['run_id'], e['event'], e['meta']
+        if name in CYCLE_STATES:
+            require(e['state'] == CYCLE_STATES[name], 'Unexpected controller state for '+name)
+        if name == 'ACTION_MOVE_PLACE':
+            require(terminal is not None and e['state'] == 'PLACE_'+picks[-1][2],
+                    'Unexpected controller place state')
         if name == 'WORK_ORDER_APPLIED':
             require(not trays and inspected is None and terminal is None,
                     'Order changed before previous trays returned')
@@ -220,7 +295,7 @@ def audit(folder, *, snapshot=None, next_run_id=None, cycles=None, live=False):
         elif name in ('CYCLE_COMPLETE', 'CYCLE_COMPLETE_SWITCH_SLOT'):
             require(run == active and name == terminal, 'Missing or unexpected cycle completion')
             terminal = None
-        elif name == 'TRAY_FULL' or name in transfer:
+        elif name == 'TRAY_FULL' or name in TRANSFER:
             slot = meta['slot']
             tray = trays.get(slot)
             require(tray and tray['run'] == run and len(tray['pockets']) == capacity,
@@ -229,33 +304,42 @@ def audit(folder, *, snapshot=None, next_run_id=None, cycles=None, live=False):
                 require(not tray['full'] and meta['count'] == capacity, 'Invalid full tray event')
                 tray['full'] = True
             else:
+                if name == 'SLOT_CLAIMED_FULL':
+                    require(in_transit is None, 'Overlapping AMR transfers')
+                    in_transit = slot
+                require(in_transit == slot and e['state'] == TRANSFER[name],
+                        'Unexpected batch slot or state for '+name)
+                if name == 'MOVING_TO_DROPOFF':
+                    require(meta.get('dropoff_mode') == 'timer', 'Expected simulated timer unloading')
                 tray['steps'].append(name)
                 if name == 'BATCH_COMPLETE':
-                    require(tray['full'] and tray['steps'] == transfer, 'Incomplete transfer for '+slot)
+                    require(tray['full'] and tray['steps'] == list(TRANSFER), 'Incomplete transfer for '+slot)
                     completed.append((run, orders[run], 'OK', meta['total_ms']))
+                    in_transit = None
                     del trays[slot]
 
     require(not trays and terminal is None and inspected is None and completed
             and {b[0] for b in completed} == set(orders), 'Missing order, cycle or tray return')
     cycle_rows = [r for r in rows if r['record_type'] == 'CYCLE']
+    check_completions(events, cycle_rows)
     require([(r['run_id'], r['part_type'], r['verdict']) for r in cycle_rows]
             == [p[:3] for p in picks], 'CYCLE rows disagree with inspection or routing')
-    batches = [(r['run_id'], r['part_type'], r['verdict'], int(r['total_ms']))
-               for r in rows if r['record_type'] == 'BATCH']
-    require(batches == completed, 'BATCH rows disagree with original orders or returns')
+    batches = [r for r in rows if r['record_type'] == 'BATCH']
+    require([(r['run_id'], r['part_type'], r['verdict'], int(r['total_ms'])) for r in batches]
+            == completed, 'BATCH rows disagree with original orders or returns')
+    _check_docks(rows, events)
     require(next_run_id not in orders, 'Order number already used in this trial')
     loaded = sum(p[2] == 'OK' for p in picks)
     if snapshot is not None:
-        _check_snapshot(snapshot, active, cycle_rows, len(completed), loaded)
+        _check_snapshot(snapshot, active, cycle_rows, batches, loaded)
     if cycles is not None:
         require(len(cycles) == len(picks), 'Incomplete action evidence')
         for item, (run, part, verdict, slot, idx) in zip(cycles, picks, strict=True):
             require((item['run_id'], item['part'], item['target'], item['slot'], item['pocket'])
                     == (run, part, orders[run], slot, idx) and item['action']['success'] is True
                     and item['action']['fail_code'] == 'NONE', 'Action disagrees with controller')
-        _check_docks(rows, events)
         # The two workers can interleave. Transfer order was verified per slot above.
-        _compare_actions([e for e in events if e['event'] not in transfer], cycle_rows, cycles)
+        _compare_actions([e for e in events if e['event'] not in TRANSFER], cycle_rows, cycles)
     return dict(orders=len(orders), loaded=loaded, batches=len(batches))
 
 
@@ -265,6 +349,7 @@ def _boundary_state(master, initial):
     empty = dict(fsm='READY_EMPTY', count=0, capacity=CFG['system']['tray_capacity'])
     expected = not initial  # A subsequent order needs a running, paused cycle.
     require(not hasattr(master, 'transport_parked') and master._batch_fsm.active_slot is None
+            and state.get('batch_active') is False and state.get('interrupted_slots') == []
             and cycle.running is expected and cycle.paused is expected
             and not cycle.estop_latched and not cycle.batch_paused
             and state['cell_state'] == 'IDLE' and state['amr_state'] == 'WAIT_TRAY'
