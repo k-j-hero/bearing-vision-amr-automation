@@ -647,7 +647,12 @@ class MonitoringAgent:
         preloaded = [("query_runs_summary", summary)]
         llm_text, tools_used, usage = await self._call_gms(
             self._settings.llm_model_track_b,
-            "너는 MES 데이터 질의 AI 에이전트다. 제공된 도구 결과와 수치만 사용해 한국어로 간결하게 답하라. 수치 창작 금지.",
+            (
+                "너는 MES 데이터 질의 AI 에이전트다. 수치 창작은 절대 금지한다. "
+                "Preloaded 10행 요약에 질문 대상(exp_tag 비교, 2-Slot 대기, 이벤트, 건강 점수) 수치가 없으면 "
+                "포기하지 말고 반드시 query_metrics_compare, query_runs_summary, get_recent_events, get_cell_health_brief 도구를 "
+                "직접 호출(Tool Calling)해 근거를 조회한 뒤 한국어로 간결하게 수치와 함께 답하라."
+            ),
             f"질문: {question} (run_id 필터={run_id})",
             preloaded,
         )
