@@ -266,3 +266,36 @@ def test_operator_pause_and_resume_respect_target_fsm(tmp_path: Path) -> None:
     assert ok is True
     assert orch.paused is False
     assert orch.batch_paused is False
+
+
+def test_cycle_event_meta_pocket_and_resolved_fail_code(tmp_path: Path) -> None:
+    import json
+
+    scripted = [
+        InspectResult("608ZZ", "OK", 0.02, 0.195, -0.010, 0.067, 80, "NONE"),
+        InspectResult("608ZZ", "NONE", 0.92, 0.0, 0.0, 0.0, 85, "VIS_GLARE_FAIL"),
+    ]
+    orch, logger, _, _, _ = _make_orchestrator(
+        tmp_path,
+        tray_capacity=1,
+        workcell=MockWorkcellAdapter(scripted_inspects=scripted),
+    )
+    assert orch.run_one_cycle() == "TRAY_FULL:SLOT_A"
+    assert orch.run_one_cycle() == "ERROR:VIS_GLARE_FAIL"
+    assert orch.last_fail_code == "VIS_GLARE_FAIL"
+
+    ok, _ = orch.handle_operator_cmd("CONFIRM_RECOVERY", target_fsm="ALL")
+    assert ok is True
+    assert orch.last_fail_code == "NONE"
+
+    events = [json.loads(line) for line in logger.events_jsonl_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    tray_full = [e for e in events if e["event"] == "TRAY_FULL"]
+    assert len(tray_full) == 1
+    assert tray_full[0]["meta"]["target_slot"] == "SLOT_A"
+    assert tray_full[0]["meta"]["pocket_idx"] == 0
+    assert "place_err_mm" in tray_full[0]["meta"]
+
+    rec_start = [e for e in events if e["event"] == "RECOVERY_START"]
+    rec_done = [e for e in events if e["event"] == "RECOVERY_DONE"]
+    assert rec_start and rec_start[-1]["meta"]["resolved_fail_code"] == "VIS_GLARE_FAIL"
+    assert rec_done and rec_done[-1]["meta"]["resolved_fail_code"] == "VIS_GLARE_FAIL"

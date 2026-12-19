@@ -582,4 +582,306 @@ async def cell_health_brief(
             "recovery_n": int(row["recovery_n"] or 0),
             "recovery_total_ms": int(row["recovery_total_ms"] or 0),
         },
+        "attention_scores": await compute_attention_scores(sess, exp_tag=exp_tag),
+        "loss_pareto": await compute_loss_pareto(sess, exp_tag=exp_tag),
+    }
+
+
+def _score_grade(score: int) -> str:
+    if score >= 70:
+        return "ALERT"
+    if score >= 40:
+        return "WATCH"
+    return "NORMAL"
+
+
+async def compute_attention_scores(
+    sess: AsyncSession,
+    *,
+    exp_tag: Optional[str] = None,
+    dock_pos_tol_mm: float = 10.0,
+    glare_threshold: float = 0.18,
+) -> Dict[str, Any]:
+    """Senseye-style 0-100 subsystem attention index across Vision, SO-101/Pocket, Dobot/Slot, TB3 Dock."""
+    where_sql, params = _build_runs_where(exp_tag=exp_tag, include_dev=True)
+    run_agg = (
+        await sess.execute(
+            text(
+                f"""
+                SELECT
+                    COUNT(*) FILTER (WHERE record_type='CYCLE') AS cycle_n,
+                    COUNT(*) FILTER (WHERE fail_code IN ('VIS_GLARE_FAIL','CAL_MARKER_MISS')) AS vis_faults,
+                    COUNT(*) FILTER (WHERE fail_code='JIG_GRASP_FAIL') AS grasp_faults,
+                    COUNT(*) FILTER (WHERE fail_code='DOCK_TOL_EXCEED') AS dock_faults,
+                    COUNT(*) FILTER (WHERE fail_code='COM_TIMEOUT') AS com_faults,
+                    COUNT(*) FILTER (WHERE record_type='CYCLE' AND handover_wait_ms > 0) AS wait_n,
+                    AVG(place_err_mm) FILTER (WHERE record_type='CYCLE' AND place_err_mm IS NOT NULL) AS place_avg,
+                    AVG(dock_pos_err_mm) FILTER (WHERE record_type='BATCH' AND dock_pos_err_mm IS NOT NULL) AS dock_avg,
+                    MAX(dock_pos_err_mm) FILTER (WHERE record_type='BATCH' AND dock_pos_err_mm IS NOT NULL) AS dock_max
+                FROM runs {where_sql}
+                """
+            ),
+            params,
+        )
+    ).mappings().one()
+
+    ev_where, ev_params = ("WHERE exp_tag = :exp_tag", {"exp_tag": exp_tag}) if exp_tag else ("", {})
+    glare_row = (
+        await sess.execute(
+            text(
+                f"""
+                SELECT
+                    AVG((meta->>'glare_pixel_ratio')::double precision) AS glare_avg,
+                    MAX((meta->>'glare_pixel_ratio')::double precision) AS glare_max
+                FROM events
+                {ev_where + (' AND ' if ev_where else 'WHERE ')}event = 'INSPECT_DONE'
+                AND meta ? 'glare_pixel_ratio'
+                """
+            ),
+            ev_params,
+        )
+    ).mappings().one()
+
+    pocket_rows = (
+        await sess.execute(
+            text(
+                f"""
+                SELECT meta->>'target_slot' AS slot,
+                       meta->>'pocket_idx' AS pocket,
+                       COUNT(*) AS n,
+                       AVG((meta->>'place_err_mm')::double precision) AS avg_err,
+                       COUNT(*) FILTER (WHERE fail_code='JIG_GRASP_FAIL') AS fail_n
+                FROM events
+                {ev_where + (' AND ' if ev_where else 'WHERE ')}meta ? 'pocket_idx'
+                GROUP BY meta->>'target_slot', meta->>'pocket_idx'
+                ORDER BY avg_err DESC NULLS LAST, fail_n DESC
+                LIMIT 6
+                """
+            ),
+            ev_params,
+        )
+    ).mappings().all()
+
+    cycle_n = max(1, int(run_agg["cycle_n"] or 0))
+    glare_avg = float(glare_row["glare_avg"]) if glare_row["glare_avg"] is not None else 0.04
+    glare_max = float(glare_row["glare_max"]) if glare_row["glare_max"] is not None else 0.04
+    place_avg = float(run_agg["place_avg"]) if run_agg["place_avg"] is not None else 0.0
+    dock_avg = float(run_agg["dock_avg"]) if run_agg["dock_avg"] is not None else 0.0
+    dock_max = float(run_agg["dock_max"]) if run_agg["dock_max"] is not None else 0.0
+    wait_pct = (int(run_agg["wait_n"] or 0) / cycle_n) * 100.0
+
+    v_score = min(100, int(round((glare_max / glare_threshold) * 45.0 + int(run_agg["vis_faults"] or 0) * 20)))
+    s_score = min(100, int(round((place_avg / 3.0) * 50.0 + int(run_agg["grasp_faults"] or 0) * 22)))
+    d_score = min(100, int(round(wait_pct * 1.5 + int(run_agg["com_faults"] or 0) * 18)))
+    t_score = min(100, int(round((dock_max / dock_pos_tol_mm) * 55.0 + int(run_agg["dock_faults"] or 0) * 25)))
+
+    zones = [
+        {
+            "key": "vision_light",
+            "label": "비전 · 조명 (D435i)",
+            "score": v_score,
+            "grade": _score_grade(v_score),
+            "drivers": [f"glare 평균/최대 {round(glare_avg,3)}/{round(glare_max,3)} (한계 {glare_threshold})", f"비전/마커 장애 {int(run_agg['vis_faults'] or 0)}건"],
+        },
+        {
+            "key": "so101_pocket",
+            "label": "SO-101 · 6구 포켓",
+            "score": s_score,
+            "grade": _score_grade(s_score),
+            "drivers": [f"평균 안착 오차 {round(place_avg,2)}mm", f"파지/안착 오류 {int(run_agg['grasp_faults'] or 0)}건"],
+        },
+        {
+            "key": "dobot_slot",
+            "label": "Dobot · 2-Slot 핸드오버",
+            "score": d_score,
+            "grade": _score_grade(d_score),
+            "drivers": [f"슬롯 대기율 {round(wait_pct,1)}%", f"통신/타임아웃 {int(run_agg['com_faults'] or 0)}건"],
+        },
+        {
+            "key": "tb3_docking",
+            "label": "TB3 Waffle Pi 도킹",
+            "score": t_score,
+            "grade": _score_grade(t_score),
+            "drivers": [f"도킹 평균/최대 {round(dock_avg,2)}/{round(dock_max,2)}mm (한계 {dock_pos_tol_mm}mm)", f"도킹 초과 {int(run_agg['dock_faults'] or 0)}건"],
+        },
+    ]
+    top_zone = max(zones, key=lambda z: z["score"])
+    return {
+        "zones": zones,
+        "top_zone": top_zone,
+        "pocket_hotspots": [
+            {
+                "slot": r["slot"],
+                "pocket_idx": r["pocket"],
+                "count": int(r["n"]),
+                "avg_err_mm": _round_opt(r["avg_err"], 3),
+                "fail_n": int(r["fail_n"] or 0),
+            }
+            for r in pocket_rows
+        ],
+    }
+
+
+async def compute_loss_pareto(sess: AsyncSession, *, exp_tag: Optional[str] = None) -> Dict[str, Any]:
+    """Decompose total cycle+batch duration into bottleneck loss buckets (Pareto top factor + imp target)."""
+    where_sql, params = _build_runs_where(exp_tag=exp_tag, include_dev=True)
+    row = (
+        await sess.execute(
+            text(
+                f"""
+                SELECT
+                    COALESCE(SUM(total_ms) FILTER (WHERE record_type='CYCLE'), 0) AS cycle_ms,
+                    COALESCE(SUM(total_ms) FILTER (WHERE record_type='BATCH'), 0) AS batch_ms,
+                    COALESCE(SUM(handover_wait_ms) FILTER (WHERE record_type='CYCLE'), 0) AS wait_ms,
+                    COALESCE(SUM(recovery_ms) FILTER (WHERE recovery_ms > 0), 0) AS recovery_ms,
+                    COALESCE(SUM(total_ms) FILTER (WHERE record_type='CYCLE' AND verdict='NG'), 0) AS ng_ms
+                FROM runs {where_sql}
+                """
+            ),
+            params,
+        )
+    ).mappings().one()
+
+    work_total = int(row["cycle_ms"] or 0) + int(row["batch_ms"] or 0) + int(row["recovery_ms"] or 0)
+    buckets = [
+        {"key": "recovery_ms", "label": "장애 복구 정지 (recovery_ms)", "ms": int(row["recovery_ms"] or 0), "config_hint": "docs/05 Plan B · 재발 fail_code SOP 점검"},
+        {"key": "wait_ms", "label": "2-Slot 대기 (handover_wait_ms)", "ms": int(row["wait_ms"] or 0), "config_hint": "amr_waypoints.dropoff_dwell_ms / docking.dock_approach_vel"},
+        {"key": "ng_ms", "label": "NG 분류 손실", "ms": int(row["ng_ms"] or 0), "config_hint": "vision.glare_threshold / 조명 디퓨저"},
+        {"key": "batch_ms", "label": "TB3 도킹·물류 왕복", "ms": int(row["batch_ms"] or 0), "config_hint": "docking.dock_max_retries / settle_ms"},
+    ]
+    denom = max(1, work_total)
+    for b in buckets:
+        b["pct"] = round((b["ms"] / denom) * 100.0, 1)
+    buckets.sort(key=lambda x: x["ms"], reverse=True)
+    return {
+        "total_observed_ms": work_total,
+        "buckets": buckets,
+        "top_bottleneck": buckets[0],
+    }
+
+
+async def extract_time_capsule(
+    sess: AsyncSession,
+    *,
+    run_id: Optional[str],
+    ring_snapshots: List[Dict[str, Any]],
+    limit: int = 12,
+) -> Dict[str, Any]:
+    """Build T-30s causal Time Capsule combining PostgreSQL events and live TelemetryHub ring buffer."""
+    ev_rows = await query_events(sess, run_id=run_id, limit=limit) if run_id else []
+    steps: List[Dict[str, Any]] = []
+    for e in reversed(ev_rows):
+        steps.append(
+            {
+                "ts": (e.get("recorded_at") or "")[11:19],
+                "source": "db_events",
+                "state": e.get("state"),
+                "event": e.get("event"),
+                "fail_code": e.get("fail_code"),
+                "meta": e.get("meta") or {},
+            }
+        )
+    seen_ts = {s["ts"] for s in steps}
+    for snap in ring_snapshots[-limit:]:
+        ts = str(snap.get("timestamp", ""))[11:19]
+        if ts and ts not in seen_ts:
+            steps.append(
+                {
+                    "ts": ts,
+                    "source": "live_ring",
+                    "state": f"CELL={snap.get('cell_state')} / AMR={snap.get('amr_state')}",
+                    "event": f"CORRIDOR={snap.get('corridor_locked_by') or 'FREE'}",
+                    "fail_code": snap.get("last_fail_code"),
+                    "meta": {"interrupted_slots": snap.get("interrupted_slots") or []},
+                }
+            )
+    steps = steps[-limit:]
+    last_snap = ring_snapshots[-1] if ring_snapshots else {}
+    return {
+        "steps": steps,
+        "corridor_locked_by": last_snap.get("corridor_locked_by"),
+        "interrupted_slots": last_snap.get("interrupted_slots") or [],
+    }
+
+
+async def query_living_kb(
+    sess: AsyncSession,
+    *,
+    fail_code: str,
+    limit: int = 3,
+) -> Dict[str, Any]:
+    """Retrieve curated incident_resolutions first, supplemented by resolved events notes."""
+    res_rows = (
+        await sess.execute(
+            text(
+                """
+                SELECT run_id, fail_code, action_category, root_cause, operator_note,
+                       sop_update_needed, sop_draft, recovery_ms, created_at
+                FROM incident_resolutions
+                WHERE fail_code = :fc
+                ORDER BY created_at DESC, id DESC
+                LIMIT :lim
+                """
+            ),
+            {"fc": fail_code, "lim": limit},
+        )
+    ).mappings().all()
+    cases = [
+        {
+            "source": "incident_resolutions",
+            "run_id": r["run_id"],
+            "action_category": r["action_category"],
+            "root_cause": r["root_cause"],
+            "operator_note": r["operator_note"],
+            "sop_update_needed": bool(r["sop_update_needed"]),
+            "sop_draft": r["sop_draft"],
+            "recovery_ms": int(r["recovery_ms"] or 0),
+            "recorded_at": _serialize_dt(r["created_at"]),
+        }
+        for r in res_rows
+    ]
+
+    if len(cases) < limit:
+        ev_rows = (
+            await sess.execute(
+                text(
+                    """
+                    SELECT run_id, step_ms, meta, recorded_at
+                    FROM events
+                    WHERE event IN ('RECOVERY_DONE', 'SLOT_MANUAL_RESET')
+                      AND (meta->>'resolved_fail_code' = :fc OR fail_code = :fc)
+                      AND COALESCE(meta->>'note', '') NOT IN ('', 'inline recover', 'MES UI recover')
+                    ORDER BY recorded_at DESC
+                    LIMIT :lim
+                    """
+                ),
+                {"fc": fail_code, "lim": limit - len(cases)},
+            )
+        ).mappings().all()
+        for r in ev_rows:
+            meta = r["meta"] or {}
+            cases.append(
+                {
+                    "source": "events_meta",
+                    "run_id": r["run_id"],
+                    "action_category": "OPERATOR_NOTE",
+                    "root_cause": "",
+                    "operator_note": str(meta.get("note", "")),
+                    "sop_update_needed": False,
+                    "sop_draft": "",
+                    "recovery_ms": int(meta.get("recovery_ms") or r["step_ms"] or 0),
+                    "recorded_at": _serialize_dt(r["recorded_at"]),
+                }
+            )
+
+    sop_rev_cnt = (
+        await sess.execute(
+            text("SELECT COUNT(*) FROM incident_resolutions WHERE fail_code = :fc AND sop_update_needed = TRUE"),
+            {"fc": fail_code},
+        )
+    ).scalar_one()
+    return {
+        "fail_code": fail_code,
+        "past_cases": cases,
+        "sop_revision_requests": int(sop_rev_cnt or 0),
     }

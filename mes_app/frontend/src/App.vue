@@ -55,6 +55,25 @@ const aiReportRes = ref(null);
 const copyNotice = ref("");
 const busyAction = ref(false);
 const busyAi = ref(false);
+const recoveryForm = ref({
+  action_category: "DIFFUSER_ADJUST",
+  operator_note: "",
+  root_cause: "",
+  sop_update_needed: false,
+  sop_draft: "",
+});
+
+function buildResolutionPayload(defaultNote) {
+  const f = recoveryForm.value;
+  return {
+    fail_code: snapshot.value?.last_fail_code || lastAlert.value?.fail_code || null,
+    action_category: f.action_category || "OTHER",
+    operator_note: (f.operator_note || "").trim() || defaultNote,
+    root_cause: (f.root_cause || "").trim(),
+    sop_update_needed: Boolean(f.sop_update_needed),
+    sop_draft: f.sop_update_needed ? (f.sop_draft || "").trim() : "",
+  };
+}
 
 const QUERY_PRESETS = [
   { label: "최대 도킹 오차 Run", q: "도킹 오차가 가장 큰 run_id와 위치·각도 오차 수치를 정확히 알려줘." },
@@ -185,7 +204,7 @@ async function submitWorkOrder() {
   }
 }
 
-async function sendOpCmd(command, targetFsm = "ALL", note = "", requireConfirm = false) {
+async function sendOpCmd(command, targetFsm = "ALL", note = "", requireConfirm = false, extra = {}) {
   if (requireConfirm) {
     const promptText = typeof requireConfirm === "string"
       ? requireConfirm
@@ -194,13 +213,18 @@ async function sendOpCmd(command, targetFsm = "ALL", note = "", requireConfirm =
   }
   busyAction.value = true;
   try {
+    const payload = { command, target_fsm: targetFsm, operator_note: note, ...extra };
     const res = await apiJson("/api/operator-cmd", {
       method: "POST",
-      body: JSON.stringify({ command, target_fsm: targetFsm, operator_note: note }),
+      body: JSON.stringify(payload),
     });
     cmdStatus.value = `${command}(${targetFsm}) -> ${res.accepted ? "수락" : "거절"}: ${res.message}`;
-    if (command === "CONFIRM_RECOVERY" && res.accepted) {
-      lastAlert.value = null;
+    if (res.accepted && ["CONFIRM_RECOVERY", "RESET_SLOT", "RESUME_RETURN"].includes(command)) {
+      if (command === "CONFIRM_RECOVERY") lastAlert.value = null;
+      recoveryForm.value.operator_note = "";
+      recoveryForm.value.root_cause = "";
+      recoveryForm.value.sop_update_needed = false;
+      recoveryForm.value.sop_draft = "";
     }
   } catch (err) {
     cmdStatus.value = `명령 실패(${command}): ${err.message}`;
@@ -639,7 +663,7 @@ onUnmounted(() => {
             1. CLEAR_ESTOP
           </button>
           <span>→</span>
-          <button class="info" :disabled="busyAction || !canConfirmRecovery" @click="sendOpCmd('CONFIRM_RECOVERY', 'ALL', 'inline recover', true)">
+          <button class="info" :disabled="busyAction || !canConfirmRecovery" @click="() => { const p = buildResolutionPayload('inline recover'); sendOpCmd('CONFIRM_RECOVERY', 'ALL', p.operator_note, true, p); }">
             2. CONFIRM_RECOVERY
           </button>
           <span>→</span>
@@ -648,6 +672,21 @@ onUnmounted(() => {
           </button>
           <button v-if="lastAlert && !snapshot?.estop_latched && snapshot?.cell_state !== 'ERROR' && interruptedSlots.length === 0" class="secondary" @click="lastAlert = null">닫기</button>
         </div>
+      </div>
+      <div class="row" style="gap: 6px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.12); align-items: center;">
+        <select v-model="recoveryForm.action_category" style="max-width: 170px;">
+          <option value="DIFFUSER_ADJUST">조명·디퓨저 보정</option>
+          <option value="MARKER_RECAL">마커 재캘리브레이션</option>
+          <option value="JIG_CLEAN">지그·그리퍼 정리</option>
+          <option value="DOCK_ALIGN">도킹 가이드 정렬</option>
+          <option value="NET_RESET">통신·노드 재확인</option>
+          <option value="OTHER">기타 현장 조치</option>
+        </select>
+        <input v-model="recoveryForm.operator_note" placeholder="현장 조치 기록 (Living KB 자동 적재 — 예: 반사광 제거, 트레이 정리)" style="flex: 2; min-width: 200px;" />
+        <label class="small" style="display: flex; align-items: center; gap: 4px; cursor: pointer;">
+          <input type="checkbox" v-model="recoveryForm.sop_update_needed" /> SOP 개정 권고
+        </label>
+        <input v-if="recoveryForm.sop_update_needed" v-model="recoveryForm.sop_draft" placeholder="SOP 보완 초안" style="flex: 1; min-width: 150px;" />
       </div>
       <div v-if="interruptedSlots.length > 0" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.12);">
         <div class="small" style="color: #ffd8a8;">
@@ -665,7 +704,7 @@ onUnmounted(() => {
               class="info"
               :disabled="busyAction || !canResumeReturn"
               :title="!snapshot?.running ? '3. START 재개 후 실행 가능' : ''"
-              @click="sendOpCmd('RESUME_RETURN', item.slot, `MES UI resume return ${item.slot}`, `${item.slot} 트레이가 TB3 위에 안전하게 실려 있고 경로가 확보되었나요? TB3가 먼저 복귀 도킹 후 트레이를 반납합니다.`)"
+              @click="() => { const p = buildResolutionPayload(`MES UI resume return ${item.slot}`); sendOpCmd('RESUME_RETURN', item.slot, p.operator_note, `${item.slot} 트레이가 TB3 위에 안전하게 실려 있고 경로가 확보되었나요? TB3가 먼저 복귀 도킹 후 트레이를 반납합니다.`, p); }"
             >
               TB3 복귀 회수 ({{ item.slot }})
             </button>
@@ -675,7 +714,7 @@ onUnmounted(() => {
             <button
               class="warn"
               :disabled="busyAction || !canResetSlot(item.slot, item.fsm)"
-              @click="sendOpCmd('RESET_SLOT', item.slot, `MES UI manual clear ${item.slot}`, `현장에서 ${item.slot} 트레이를 직접 치우고 빈 트레이를 작업대 제자리에 두셨나요? (${item.fsm} → READY_EMPTY)`)"
+              @click="() => { const p = buildResolutionPayload(`MES UI manual clear ${item.slot}`); sendOpCmd('RESET_SLOT', item.slot, p.operator_note, `현장에서 ${item.slot} 트레이를 직접 치우고 빈 트레이를 작업대 제자리에 두셨나요? (${item.fsm} → READY_EMPTY)`, p); }"
             >
               수동 정리 완료 → 슬롯 비우기 ({{ item.slot }})
             </button>
@@ -791,6 +830,14 @@ onUnmounted(() => {
                 </span>
               </div>
               <div class="pre">{{ aiDiag.summary_lines.join("\n") }}</div>
+              <div v-if="(aiDiag.timeline_bullets || []).length > 0" style="margin-top: 6px; padding: 6px 8px; border-radius: 6px; background: rgba(255,255,255,0.04);">
+                <div class="small" style="color: var(--accent); margin-bottom: 3px;"><strong>Time Capsule (직전 인과 타임라인)</strong></div>
+                <div v-for="(tb, idx) in aiDiag.timeline_bullets" :key="idx" class="small mono">- {{ tb }}</div>
+              </div>
+              <div v-if="aiDiag.past_case_hint" style="margin-top: 6px; padding: 6px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.10); border: 1px solid rgba(56, 189, 248, 0.25);">
+                <div class="small" style="color: #7dd3fc;"><strong>Living KB (과거 유사 조치 이력)</strong></div>
+                <div class="small">{{ aiDiag.past_case_hint }}</div>
+              </div>
               <div class="chips" style="margin-top: 6px;" v-if="(aiDiag.config_keys || []).length > 0">
                 <span class="chip mono small" v-for="k in aiDiag.config_keys" :key="k">{{ k }}</span>
               </div>
@@ -800,11 +847,35 @@ onUnmounted(() => {
                 <span class="badge" :class="aiHealth.severity === 'CRITICAL' ? 'err' : aiHealth.severity === 'CAUTION' ? 'warn' : 'ok'">
                   라인 등급: {{ aiHealth.severity }}
                 </span>
+                <span v-if="aiHealth.top_priority_zone" class="badge warn">
+                  최우선 구역: {{ aiHealth.top_priority_zone }}
+                </span>
                 <span class="badge" :class="aiHealth.fallback ? 'warn' : 'ok'">
                   {{ aiHealth.fallback ? "Fallback" : "GMS Live" }} · {{ aiHealth.model_used }} ({{ aiHealth.latency_ms }}ms)
                 </span>
               </div>
               <div class="pre">{{ (aiHealth.brief_lines || []).join("\n") }}</div>
+              <div v-if="aiHealth.health_snapshot?.attention_scores?.zones" style="margin-top: 8px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;">
+                <div v-for="z in aiHealth.health_snapshot.attention_scores.zones" :key="z.key" style="padding: 6px 8px; border-radius: 6px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08);">
+                  <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <span class="small"><strong>{{ z.label }}</strong></span>
+                    <span class="badge mono" :class="z.score >= 70 ? 'err' : z.score >= 35 ? 'warn' : 'ok'">{{ z.score }}점 ({{ z.grade }})</span>
+                  </div>
+                  <div class="small" style="color: var(--muted); margin-top: 2px;">{{ (z.drivers || [])[0] || "-" }}</div>
+                </div>
+              </div>
+              <div v-if="(aiHealth.health_snapshot?.loss_pareto?.buckets || []).length > 0" style="margin-top: 6px;">
+                <div class="small" style="color: var(--muted); margin-bottom: 3px;"><strong>시간 손실 Pareto</strong></div>
+                <div class="chips">
+                  <span class="chip mono small" v-for="b in aiHealth.health_snapshot.loss_pareto.buckets" :key="b.key">
+                    {{ b.label }}: {{ b.pct }}% ({{ b.ms }}ms)
+                  </span>
+                </div>
+              </div>
+              <div v-if="(aiHealth.next_imp_proposals || []).length > 0" style="margin-top: 6px; padding: 6px 8px; border-radius: 6px; background: rgba(34, 197, 94, 0.08);">
+                <div class="small" style="color: #86efac;"><strong>다음 imp* 개선 제안</strong></div>
+                <div v-for="(p, idx) in aiHealth.next_imp_proposals" :key="idx" class="small">• {{ p }}</div>
+              </div>
               <div class="chips" style="margin-top: 6px;" v-if="aiHealth.health_snapshot">
                 <span class="chip mono small">2-Slot 대기: {{ aiHealth.health_snapshot.handover_wait?.wait_ratio_pct ?? 0 }}%</span>
                 <span class="chip mono small">도킹 평균/최대: {{ aiHealth.health_snapshot.precision?.dock_pos_avg_mm ?? "-" }}/{{ aiHealth.health_snapshot.precision?.dock_pos_max_mm ?? "-" }}mm</span>

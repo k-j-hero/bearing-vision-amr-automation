@@ -175,7 +175,7 @@ def test_delta_pct_zero_and_none_safety() -> None:
 
 
 @pytest.mark.asyncio
-async def test_gemini_gms_rest_tool_calling_and_header() -> None:
+async def test_gemini_single_shot_and_react_query_headers() -> None:
     from app.agent import MonitoringAgent
 
     seen_headers = []
@@ -184,7 +184,28 @@ async def test_gemini_gms_rest_tool_calling_and_header() -> None:
     async def _gemini_handler(request: httpx.Request) -> httpx.Response:
         seen_headers.append(request.headers.get("x-goog-api-key"))
         call_count[0] += 1
-        if call_count[0] == 1:
+        body = request.read().decode("utf-8")
+        # Single-Shot endpoints pass responseMimeType=application/json and omit functionDeclarations
+        if "responseMimeType" in body:
+            if "attention_scores" in body:
+                payload_txt = (
+                    '{"brief_lines":["[NORMAL] 비전·도킹 정상","2-Slot 대기 0%"],'
+                    '"top_priority_zone":"비전 · 조명 (D435i)","next_imp_proposals":["v1_diffuser 유지"]}'
+                )
+            else:
+                payload_txt = (
+                    '{"summary_lines":["원인: D435i 난반사 초과.","영향: 적재 일시 대기.","조치: 디퓨저 점검 후 CONFIRM_RECOVERY."],'
+                    '"timeline_bullets":["INSPECT_HOLD -> ERROR (VIS_GLARE_FAIL)"],'
+                    '"past_case_hint":null}'
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "usageMetadata": {"promptTokenCount": 140, "candidatesTokenCount": 45},
+                    "candidates": [{"content": {"parts": [{"text": payload_txt}]}}],
+                },
+            )
+        if call_count[0] == 3:
             return httpx.Response(
                 200,
                 json={
@@ -204,29 +225,90 @@ async def test_gemini_gms_rest_tool_calling_and_header() -> None:
             200,
             json={
                 "usageMetadata": {"promptTokenCount": 180, "candidatesTokenCount": 40},
-                "candidates": [
-                    {
-                        "content": {
-                            "parts": [
-                                {"text": "원인: D435i 난반사 초과.\n영향: 적재 일시 대기.\n조치: 디퓨저 점검 후 CONFIRM_RECOVERY."}
-                            ]
-                        }
-                    }
-                ],
+                "candidates": [{"content": {"parts": [{"text": "도킹 평균 1.2mm입니다."}]}}],
             },
         )
 
     transport = httpx.MockTransport(_gemini_handler)
-    cfg = Settings(gms_api_key="test-gms-secret", llm_model_track_a="gemini-2.5-flash-lite")
-    agent = MonitoringAgent(_DownDatabase(), cfg, gemini_transport=transport)
-    res = await agent.diagnose(run_id="r1", fail_code="VIS_GLARE_FAIL")
+    cfg = Settings(
+        gms_api_key="test-gms-secret",
+        llm_model_track_a="gemini-2.5-flash-lite",
+        llm_model_track_b="gemini-2.5-flash",
+    )
+    hub = TelemetryHub()
+    hub.publish_snapshot({"cell_state": "INSPECT", "amr_state": "IDLE", "last_fail_code": "NONE"})
+    hub.publish_snapshot({"cell_state": "ERROR", "amr_state": "IDLE", "last_fail_code": "VIS_GLARE_FAIL"})
 
-    assert seen_headers == ["test-gms-secret", "test-gms-secret"]
-    assert res["fallback"] is False
-    assert res["model_used"] == "gemini-2.5-flash-lite"
-    assert len(res["summary_lines"]) == 3
-    assert "get_recovery_sop" in res["tools_used"]
-    assert res["token_usage"] == {"prompt": 300, "completion": 65}
+    agent = MonitoringAgent(_DownDatabase(), cfg, gemini_transport=transport)
+    diag = await agent.diagnose(run_id="r1", fail_code="VIS_GLARE_FAIL", ring_snapshots=hub.recent_snapshots(10))
+    hb = await agent.health_brief(exp_tag="dev_test", live_snapshot=hub.recent_snapshots(1)[-1])
+    q = await agent.query(question="도킹 오차 알려줘")
+
+    assert seen_headers == ["test-gms-secret"] * 4
+    assert diag["fallback"] is False
+    assert diag["model_used"] == "gemini-2.5-flash-lite"
+    assert len(diag["summary_lines"]) == 3
+    assert len(diag["timeline_bullets"]) >= 1
+    assert len(diag["time_capsule"]["steps"]) == 2
+    assert diag["token_usage"] == {"prompt": 140, "completion": 45}
+    assert hb["fallback"] is False
+    assert hb["top_priority_zone"] == "비전 · 조명 (D435i)"
+    assert q["fallback"] is False
+    assert "get_recovery_sop" in q["tools_used"]
+
+
+@pytest.mark.asyncio
+async def test_resolution_validation_and_operator_cmd_db_down() -> None:
+    from app.models import ResolutionCreateRequest
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        ResolutionCreateRequest(run_id="r_bad", fail_code="UNKNOWN_CODE", action_category="OTHER", operator_note="bad")
+
+    ok_req = ResolutionCreateRequest(
+        run_id="r_res_01",
+        fail_code="VIS_GLARE_FAIL",
+        action_category="DIFFUSER_ADJUST",
+        operator_note="링조명 디퓨저 각도 보정",
+        sop_update_needed=True,
+        sop_draft="반사 심한 608ZZ는 15도 기울임",
+    )
+    assert ok_req.sop_update_needed is True
+
+    seen_bridge_payloads = []
+
+    async def _bridge_handler(request: httpx.Request) -> httpx.Response:
+        seen_bridge_payloads.append(json.loads(request.read().decode("utf-8")))
+        return httpx.Response(200, json={"accepted": True, "message": "recovered"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_bridge_handler)) as mock_bridge:
+        app = create_app(
+            settings=Settings(gms_api_key=""),
+            db=_DownDatabase(),
+            telemetry=TelemetryHub(),
+            http_client=mock_bridge,
+        )
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+            r = await api.post("/api/resolutions", json=ok_req.model_dump())
+            assert r.status_code == 503
+
+            cmd_res = await api.post(
+                "/api/operator-cmd",
+                json={
+                    "command": "CONFIRM_RECOVERY",
+                    "target_fsm": "ALL",
+                    "operator_note": "디퓨저 각도 보정",
+                    "fail_code": "VIS_GLARE_FAIL",
+                    "action_category": "DIFFUSER_ADJUST",
+                    "sop_update_needed": True,
+                },
+            )
+            assert cmd_res.status_code == 200
+            assert cmd_res.json()["accepted"] is True
+            # Ensure RPi OT bridge strictly receives frozen 3-field payload only
+            assert seen_bridge_payloads == [
+                {"command": "CONFIRM_RECOVERY", "target_fsm": "ALL", "operator_note": "디퓨저 각도 보정"}
+            ]
 
 
 @pytest.mark.asyncio

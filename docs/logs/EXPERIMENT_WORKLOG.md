@@ -526,3 +526,15 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
   - `benchmark_llm.py` 라이브 실측: Track A `gemini-2.5-flash-lite` `live_ok=6/6`, 정확도 `100%`, `1478.3ms`(`1 C`) vs `gpt-4o-mini` `3382.7ms` / Track B `gemini-2.5-flash` `live_ok=4/4`, 무환각 `100%`, `2098.5ms` vs `gpt-4o-mini`(`5435.2ms`)·`gpt-4.1-mini`(`5414.8ms`).
   - `mes_app/frontend` 빌드(`npm run build`, 5.20s) 및 `test_mes_backend_unit.py` **7 / 7 통과** (4.11s).
   - 라이브 PG16 + SSAFY GMS 4종 엔드포인트 전수 프로브 (`fallback=False`): `/api/agent/diagnose`(`1645ms`), `/api/agent/health-brief`(`1672ms`), `/api/agent/query`(`1526ms`), `/api/agent/report`(`2600ms`) 전건 정상 응답.
+
+## 2026-12-19 · 파트 B · 현장형 4대 AI 서비스 고도화 & Single-Shot/ReAct 분리 + 시니어 루브릭 모델 재선정
+
+- **담당 및 기준** · 강주호, `feat/b-mes-and-recovery`, [DEC-051](DECISION_LOG.md#dec-051--상용-ai-코파일럿-4대-기능attention-scoretime-capsuleliving-kbloss-pareto-single-shotreact-파이프라인-이원화-및-track-b-모델-재선정gemini-31-flash-lite).
+- **현상(근거)** · 상용 제조 코파일럿 대비 직전 30초 인과 추적(링버퍼 결핍), 4구역 위험 점수(`Attention Score`), 작업자 조치 이력(`Living KB`) 및 SOP 개정 자동 반영, 시간 손실 `Pareto` 분해가 부족했고, Track B가 1회 `30 C` 고비용 모델(`gemini-2.5-flash`)을 사용 중이었다.
+- **조치(이유)** ·
+  1. [cycle_fsm.py](../../bearing_ws/src/bearing_logistics/bearing_logistics_py/cycle_fsm.py) · [telemetry.py](../../mes_app/backend/app/telemetry.py): `TRAY_FULL`/`CYCLE_COMPLETE`에 `target_slot`/`pocket_idx`/`place_err_mm`, `RECOVERY_START`/`DONE`에 `resolved_fail_code` 기록 및 `TelemetryHub` 30-스냅샷 링버퍼 구축.
+  2. [schema.py](../../mes_app/backend/app/schema.py) · [models.py](../../mes_app/backend/app/models.py) · [analytics.py](../../mes_app/backend/app/analytics.py) · [main.py](../../mes_app/backend/app/main.py): `incident_resolutions` DDL 및 `POST/GET /api/resolutions`, `compute_attention_scores()`, `compute_loss_pareto()`, `extract_time_capsule()`, `query_living_kb()` 구현(RPi OT 브리지는 3필드 동결 유지).
+  3. [agent.py](../../mes_app/backend/app/agent.py) · [App.vue](../../mes_app/frontend/src/App.vue): `diagnose`/`health-brief`/`report`를 Single-Shot Grounded JSON/MD로, `query`를 ReAct 5-Tool로 분리하고 Vue 복구 배너 조치 폼·4구역 스코어·Time Capsule·Living KB·Pareto UI 추가.
+  4. [benchmark_llm.py](../../mes_app/backend/scripts/benchmark_llm.py) · [config.py](../../mes_app/backend/app/config.py) · [docs/07](../07_LLM모델선정_및_AI활용기록.md): 시니어 5축 루브릭(무환각·스키마·SLA·크레딧·도구) 재실측 후 Track B를 `gemini-3.1-flash-lite` (`4 C`)로 재선정.
+- **검증 결과 (Before → After)** ·
+  - `benchmark_llm.py` Track B (100회 기준 비용 & `5s` SLA): `gemini-2.5-flash` (`30 C`, `3,000 C/100회`, `81.0점`) → **`gemini-3.1-flash-lite`** (`4 C`, **`400 C/100회`, `-86.7%` 비용 절감**, `5/5 live`, `100%` 무환각/스키마, `avg 2230ms` / `max 2965ms < 5000ms`, **`96.6점`**). Track A **`gemini-2.5-flash-lite`** (`1 C`, `6/6 live`, `1620.8ms`, **`95.9점`**).

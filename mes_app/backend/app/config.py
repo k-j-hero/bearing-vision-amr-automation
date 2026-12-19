@@ -59,7 +59,7 @@ class Settings(BaseSettings):
     gms_base_url: str = "https://gms.ssafy.io/gmsapi/api.openai.com/v1"
     gms_gemini_base_url: str = "https://gms.ssafy.io/gmsapi/generativelanguage.googleapis.com/v1beta"
     llm_model_track_a: str = "gemini-2.5-flash-lite"
-    llm_model_track_b: str = "gemini-2.5-flash"
+    llm_model_track_b: str = "gemini-3.1-flash-lite"
     agent_timeout_ms: int = 5000
     agent_rate_limit_per_min: int = 20
 
