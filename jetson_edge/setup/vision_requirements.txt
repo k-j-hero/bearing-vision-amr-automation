@@ -1,0 +1,160 @@
+appdirs==1.4.4
+apturl==0.5.2
+argcomplete==1.8.1
+attrs==21.2.0
+bcrypt==3.2.0
+beniget==0.4.1
+blinker==1.4
+Brlapi==0.8.3
+Brotli==1.0.9
+catkin-pkg-modules==1.1.1
+certifi @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/certifi-2025.6.15-py3-none-any.whl#sha256=2e0c7ce7cb5d8f8634ca55d2ba7e6ec2689a2fd6537d8dec1296a477a4910057
+chardet==4.0.0
+charset-normalizer @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/charset_normalizer-3.4.2-cp310-cp310-manylinux_2_17_aarch64.manylinux2014_aarch64.whl#sha256=b2d318c11350e10662026ad0eb71bb51c7812fc8590825304ae0bdd4ac283acd
+click==8.0.3
+colcon-argcomplete==0.3.3
+colcon-bash==0.5.0
+colcon-cd==0.2.1
+colcon-cmake==0.2.30
+colcon-common-extensions==0.3.0
+colcon-core==0.21.3
+colcon-defaults==0.2.9
+colcon-devtools==0.3.0
+colcon-library-path==0.2.1
+colcon-metadata==0.3.1
+colcon-notification==0.3.3
+colcon-output==0.2.15
+colcon-package-information==0.4.1
+colcon-package-selection==0.2.10
+colcon-parallel-executor==0.3.0
+colcon-pkg-config==0.1.0
+colcon-powershell==0.5.0
+colcon-python-setup-py==0.2.9
+colcon-recursive-crawl==0.2.3
+colcon-ros==0.5.0
+colcon-test-result==0.3.8
+colcon-zsh==0.5.0
+colorama==0.4.4
+cpuset==1.6
+cryptography==3.4.8
+cupshelpers==1.0
+cycler==0.11.0
+dbus-python==1.2.18
+decorator==4.4.2
+defer==1.0.6
+distlib==0.3.4
+distro==1.7.0
+distro-info==1.1+ubuntu0.2
+docutils==0.17.1
+duplicity==0.8.21
+empy==3.3.4
+fasteners==0.14.1
+filelock @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/filelock-3.16.1-py3-none-any.whl#sha256=2082e5703d51fbf98ea75855d9d5527e33d8ff23099bec374a134febee6946b0
+flake8==4.0.1
+fonttools==4.29.1
+fs==2.4.12
+fsspec @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/fsspec-2025.2.0-py3-none-any.whl#sha256=9de2ad9ce1f85e1931858535bc882543171d197001a0a5eb2ddc04f1781ab95b
+future==0.18.2
+gast==0.5.2
+httplib2==0.20.2
+idna @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/idna-3.10-py3-none-any.whl#sha256=946d195a0d259cbba61165e88e65941f16e9b36ea6ddb97f00452bae8b1287d3
+importlib-metadata==4.6.4
+iniconfig==1.1.1
+jeepney==0.7.1
+Jetson.GPIO==2.1.7
+Jinja2 @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/jinja2-3.1.6-py3-none-any.whl#sha256=85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67
+keyring==23.5.0
+kiwisolver==1.3.2
+language-selector==0.1
+lark==1.1.1
+launchpadlib==1.10.16
+lazr.restfulclient==0.14.4
+lazr.uri==1.0.6
+lockfile==0.12.2
+louis==3.20.0
+lxml==4.8.0
+lz4==3.1.3+dfsg
+macaroonbakery==1.3.1
+Mako==1.1.3
+MarkupSafe @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/MarkupSafe-3.0.2-cp310-cp310-manylinux_2_17_aarch64.manylinux2014_aarch64.whl#sha256=38a9ef736c01fccdd6600705b09dc574584b89bea478200c5fbf112a6b0d5579
+matplotlib==3.5.1
+mccabe==0.6.1
+monotonic==1.6
+more-itertools==8.10.0
+mpmath @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/mpmath-1.3.0-py3-none-any.whl#sha256=a0b2b9fe80bbcd81a6647ff13108738cfb482d481d826cc0e02f5b35e5c88d2c
+netifaces==0.11.0
+networkx @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/networkx-3.4.2-py3-none-any.whl#sha256=df5d4365b724cf81b8c6a7312509d0c22386097011ad1abe274afd5e9d3bbc5f
+notify2==0.3
+numpy @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/numpy-1.26.4-cp310-cp310-manylinux_2_17_aarch64.manylinux2014_aarch64.whl#sha256=d209d8969599b27ad20994c8e41936ee0964e6da07478d6c35016bc386b66ad4
+oauthlib==3.2.0
+olefile==0.46
+onboard==1.4.1
+packaging @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/packaging-24.2-py3-none-any.whl#sha256=09abb1bccd265c01f4a3aa3f7a7db064b36514d2cba19a2f694fe6150451a759
+PAM==0.4.2
+pandas @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/pandas-2.2.3-cp310-cp310-manylinux2014_aarch64.manylinux_2_17_aarch64.whl#sha256=d9c45366def9a3dd85a6454c0e7908f2b3b8e9c138f5dc38fed7ce720d8453ed
+paramiko==2.9.3
+pexpect==4.8.0
+pillow @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/pillow-11.2.1-cp310-cp310-manylinux_2_17_aarch64.manylinux2014_aarch64.whl#sha256=b4ba4be812c7a40280629e55ae0b14a0aafa150dd6451297562e1764808bbe61
+pluggy==0.13.0
+ply==3.11
+protobuf==3.12.4
+psutil @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/psutil-6.1.1-cp36-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl#sha256=33431e84fee02bc84ea36d9e2c4a6d395d479c9dd9bba2376c1f6ee8f3a4e0b3
+ptyprocess==0.7.0
+py==1.10.0
+pycairo==1.20.1
+pycodestyle==2.8.0
+py-cpuinfo @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/py_cpuinfo-9.0.0-py3-none-any.whl#sha256=859625bc251f64e21f077d099d4162689c762b5d6a4c3c97553d56241c9674d5
+pycups==2.0.1
+pydocstyle==6.1.1
+pyflakes==2.4.0
+Pygments==2.11.2
+PyGObject==3.42.1
+PyICU==2.8.1
+PyJWT==2.3.0
+pymacaroons==0.13.0
+pymodbus @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/pymodbus-3.6.9-py3-none-any.whl#sha256=91dea79f157ca2d26c137190de76dce5a6c99c0ea514d2d1bf3980acbbdaf29c
+PyNaCl==1.5.0
+PyOpenGL==3.1.5
+pyparsing==2.4.7
+pyRFC3339==1.1
+pyserial @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/pyserial-3.5-py2.py3-none-any.whl#sha256=c4451db6ba391ca6ca299fb3ec7bae67a5c55dde170964c7a14ceefec02f2cf0
+pytest==6.2.5
+python-apt==2.4.0+ubuntu4
+python-dateutil @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/python_dateutil-2.9.0.post0-py2.py3-none-any.whl#sha256=a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427
+python-dbusmock==0.27.5
+python-debian==0.1.43+ubuntu1.1
+pythran==0.10.0
+pytz @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/pytz-2025.2-py2.py3-none-any.whl#sha256=5ddf76296dd8c44c26eb8f4b6f35488f3ccbf6fbbd7adee0b7262d43f0ec2f00
+pyxdg==0.27
+PyYAML @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/PyYAML-6.0.2-cp310-cp310-manylinux_2_17_aarch64.manylinux2014_aarch64.whl#sha256=8824b5a04a04a047e72eea5cec3bc266db09e35de6bdfe34c9436ac5ee27d237
+requests @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/requests-2.32.4-py3-none-any.whl#sha256=27babd3cda2a6d50b30443204ee89830707d396671944c998b5975b031ac2b2c
+roman==3.3
+rosdistro-modules==1.1.0
+rospkg-modules==1.6.3
+scipy @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/scipy-1.13.1-cp310-cp310-manylinux_2_17_aarch64.manylinux2014_aarch64.whl#sha256=cfa31f1def5c819b19ecc3a8b52d28ffdcc7ed52bb20c9a7589669dd3c250989
+SecretStorage==3.3.1
+six==1.16.0
+snowballstemmer==2.2.0
+sympy @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/sympy-1.13.1-py3-none-any.whl#sha256=db36cdc64bf61b9b24578b6f7bab1ecdd2452cf008f34faa33776680c26d66f8
+systemd-python==234
+tensorrt==10.3.0
+tensorrt_dispatch==10.3.0
+tensorrt_lean==10.3.0
+toml==0.10.2
+torch @ file:///home/ssafy/part-a-20261212/setup/vision/torch-2.5.0a0%2B872d972e41.nv24.08.17622132-cp310-cp310-linux_aarch64.whl#sha256=6f75fd2d2ef840ede1a90dbcf40a5458214bee26cc803fa510cda2e8978d972a
+torchvision @ file:///home/ssafy/part-a-20261212/setup/vision/wheel-built/torchvision-0.20.1-cp310-cp310-linux_aarch64.whl#sha256=3e2dd82b2b54d1a3ca36966b3ca848476e64dac9766e8f613fc82b22e409f8c2
+tqdm @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/tqdm-4.67.1-py3-none-any.whl#sha256=26445eca388f82e72884e0d580d5464cd801a3ea01e63e5601bdff9ba6a48de2
+typing_extensions @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/typing_extensions-4.12.2-py3-none-any.whl#sha256=04e5ca0351e0f3f85c6853954072df659d0d13fac324d0072316b67d7794700d
+tzdata @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/tzdata-2025.2-py2.py3-none-any.whl#sha256=1a403fada01ff9221ca8044d701868fa132215d84beb92242d9acd2147f667a8
+ubuntu-advantage-tools==8001
+ubuntu-drivers-common==0.0.0
+ufoLib2==0.13.1
+ultralytics @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/ultralytics-8.3.161-py3-none-any.whl#sha256=ab71296b0fd606df7c29dc719d387d1722a2429e63fce1bd06ced174b84193d0
+ultralytics-thop @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/ultralytics_thop-2.0.14-py3-none-any.whl#sha256=720b421e2459179fee21ec8f730d242a20774cd4b0a00a58d02351a39ec3881c
+unicodedata2==14.0.0
+urllib3 @ file:///home/ssafy/part-a-20261212/setup/vision/wheels/urllib3-2.5.0-py3-none-any.whl#sha256=e6b01673c0fa6a13e374b50871808eb3bf7046c4b125b216f6bf1cc604cff0dc
+urwid==2.1.2
+wadllib==1.3.6
+xdg==5
+xkit==0.0.0
+zipp==1.0.0
