@@ -18,6 +18,9 @@ bearings:
   608ZZ: [0.008, 0.0219, 0.0069, 0.01290]
 belt_end_margin_m: 0.024
 pick_tolerance_m: 0.003
+# Optional simulated entry offsets in X/Y. The 3 mm transport limit applies
+# relative to the commanded offset plus the nominal travel, never measured XY.
+spawn_half_range_m: [0.015, 0.008]
 base_yaw_rad: 3.141592653589793
 park_rad: [-1.89, -0.72, 0.42, 0.99, -1.40, 0.31]
 # Restored pick_lab/arm.py vertical TCP at 80 mm over the table, open jaw.
@@ -84,3 +87,7 @@ belt_camera:
   lens_m: [0.330, -0.160, 0.350]
   image_px: [1920, 1080]
   foot_y_m: -0.218
+# Shared by the A-only tray controller, commissioning and physics replay.
+tray_control:
+  pre_release_hold_ms: 50
+  max_xy_error_mm: 0.3  # Total radial residual after calibration, not per axis.

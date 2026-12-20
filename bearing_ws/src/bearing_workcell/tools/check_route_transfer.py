@@ -11,7 +11,7 @@ from bearing_workcell.arm import joint_limits
 from bearing_workcell.fixture import world
 from bearing_workcell.hil_action import PARTS
 from bearing_workcell.kinematics import _frames, _rotation, solve
-from bearing_workcell.route_action import RouteArm, destination
+from bearing_workcell.route_motion import RouteArm
 from bearing_workcell.settings import ARM, BENCH, CFG, OFFSETS
 from bearing_interfaces.action import PickPlace
 
@@ -64,7 +64,7 @@ def interpolate(command, samples):
     return q[i]+u*(duration*v[i]+u*(c2+u*c3))
 
 
-def path(angles):
+def path(angles, *, rotation=False):
     """Batched URDF forward kinematics for the attachment point and cylinder axis."""
     pose = np.eye(4)
     pose[:3, :3] = _rotation(0, 0, BENCH['base_yaw_rad'])
@@ -74,7 +74,7 @@ def path(angles):
         turn[:, 0, 0] = turn[:, 1, 1] = np.cos(angle)
         turn[:, 1, 0], turn[:, 0, 1] = np.sin(angle), -np.sin(angle)
         pose = pose @ transform @ turn
-    return pose[:, :3, :] @ np.r_[H['tcp_m'], 1.], pose[:, :3, 2]
+    return pose[:, :3, :] @ np.r_[H['tcp_m'], 1.], pose[:, :3, :3] if rotation else pose[:, :3, 2]
 
 
 def clearance(points, axes, part, boxes):
@@ -105,6 +105,7 @@ def clearance(points, axes, part, boxes):
 
 
 def targets():
+    from bearing_workcell.route_action import destination
     for slot in ('SLOT_A', 'SLOT_B', 'NG_ZONE'):
         for index in ([-1] if slot == 'NG_ZONE' else range(CFG['system']['tray_capacity'])):
             goal = PickPlace.Goal(part_type='608ZZ', pick_mode='DETERMINISTIC', target_slot=slot,

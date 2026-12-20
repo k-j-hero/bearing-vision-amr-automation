@@ -152,6 +152,91 @@ def test_route_stop_uses_bounded_previous_tread_motion(monkeypatch, distance, re
     assert belt.index == 1
 
 
+def test_entry_offsets_fit_tread_and_replay_by_serial():
+    from bearing_workcell.conveyor import BENCH, bearing_position, spawn_position
+    from bearing_workcell.geometry import conveyor
+    import xml.etree.ElementTree as ET
+
+    xml = ET.fromstring('<sdf><world/></sdf>')
+    conveyor(xml, ET.Element('link'))
+    size = xml.findtext("world/model[@name='tread']/link/collision/geometry/box/size")
+    width, length, _ = map(float, size.split())
+    dx, dy = BENCH['spawn_half_range_m']
+    radius = max(spec[1] for spec in BENCH['bearings'].values())/2
+    assert (dx, dy) == (.015, .008)
+    clearance = radius + BENCH['pick_tolerance_m']
+    assert dx + clearance <= width / 2
+    assert dy + clearance <= min(length / 2, BENCH['belt_end_margin_m'])
+    for part in BENCH['bearings']:
+        start = bearing_position(0, part)
+        assert spawn_position(start, -1, 0) == start
+        batch = [spawn_position(start, 1218, i) for i in range(18)]
+        assert len(set(batch)) == 18
+        assert batch[3] == spawn_position(start, 1218, 3)
+        assert batch[3] != spawn_position(start, 0, 3)
+        for x, y, z in batch:
+            assert abs(x-start[0]) <= dx and abs(y-start[1]) <= dy and z == start[2]
+
+
+@pytest.mark.parametrize('seed, mixed', [(-2, True), (0, False), (1218, False)])
+def test_random_entry_requires_valid_seed_and_mixed_simulation(seed, mixed):
+    with pytest.raises(ValueError, match='spawn_seed'):
+        GazeboBelt(Mock(), '608ZZ', route_feed=mixed, spawn_seed=seed)
+
+
+@pytest.mark.parametrize('limits', [(.05, .008), (.015, .012), (.015, -.008), (.015, float('nan'))])
+def test_entry_rejects_invalid_ranges_and_reserves_stop_margin(monkeypatch, limits):
+    from bearing_workcell import conveyor
+
+    monkeypatch.setitem(conveyor.BENCH, 'spawn_half_range_m', limits)
+    start = conveyor.bearing_position(0)
+    assert conveyor.spawn_position(start, -1, 0) == start
+    with pytest.raises(RuntimeError, match='Invalid simulated belt entry range'):
+        conveyor.spawn_position(start, 1218, 0)
+
+
+@pytest.mark.parametrize('seed', [-1, 1218])
+def test_entry_offsets_do_not_move_tread_or_relax_stop_check(monkeypatch, seed):
+    from bearing_workcell import conveyor
+
+    belt = GazeboBelt(Mock(), '608ZZ', route_feed=True, spawn_seed=seed)
+    models = SimpleNamespace(model_names=['ut_606ZZ_0'])
+    monkeypatch.setattr(conveyor, 'call', AsyncMock(return_value=models))
+    belt.set_body = AsyncMock()
+    start = conveyor.bearing_position(0, '606ZZ')
+    goal = conveyor.bearing_position(1, '606ZZ')
+    entry = conveyor.spawn_position(start, seed, 0)
+    limit = conveyor.BENCH['pick_tolerance_m']
+    assert limit == .003
+    expected = entry[0], entry[1] + (goal[1] - start[1]), goal[2]
+    outside = (expected[0] + limit + .0001, *expected[1:])
+    inside = (expected[0] + limit - .0001, *expected[1:])
+    belt.position = AsyncMock(side_effect=[goal, outside, goal, inside])
+
+    def feed():
+        asyncio.run(belt.feed(lambda: True, 1., 0., monotonic()+4.))
+
+    with pytest.raises(RuntimeError, match='outside pickup tolerance'):
+        feed()
+    assert belt.index == 0
+    feed()
+    assert belt.index == 1
+    assert belt.start == start and belt.goal == goal
+    messages = [c.args[0] for c in belt.logger.info.call_args_list]
+    assert messages[-1].startswith('contact feed: xyz=') and messages[-1].endswith('error=2.900 mm')
+    if seed != -1:
+        from math import dist
+        assert dist(goal, expected) > limit
+        assert f'nominal_delta_mm={dist(goal, inside)*1000:.3f}' in messages[-2]
+        assert 'transport_error_mm=2.900' in messages[-2]
+    else:
+        assert len(messages) == 2
+    calls = belt.set_body.await_args_list
+    assert [c.args[1] for c in calls if c.args[0] == 'ut_606ZZ_0'] == [entry, entry]
+    assert all(c.args[1][0] == start[0] for c in calls if c.args[0] == 'tread')
+    assert [c.args[1][:2] for c in calls if c.args[2]] == [start[:2]] * 2
+
+
 def frame(message_type, stamp, frame_id='color'):
     message = message_type()
     message.header.stamp.sec, message.header.stamp.nanosec = stamp

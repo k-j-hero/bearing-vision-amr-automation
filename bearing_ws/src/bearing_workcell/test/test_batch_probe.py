@@ -27,6 +27,17 @@ def test_refuse_batches_when_stopped(probe):
         probe.delay(.5, lambda: (_ for _ in ()).throw(InterruptedError()))
 
 
+@pytest.mark.parametrize('change', [dict(batch_paused=True), dict(running=False), dict(estop_latched=True)])
+def test_mock_dispatch_respects_batch_scope(probe, change):
+    state = dict(paused=True, running=True, estop_latched=False, batch_paused=False)
+    probe.require_batch_start(SimpleNamespace(**state))
+    with pytest.raises(InterruptedError):
+        probe.require_batch_start(SimpleNamespace(**{**state, **change}))
+    del state['batch_paused']
+    with pytest.raises(InterruptedError):
+        probe.require_batch_start(SimpleNamespace(**state))
+
+
 @pytest.mark.parametrize('failed,expected',[
     ('HANDOVER_LOAD','FULL_WAIT'),('LOAD_TO_AMR','HANDOVER_LOCKED'),
     ('HANDOVER_RETURN','ON_AMR'),('RETURN_TO_SLOT','RETURNING_LOCKED'),

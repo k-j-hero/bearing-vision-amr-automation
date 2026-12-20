@@ -78,18 +78,18 @@
 
 ### 재현 절차
 
-저장소 루트에서 다음과 같이 실행한다. 재현할 때마다 새 개발 폴더를 쓴다. 지연 응답 시험은 별도 실패 시 종료 코드 1을 반환한다.
+현재 소스에는 파트 A 내부 안착 확인용 `bearing_workcell_interfaces`가 추가됐다. [팀 제어기 시험 준비](UT01.md#팀-제어기-시험-재현-절차)1단계의 ROS 환경과 가상환경을 불러온 터미널에서 저장소 루트로 이동한다. 재현할 때마다 새 개발 폴더를 쓴다. 지연 응답 시험은 별도 실패 시 종료 코드 1을 반환한다.
 
 ```bash
-source .vscode/part-a.bash
 export ROS_LOCALHOST_ONLY=1
 cd bearing_ws
-colcon build --executor sequential --packages-select bearing_interfaces bearing_description bearing_logistics bearing_workcell --cmake-args -DPython3_EXECUTABLE="$VIRTUAL_ENV/bin/python3"
+colcon build --executor sequential --packages-select bearing_interfaces bearing_workcell_interfaces bearing_description bearing_logistics bearing_workcell --cmake-args -DPython3_EXECUTABLE="$VIRTUAL_ENV/bin/python3"
 source install/local_setup.bash
-colcon test --return-code-on-test-failure --packages-select bearing_interfaces bearing_description bearing_logistics bearing_workcell
+colcon test --return-code-on-test-failure --packages-select bearing_interfaces bearing_workcell_interfaces bearing_description bearing_logistics bearing_workcell
 colcon test-result --all
 cd ..
 tools=bearing_ws/src/bearing_workcell/tools
+mkdir -p logs/dev
 out=$(mktemp -d "$PWD/logs/dev/retest-XXXXXXXX")
 python "$tools/check_stop_race.py" "$out/stop"
 ```

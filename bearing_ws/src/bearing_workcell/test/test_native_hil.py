@@ -1,5 +1,6 @@
 """The HIL adapter must preserve camera pixels and capture metadata at native resolution."""
 from contextlib import nullcontext
+from hashlib import sha256
 from io import BytesIO
 import signal
 import subprocess
@@ -14,6 +15,7 @@ from sensor_msgs.msg import CameraInfo, CompressedImage, Image
 from std_msgs.msg import Header
 from builtin_interfaces.msg import Time
 
+from bearing_workcell import hil, jetson
 from bearing_workcell.camera import Camera, hil_encoding
 from bearing_workcell.hil import read_pairs, send_pair
 from bearing_workcell.settings import resolution
@@ -21,7 +23,6 @@ from bearing_workcell.settings import resolution
 
 @pytest.mark.parametrize('local', [False, True])
 def test_controller_discovery_stays_on_usb(monkeypatch, local):
-    from bearing_workcell import hil
     sock = Mock()
     monkeypatch.setattr(hil.socket, 'socket', lambda *_: nullcontext(sock))
     env = hil.usb_environment('pc', discover_local=local)
@@ -46,7 +47,6 @@ def test_relay_stop_is_deferred_and_signal_handlers_restored(sig):
 
 
 def test_unresponsive_forwarder_is_reaped_and_reported(monkeypatch):
-    from bearing_workcell import hil
     child = Mock()
     expired = subprocess.TimeoutExpired('test', 3)
     child.wait.side_effect = [expired, expired, -9]
@@ -58,6 +58,129 @@ def test_unresponsive_forwarder_is_reaped_and_reported(monkeypatch):
     child.terminate.assert_called_once()
     child.kill.assert_called_once()
     assert child.wait.call_count == 3
+
+
+@pytest.mark.parametrize('case', [
+    'recorder', 'missing_image', 'missing_info', 'namespace', 'type', 'duplicate',
+    'unmatched', 'ready', 'ready_with_recorder',
+])
+def test_usb_ready_requires_both_matched_jetson_readers(monkeypatch, case):
+    frames, infos = Mock(topic_name='image'), Mock(topic_name='info')
+    image = Mock(node_name='jetson_sim_vision', node_namespace='/', topic_type='sensor_msgs/msg/CompressedImage')
+    info = Mock(node_name='jetson_sim_vision', node_namespace='/', topic_type='sensor_msgs/msg/CameraInfo')
+    readers = {'image': [image], 'info': [info]}
+    if case == 'recorder':
+        image.node_name = info.node_name = 'recorder'
+    elif case.startswith('missing_'):
+        readers[case.removeprefix('missing_')] = []
+    elif case == 'namespace':
+        info.node_namespace = '/unrelated'
+    elif case == 'type':
+        image.topic_type = 'sensor_msgs/msg/Image'
+    elif case == 'duplicate':
+        readers['info'].append(info)
+    elif case in ('unmatched', 'ready_with_recorder'):
+        readers['image'].append(Mock(node_name='recorder'))
+    frames.get_subscription_count.return_value = len(readers['image']) - int(case == 'unmatched')
+    infos.get_subscription_count.return_value = len(readers['info'])
+    node, sock = Mock(), Mock()
+    node.get_subscriptions_info_by_topic.side_effect = readers.__getitem__
+    monkeypatch.setattr(hil, 'select', Mock(return_value=([], [], [])))
+    monkeypatch.setattr(hil, 'rclpy', Mock(ok=Mock(side_effect=[True, False])))
+    ready = hil.signal_receiver_ready(sock, node, frames, infos)
+    if case.startswith('ready'):
+        assert ready
+        sock.sendall.assert_called_once_with(b'R')
+    else:
+        assert not ready
+        sock.sendall.assert_not_called()
+
+
+def test_forwarder_cancels_on_parent_eof(monkeypatch):
+    sock, node = Mock(), Mock()
+    monkeypatch.setattr(hil, 'select', Mock(return_value=([sock], [], [])))
+    monkeypatch.setattr(hil, 'rclpy', Mock(ok=Mock(return_value=True)))
+    assert not hil.signal_receiver_ready(sock, node, Mock(), Mock())
+    node.get_subscriptions_info_by_topic.assert_not_called()
+    sock.sendall.assert_not_called()
+
+
+@pytest.mark.parametrize('parent', [True, False])
+def test_discovery_has_a_deadline_on_both_sides(monkeypatch, parent):
+    monkeypatch.setattr(hil, 'rclpy', Mock(ok=Mock(return_value=True)))
+    monkeypatch.setattr(hil, 'monotonic', Mock(side_effect=[0., hil.timeout('pick_place_action')]))
+    with pytest.raises(TimeoutError, match='COM_TIMEOUT'):
+        if parent:
+            hil.await_receiver(Mock(), lambda: False)
+        else:
+            hil.signal_receiver_ready(Mock(), Mock(), Mock(), Mock())
+
+
+@pytest.mark.parametrize('message', [b'', b'?'])
+def test_parent_rejects_eof_or_bad_ready_byte(monkeypatch, message):
+    sender = Mock()
+    sender.recv.return_value = message
+    monkeypatch.setattr(hil, 'select', Mock(return_value=([sender], [], [])))
+    with pytest.raises(ConnectionError):
+        hil.await_receiver(sender, lambda: False)
+
+
+@pytest.mark.parametrize('cancelled', [False, True])
+def test_relay_waits_for_ready_before_local_camera(monkeypatch, cancelled):
+    process, sender, ros, stream = Mock(), Mock(), Mock(), Mock()
+    stopping = Mock(side_effect=[False, cancelled])
+    monkeypatch.setattr(hil, 'local_only', Mock())
+    monkeypatch.setattr(hil, 'usb_environment', Mock())
+    monkeypatch.setattr(hil, 'relay_signals', lambda: nullcontext(stopping))
+    monkeypatch.setattr(hil, 'usb_publisher', lambda: nullcontext((process, sender)))
+    monkeypatch.setattr(hil, 'select', Mock(return_value=([sender], [], [])))
+    monkeypatch.setattr(hil, 'rclpy', ros)
+    monkeypatch.setattr(hil, 'stream_camera', stream)
+
+    def ready(size):
+        assert size == 1
+        ros.init.assert_not_called()
+        stream.assert_not_called()
+        return b'R'
+
+    sender.recv.side_effect = ready
+    hil.relay(native=True)
+    sender.recv.assert_called_once_with(1)
+    if cancelled:
+        ros.init.assert_not_called()
+        stream.assert_not_called()
+    else:
+        node = ros.create_node.return_value
+        stream.assert_called_once_with(node, True, stopping, process, sender)
+        node.destroy_node.assert_called_once()
+        ros.try_shutdown.assert_called_once()
+
+
+@pytest.mark.parametrize('service', [True, False])
+def test_jetson_subscribes_after_warmup_only_in_service_mode(monkeypatch, service):
+    ros, calls = Mock(), Mock()
+    monkeypatch.setitem(hil.CFG['system'], 'mode', 'sim')
+    monkeypatch.setattr(jetson, 'usb_environment', lambda _: {})
+    monkeypatch.setattr(jetson, 'rclpy', ros)
+    monkeypatch.setattr(jetson, 'InspectionWorker', calls.warmup)
+    monkeypatch.setattr(jetson, 'serve', calls.serve)
+    monkeypatch.setattr(jetson, 'observe', calls.observe)
+    checksum = sha256(b'model').hexdigest()
+    monkeypatch.setattr(jetson.Path, 'read_text', lambda _: f'{checksum} sim-mark-v1.pt')
+    monkeypatch.setattr(jetson.Path, 'read_bytes', lambda _: b'model')
+    args = ['--serve-sim', '--native'] if service else ['--frames', '7', '--replay-wall-time']
+    jetson.main(args, camera_factory=calls.subscribe)
+    node = ros.create_node.return_value
+    calls.subscribe.assert_called_once_with(node, compressed=True, native_png=service)
+    if service:
+        assert [c[0] for c in calls.method_calls] == ['warmup', 'subscribe', 'serve']
+        calls.serve.assert_called_once_with(node, calls.subscribe.return_value, calls.warmup.return_value,
+                                            None, checksum, debug_image=False)
+    else:
+        assert [c[0] for c in calls.method_calls] == ['subscribe', 'observe']
+        calls.observe.assert_called_once_with(node, calls.subscribe.return_value, 7, True, 0.)
+    node.destroy_node.assert_called_once()
+    ros.try_shutdown.assert_called_once()
 
 
 def intrinsic(width, height):

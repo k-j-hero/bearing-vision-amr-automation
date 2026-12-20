@@ -173,7 +173,8 @@ def main():
     rclpy.init()
     node = rclpy.create_node('team_fixture_observer')
     trial = RouteTrial(node, native=True)
-    report = dict(retention_version=1, team_controller=True, controller_scope=SCOPE, batches=2, interleaved_ng=True,
+    report = dict(retention_version=1, team_controller=True, controller_scope=SCOPE, resume_target='CYCLE',
+                  batches=2, interleaved_ng=True,
                   ros_master=True, passed=False, cycles=[])
     for msg, topic in ((SpawnEntity, '/spawn_entity'), (DeleteEntity, '/delete_entity')):
         trial.calls[msg] = node.create_client(msg, topic, callback_group=ReentrantCallbackGroup())

@@ -28,15 +28,20 @@ def test_pause_forbids_claim_or_dispatch(checker, change):
     assert not checker.passed(dict(row, **change))
 
 
-@pytest.mark.parametrize('target, fault', [
-    ('HANDOVER_RETURN', 'FAULT_RETURN_DOCK_ERROR'),
-    ('RETURN_TO_SLOT', 'FAULT_RETURN_HANDOVER_ERROR'),
+@pytest.mark.parametrize('case, target, fault, state', [
+    ('RUN_6', 'HANDOVER_LOAD', 'FAULT_LOAD_ERROR', 'HANDOVER_LOCKED'),
+    ('HANDOVER_RETURN', 'HANDOVER_RETURN', 'FAULT_RETURN_DOCK_ERROR', 'ON_AMR'),
+    ('RETURN_TO_SLOT', 'RETURN_TO_SLOT', 'FAULT_RETURN_HANDOVER_ERROR', 'RETURNING_LOCKED'),
 ])
-def test_return_failure_needs_evidence_and_zero_completions(checker, target, fault):
-    row = idle(target)
+def test_return_failure_needs_evidence_and_zero_completions(checker, case, target, fault, state):
+    row = idle(case)
     assert not checker.passed(row)
     row.update(fake_gateway=[target], events=[fault, 'BATCH_ABORT', 'GLOBAL_ESTOP'])
+    assert not checker.passed(row)
+    row.update(slot_after=dict(fsm=state, count=6))
     assert checker.passed(row)
+    assert not checker.passed(dict(row, slot_after=dict(fsm=state, count=0)))
+    assert not checker.passed(dict(row, events=[fault, 'GLOBAL_ESTOP']))
     assert not checker.passed(dict(row, batches_done=1))
     assert not checker.passed(dict(row, published_batch_counts=[1]))
     assert not checker.passed(dict(row, completed_batch_rows=1))

@@ -6,6 +6,7 @@ from pathlib import Path
 from queue import Queue
 from threading import Event, Thread
 from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -22,6 +23,108 @@ def tools():
         import team_test_operator
         import audit_team_hil
         yield SimpleNamespace(trial=verify_team_hil, operator=team_test_operator, audit=audit_team_hil)
+
+
+@pytest.mark.parametrize('case', [
+    'legacy', 'current', 'sim_workcell_mock', 'sim_nav_bypass', 'gateway_bypass', 'mock_conveyor',
+    'host', 'port', 'unit_id', 'running', 'auto_start', 'real', 'wrong_tag',
+])
+def test_trial_checks_actual_controller_endpoints(tools, case):
+    cfg = deepcopy(CFG)
+    cfg['network']['conveyor_modbus_host'] = 'localhost'
+    if case == 'wrong_tag':
+        cfg['system']['exp_tag'] = 'baseline_real'
+    params = dict(mode='real' if case == 'real' else 'sim', auto_start=case == 'auto_start')
+    gateway = SimpleNamespace(_mode='sim')
+    if case != 'legacy':
+        params.update(sim_workcell_mock=case == 'sim_workcell_mock', sim_nav_bypass=case == 'sim_nav_bypass')
+        gateway._sim_nav_bypass = case == 'gateway_bypass'
+    endpoint = {k: cfg['network']['conveyor_modbus_'+k] for k in ('host', 'port', 'unit_id')}
+    if case in endpoint:
+        endpoint[case] = None
+    conveyor = SimpleNamespace(**({} if case == 'mock_conveyor' else endpoint))
+    master = SimpleNamespace(
+        _cfg=cfg, _batch_gateway=gateway, has_parameter=params.__contains__,
+        get_parameter=lambda key: SimpleNamespace(value=params[key]),
+        _orchestrator=SimpleNamespace(running=case == 'running', _conveyor=conveyor))
+    if case in ('legacy', 'current'):
+        tools.operator.require_local_controller(master)
+    else:
+        with pytest.raises(RuntimeError, match='without bypass'):
+            tools.operator.require_local_controller(master)
+
+
+@pytest.mark.parametrize('topic', ['/cell/state', '/cell/emergency_stop'])
+def test_only_expected_controller_publishes_during_trial(tools, topic):
+    pub = SimpleNamespace(node_name='bearing_orchestrator', node_namespace='/')
+    other = SimpleNamespace(node_name=pub.node_name, node_namespace='/other')
+    owners = {}
+    node = SimpleNamespace(get_publishers_info_by_topic=lambda name: owners.get(name, []))
+    check = tools.operator.check_master_publishers
+    check(node, False)
+    owners.update({'/cell/state': [pub], '/cell/emergency_stop': [pub]})
+    check(node, True)
+    with pytest.raises(ValueError):
+        check(node, False)
+    for invalid in ([], [other], [pub, pub]):
+        owners[topic] = invalid
+        with pytest.raises(ValueError, match=topic):
+            check(node, True)
+
+
+def test_resume_never_releases_separate_batch_pause(tools):
+    target = tools.operator.operator_target
+    assert target('PAUSE') == target('RESUME') == 'CYCLE'
+    assert target('START') == target('ESTOP') == 'ALL'
+    with pytest.raises(KeyError):
+        target('CLEAR_ESTOP')
+
+
+@pytest.mark.parametrize('case', [
+    'initial', 'switch', 'partial', 'claimed', 'on_amr', 'returning', 'both_full', 'unpaused',
+    'estop', 'locked', 'batch_paused', 'busy', 'old_controller', 'not_parked',
+])
+def test_only_safe_fixed_tray_orders_reach_service(tools, fixed_graph, case):
+    from concurrent.futures import Future
+    node, master, _, _ = fixed_graph
+    capacity = CFG['system']['tray_capacity']
+    empty = dict(fsm='READY_EMPTY', count=0, capacity=capacity)
+    full = dict(fsm='FULL_WAIT', count=capacity, capacity=capacity)
+    first = {'initial': empty, 'partial': dict(full, fsm='LOADING', count=1),
+             'claimed': dict(full, fsm='HANDOVER_LOCKED'), 'on_amr': dict(full, fsm='ON_AMR'),
+             'returning': dict(full, fsm='RETURNING_LOCKED')}.get(case, full)
+    state = dict(slots=dict(SLOT_A=first, SLOT_B=full if case=='both_full' else empty),
+                 cell_state='INSPECT' if case=='busy' else 'IDLE',
+                 corridor_locked_by='DOBOT' if case=='locked' else None)
+    master._orchestrator = SimpleNamespace(
+        state_snapshot=lambda: state, running=case!='initial', paused=case not in ('initial', 'unpaused'),
+        estop_latched=case=='estop', batch_paused=case=='batch_paused')
+    if case == 'old_controller':
+        del master._orchestrator.batch_paused
+    master.transport_parked = Event()
+    if case != 'not_parked':
+        master.transport_parked.set()
+    master._batch_worker = SimpleNamespace(is_alive=lambda: True)
+    master._stop_event = Event()
+    master._batch_fsm = SimpleNamespace(active_slot=None, state=SimpleNamespace(value='WAIT_TRAY'))
+    master._batches_done = 0
+    sent = []
+
+    def send(request):
+        sent.append(request)
+        reply = Future()
+        reply.set_result('sent')
+        return reply
+
+    client = SimpleNamespace(wait_for_service=lambda timeout_sec: True, call_async=send)
+    request = tools.operator.SetWorkOrder.Request()
+    if case in ('initial', 'switch'):
+        assert tools.operator.call(client, request, 'work_order_service', node, master) == 'sent'
+        assert sent == [request]
+    else:
+        with pytest.raises(RuntimeError, match='order boundary|not isolated'):
+            tools.operator.call(client, request, 'work_order_service', node, master)
+        assert not sent
 
 
 def test_controller_profile_is_private_and_does_not_change_frozen_values(tools, tmp_path, monkeypatch):
@@ -131,6 +234,72 @@ def test_missing_or_interrupted_action_cannot_pass_at_the_boundary(tools, fault)
         setattr(arm, fault, True)
     with pytest.raises(RuntimeError, match='Jetson'):
         tools.trial.check_idle_action(trial, actions)
+
+
+@pytest.fixture
+def cleanup(tools, monkeypatch):
+    events, budgets = [], []
+    limit = timeout('operator_cmd_service')
+    monkeypatch.setattr(tools.operator, 'monotonic', lambda: len(budgets)*limit/4)
+
+    def wait(name, seconds):
+        events.append(name)
+        budgets.append(seconds)
+        return True
+
+    def thread(name):
+        return SimpleNamespace(join=lambda timeout: wait(name, timeout), is_alive=lambda: False)
+
+    # Humble yields its live waitable list. Destroying a client removes it
+    # immediately, so iterating that list in place skips the next client.
+    def client(name):
+        action = Mock(spec=tools.operator.ActionClient)
+
+        def destroy():
+            events.append(name)
+            waitables.remove(action)
+
+        action.destroy.side_effect = destroy
+        return action
+
+    other = Mock()
+    waitables = [client('pick'), client('handover'), other]
+    master = SimpleNamespace(_stop_event=SimpleNamespace(set=lambda: events.append('stop')),
+                             _worker=thread('cycle'), _batch_worker=thread('batch'),
+                             waitables=iter(waitables), destroy_node=lambda: events.append('node'))
+    pool = SimpleNamespace(shutdown=lambda *, timeout_sec: wait('executor', timeout_sec))
+    return SimpleNamespace(master=master, pool=pool, spin=thread('spin'), events=events,
+                           budgets=budgets, waitables=waitables, other=other)
+
+
+def test_controller_drains_threads_before_action_clients_and_node(tools, cleanup):
+    tools.operator.close_controller(cleanup.master, cleanup.pool, cleanup.spin)
+    assert cleanup.events == ['stop', 'cycle', 'batch', 'executor', 'spin', 'pick', 'handover', 'node']
+    assert cleanup.budgets == pytest.approx([timeout('operator_cmd_service')*f for f in (1., .75, .5, .25)])
+    assert cleanup.waitables == [cleanup.other]
+    cleanup.other.destroy.assert_not_called()
+
+
+@pytest.mark.parametrize('created', [True, False])
+def test_controller_cleanup_before_spin_starts(tools, cleanup, created):
+    tools.operator.close_controller(cleanup.master if created else None, cleanup.pool, None)
+    assert cleanup.events == (['stop', 'cycle', 'batch', 'executor', 'pick', 'handover', 'node']
+                              if created else ['executor'])
+
+
+@pytest.mark.parametrize('stuck', ['cycle', 'batch', 'executor', 'spin'])
+def test_controller_timeout_keeps_live_handles_intact(tools, cleanup, stuck):
+    if stuck == 'executor':
+        cleanup.pool.shutdown = lambda *, timeout_sec: False
+    else:
+        threads = dict(cycle=cleanup.master._worker, batch=cleanup.master._batch_worker, spin=cleanup.spin)
+        threads[stuck].is_alive = lambda: True
+    with pytest.raises(TimeoutError, match='COM_TIMEOUT'):
+        tools.operator.close_controller(cleanup.master, cleanup.pool, cleanup.spin)
+    assert 'node' not in cleanup.events
+    for handle in cleanup.waitables:
+        handle.destroy.assert_not_called()
+    assert len(cleanup.waitables) == 3
 
 
 def test_fixed_trays_only_park_automatic_worker(tools):
@@ -266,7 +435,7 @@ def line(tools, tmp_path):
                 i = len(cycles)
                 if not i or cycles[-1]['batch'] != batch:
                     emit('WORK_ORDER_APPLIED', target_part_type=target, tray_capacity=capacity)
-                emit('OPERATOR_RESUME' if i else 'OPERATOR_START', target_fsm='ALL', note=note)
+                emit('OPERATOR_RESUME' if i else 'OPERATOR_START', target_fsm='CYCLE' if i else 'ALL', note=note)
                 verdict = 'NG' if pocket < 0 else 'OK'
                 if pocket < 0:
                     slot = 'NG_ZONE'
@@ -299,6 +468,7 @@ def line(tools, tmp_path):
                  counters=dict(ok_total=12, ng_total=6, batches_done=0,
                                by_part_type={'606ZZ': 6, '607ZZ': 1, '608ZZ': 11, 'DUMMY_608': 0}))
     data = dict(team_controller=True, controller_scope=tools.operator.SCOPE, controller_snapshot=state,
+                resume_target='CYCLE',
                 cycles=cycles, final_retention_mm=retained)
 
     def audit(*, live=False):
@@ -317,8 +487,45 @@ def test_live_and_shutdown_are_separate_checks(line):
     assert not audit(live=True)['shutdown_observed']
     with pytest.raises(ValueError):
         audit()
-    del data['controller_scope'], data['controller_snapshot']
+    del data['controller_scope'], data['controller_snapshot'], data['resume_target']
+    for e in events:
+        if e['event'] == 'OPERATOR_RESUME':
+            e['meta']['target_fsm'] = 'ALL'
     assert audit()['controller_scope'] == 'legacy'
+
+
+@pytest.mark.parametrize('event', ['CYCLE_COMPLETE', 'TRAY_FULL'])
+def test_current_controller_cannot_drop_a_single_completion_payload(line, event):
+    events, data, audit = line
+    ends = [e for e in events if e['event'] in ('CYCLE_COMPLETE', 'TRAY_FULL')]
+    for end, cycle in zip(ends, data['cycles'], strict=True):
+        end['meta'].update(target_slot=cycle['slot'], pocket_idx=cycle['pocket'],
+                           place_err_mm=cycle['action']['place_err_mm'])
+    assert audit()['controller_cycles'] == 18
+    meta = next(e['meta'] for e in ends if e['event'] == event)
+    for key in ('target_slot', 'pocket_idx', 'place_err_mm'):
+        del meta[key]
+    with pytest.raises(ValueError, match='completion metadata'):
+        audit()
+
+
+def test_legacy_resume_all_is_replay_only_and_cannot_mix_with_cycle(line):
+    events, data, audit = line
+    resumes = [e for e in events if e['event'] == 'OPERATOR_RESUME']
+    assert len(resumes) == 17
+    resumes[0]['meta']['target_fsm'] = 'ALL'
+    with pytest.raises(ValueError):
+        audit()
+    for e in resumes:
+        e['meta']['target_fsm'] = 'ALL'
+    data['resume_target'] = 'ALL'
+    with pytest.raises(ValueError):
+        audit()
+    del data['resume_target']
+    assert audit()['shutdown_observed']
+    events.pop()
+    with pytest.raises(ValueError, match='Missing live'):
+        audit(live=True)
 
 
 @pytest.mark.parametrize('bad', ['duplicate', 'fault', 'active', 'order', 'pause', 'extra', 'profile',
