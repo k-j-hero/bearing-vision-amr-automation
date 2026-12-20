@@ -186,6 +186,7 @@ class Ros2BatchGateway:
         self._handover_cli = ActionClient(node, HandoverTray, "/cell/handover_tray", callback_group=cb_group)
         self._nav_cli = ActionClient(node, NavigateToPose, "/navigate_to_pose", callback_group=cb_group)
         self._sim_nav_pub = node.create_publisher(Twist, "/cmd_vel_nav", 10) if self._sim_nav_bypass else None
+        self._sim_unload_pub = node.create_publisher(Bool, "/amr/unload_done", 10) if self._sim_nav_bypass else None
         self.last_retries_used: int = 0
 
     def precision_dock(self, station_id: str) -> DockResult:
@@ -253,11 +254,22 @@ class Ros2BatchGateway:
             return NavResult(True, 200, "NONE")
         if self._sim_nav_bypass and self._sim_nav_pub is not None:
             started = time.monotonic()
+            twist = Twist()
             if waypoint_name == "drop_off":
-                # Pull TB3 gently back ~0.20m in Gazebo so RETURN_TO_SLOT re-docks visually via ArUco
-                twist = Twist()
-                twist.linear.x = -0.08
-                for _ in range(25):
+                # Drive TB3 back ~0.77m onto the yellow dropoff_pad (x ~ -0.97m), then signal tray unload
+                twist.linear.x = -0.14
+                for _ in range(55):
+                    self._sim_nav_pub.publish(twist)
+                    time.sleep(0.1)
+                self._sim_nav_pub.publish(Twist())
+                if self._sim_unload_pub is not None:
+                    unload_msg = Bool()
+                    unload_msg.data = True
+                    self._sim_unload_pub.publish(unload_msg)
+            elif waypoint_name == "handover_pre_dock":
+                # Drive TB3 forward ~0.50m back into docking bay facing ArUco ID=10 (x ~ -0.47m)
+                twist.linear.x = 0.14
+                for _ in range(36):
                     self._sim_nav_pub.publish(twist)
                     time.sleep(0.1)
                 self._sim_nav_pub.publish(Twist())

@@ -77,10 +77,23 @@ def estimate_marker_pose(
         dtype=np.float64,
     )
 
-    flag = getattr(cv2, "SOLVEPNP_IPPE_SQUARE", cv2.SOLVEPNP_ITERATIVE)
-    ok, rvec, tvec = cv2.solvePnP(obj_pts, img_pts, camera_matrix, dist_coeffs, flags=flag)
-    if not ok:
+    # Hybrid PnP: SOLVEPNP_IPPE_SQUARE is accurate at oblique mid-range (e.g. 0.5m, 6 deg),
+    # while SOLVEPNP_ITERATIVE avoids head-on planar ambiguity flips (±8 deg) at close docking range.
+    flag_ippe = getattr(cv2, "SOLVEPNP_IPPE_SQUARE", cv2.SOLVEPNP_ITERATIVE)
+    ok_iter, rvec_iter, tvec_iter = cv2.solvePnP(
+        obj_pts, img_pts, camera_matrix, dist_coeffs, flags=cv2.SOLVEPNP_ITERATIVE
+    )
+    ok_ippe, rvec_ippe, tvec_ippe = cv2.solvePnP(
+        obj_pts, img_pts, camera_matrix, dist_coeffs, flags=flag_ippe
+    )
+    if not ok_iter and not ok_ippe:
         return None
+    if ok_iter and float(tvec_iter[2, 0]) < 0.25:
+        rvec, tvec = rvec_iter, tvec_iter
+    elif ok_ippe:
+        rvec, tvec = rvec_ippe, tvec_ippe
+    else:
+        rvec, tvec = rvec_iter, tvec_iter
 
     tx, _ty, tz = float(tvec[0, 0]), float(tvec[1, 0]), float(tvec[2, 0])
     if tz <= 0.0:

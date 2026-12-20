@@ -246,9 +246,11 @@ def main(args=None) -> None:
     except KeyboardInterrupt:
         pass
     finally:
-        node.publish_dock_vel(0.0, 0.0)
+        if rclpy.ok():
+            node.publish_dock_vel(0.0, 0.0)
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == "__main__":

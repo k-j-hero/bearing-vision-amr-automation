@@ -28,6 +28,8 @@ install(PROGRAMS
   scripts/tb3_cam_calibrate.py
   scripts/mes_bridge_node.py
   scripts/log_shipper_node.py
+  scripts/sim_full_cell_node.py
+  scripts/jetson_hil_bridge.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

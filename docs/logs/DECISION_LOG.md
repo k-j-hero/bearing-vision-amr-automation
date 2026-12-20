@@ -584,3 +584,21 @@
 - **고려한 대안** · 대기 상태와 완료 건수만 비교하거나 A가 빈 슬롯을 추정하면 중복 상차와 누락된 안착 기록을 놓칠 수 있다.
 - **결정** · 주문·슬롯·통로·복구 명령은 B가 관리한다. A는 기동 시 슬롯별 수량과 중단 내역을 확인하고 두봇 인수 중단 시 수동 정리를 기다린다. 단일 `ON_AMR`은 B의 복귀 절차를 위해 허용한다. 자동 시험의 주문 전환에는 두 슬롯의 빈 트레이 반환과 일치하는 중앙 기록이 필요하다.
 - **검증 범위** · [연동 시험](../../bearing_ws/src/bearing_workcell/tools/team_test_operator.py)에서 제어기와 실제 Modbus 대상, 시뮬레이션 우회 설정을 확인한다. [자동 주문 감사](../../bearing_ws/src/bearing_workcell/tools/audit_auto_orders.py)는 전체가 구형인 기록도 지원하되 신형 완료 필드가 일부만 빠진 회차는 거부한다. 초기 비상정지 해제 신호가 없으면 실물 구동을 보류한다.
+
+## DEC-063 · 통합 Gazebo 물류 정합 기준: Waffle Pi 상판 오프셋·50mm ArUco 광축·흡착 입술 보정 및 하이브리드 PnP
+
+- **일자·담당** · 2026-12-20 · 강주호 · 파트 B
+- **배경** · 단일 Gazebo Classic 11 통합 시연에서 두봇 석션 핸드오버 시 `cup_err=109.1~109.6mm` 오차로 허공 스냅이 발생하고, `target_dx=0.10m` 근접 도킹에서 `80×80mm` ArUco ID=10 상단이 카메라 FOV(`y=0`)에 잘려 `RETURN_DOCK_ERROR`가 발생했다.
+- **고려한 대안** · ① 시뮬레이션 흡착 허용 반경(`120~180mm`)을 유지하는 안은 실제 기하 오류를 은폐한다. ② `SOLVEPNP_ITERATIVE` 단일 전환은 근접 플립을 없애지만 원거리 경사(`0.5m, 6°`)에서 yaw 오차가 `1.33°`로 증가해 기존 단위 테스트가 실패했다.
+- **선택 근거** ·
+  1. `turtlebot3_waffle_pi/model.sdf` 실측 기준 **카메라(`+76mm`) ↔ 상판 중심(`-64mm`) = `140mm` 편차**를 반영해 `aruco_dock_marker`를 테이블 모서리(`x=-0.020m`)에 밀착, `target_dx_m=0.10m`, `waffle_tray_deck` 중심 `x_local=-0.064m`, 두봇 `tb3_dock_mm=[-110, 245, 232]mm`로 정렬했다.
+  2. `suction_cup.dae` COLLADA 변환행렬 검증으로 실제 고무컵 입술이 IK 가정(`-55mm`)보다 **`14.1mm` 더 아래(`-69.1mm`)**임을 확인해 `slots_mm Z=212`, `tb3_dock_mm Z=232` 및 시뮬 흡착 반경을 **`28mm` Attach / `32mm` Release**로 엄격화했다.
+  3. 마커를 Waffle Pi 카메라 광축 높이(`Z=0.093m`)의 **`50×50mm` ID=10**으로 조정해 상단 클리핑을 제거하고, `aruco_pose_core.py`는 **하이브리드 PnP(`tz < 0.25m` → `SOLVEPNP_ITERATIVE`, 그 외 `SOLVEPNP_IPPE_SQUARE`)**를 적용해 근접 플립과 원거리 오차를 동시에 제거했다.
+- **적용 범위** · 파트 B(`bearing_logistics/`) 전용. 동결된 `bearing_interfaces`, `bearing_description`, `bearing_workcell`은 수정하지 않는다.
+
+## DEC-064 · Jetson Orin Nano GPU USB-C HIL 중계 브리지(로컬 Gazebo 격리)
+
+- **일자·담당** · 2026-12-20 · 강주호 · 파트 B
+- **배경** · `sim-mark-v1.pt` 가중치와 CUDA 환경은 실물 Jetson Orin Nano(`192.168.55.1`)에만 존재하며, 로컬 Gazebo 전체 셀(`ROS_LOCALHOST_ONLY=1`)과 USB-C CycloneDDS(`ROS_LOCALHOST_ONLY=0`)를 혼용하면 도메인 간 트래픽·디스커버리 충돌이 발생한다.
+- **결정** · `bearing_logistics/scripts/jetson_hil_bridge.py`에 이중 워커(`local` ↔ TCP `:5035` ↔ `usb` 노드명 `part_a_usb_camera`, `ParticipantIndex=20`)를 구현해 상단 D435i JPEG(640×360)와 `/cell/inspect` RPC만 USB-C로 중계한다. `sim_full_cell_node.py`의 `use_jetson_inspect:=true` 플래그로 활성화하며, 오프라인 시 `false` 기본값으로 동작한다.
+- **범위** · `sim/dev_test` 전용이며 Jetson 원본 코드·가중치는 수정하지 않는다.
