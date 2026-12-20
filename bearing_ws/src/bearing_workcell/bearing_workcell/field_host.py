@@ -15,6 +15,7 @@ import yaml
 
 from .field_permit import PermitLine
 from .settings import ARM, CFG, INTERFACES, SHARE, timeout
+from .tray_profile import SUCTION_V2, TEAM_PRINT
 
 FILES = ('survey', 'axes', 'routes', 'tray', 'weights', 'evaluation')
 CONFIG = INTERFACES / 'config/config.yaml'
@@ -57,11 +58,11 @@ def write_new(path, data):
         out.write(payload)
 
 
-def templates(folder):
+def templates(folder, tray_profile=SUCTION_V2):
     from .field_arm import Axis
     from .field_calibration import template
     folder.mkdir(parents=True, exist_ok=False)
-    write_new(folder/'measurements.json', template())
+    write_new(folder/'measurements.json', template(tray_profile=tray_profile))
     write_new(folder/'axes.json', {name: {f.name: None for f in fields(Axis)} for name in ARM})
     write_new(folder/'permit.json', {f.name: None for f in fields(PermitLine)})
     write_new(folder/'wiring.json', dict(
@@ -144,7 +145,9 @@ def serve(manifest, approved, line):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
-    commands.add_parser('template').add_argument('folder', type=Path)
+    blank = commands.add_parser('template')
+    blank.add_argument('folder', type=Path)
+    blank.add_argument('--tray-profile', choices=(SUCTION_V2, TEAM_PRINT), default=SUCTION_V2)
     build = commands.add_parser('prepare')
     for key in (*FILES, 'permit', 'out'):
         build.add_argument('--'+key, required=True, type=Path)
@@ -159,7 +162,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == 'template':
-            templates(args.folder)
+            templates(args.folder, args.tray_profile)
             return 0
         config = yaml.safe_load(args.config.read_text())
         activate(config)

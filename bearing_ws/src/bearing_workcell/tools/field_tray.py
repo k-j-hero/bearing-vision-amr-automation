@@ -1,4 +1,4 @@
-"""Offline transition screen for the F-C05a T-handle print. Never authorizes motion."""
+"""Offline screen for the team T-handle and Part B suction v2 prints. Never authorizes motion."""
 import argparse
 from functools import lru_cache
 from hashlib import sha256
@@ -9,17 +9,19 @@ import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
 import numpy as np
+import yaml
 
 from check_route_transfer import interpolate, path
 from check_team_tray import measure
 from bearing_workcell.arm import joint_limits
 from bearing_workcell.route_motion import RouteArm
 from bearing_workcell.evidence import dev_path, dump
+from bearing_workcell.field_calibration import TEACH_LIMIT
 from bearing_workcell.kinematics import solve
 from bearing_workcell.settings import BENCH, OFFSETS
 from bearing_workcell.tray_policy import HOLD_MS, MAX_XY_ERROR_MM, check_xy_error_mm
-from bearing_workcell.team_tray import (INNER, SEAT, T, TOP, THROUGH_R, check_shell,
-                                         design, pockets)
+from bearing_workcell.team_tray import INNER, THROUGH_R, check_shell, design
+from bearing_workcell.tray_profile import SUCTION_V2, TEAM_PRINT, V2_SHA256, V2_STL, profile_for
 
 HAND = BENCH['handoff']
 SLOTS = ('SLOT_A', 'SLOT_B')
@@ -27,28 +29,34 @@ KEYS = ('x_mm', 'y_mm', 'seat_z_mm', 'rim_z_mm', 'bore_mm')
 BUDGETS = ('xy_error_mm', 'z_error_mm', 'handle_error_mm')
 
 
-def reference():
+def reference(tray_profile=TEAM_PRINT):
     """Coordinates relative to the worktable marker, not Gazebo world."""
+    profile = profile_for(dict(tray_profile=tray_profile))
     coordinates = {}
     for slot in SLOTS:
         x, y, z = OFFSETS[slot.lower()+'_origin']
-        for i, (dx, dy) in enumerate(pockets()):
-            values = (x+dx, y+dy, z+SEAT, z+TOP, 2*INNER)
+        for i, (dx, dy) in enumerate(profile.pockets()):
+            values = (x+dx, y+dy, z+profile.seat_m, z+profile.top_m, 2*INNER)
             coordinates[f'{slot}/{i}'] = dict(zip(KEYS, [round(v*1000, 6) for v in values]))
     return coordinates
 
 
-def template():
-    return dict(**dict.fromkeys(BUDGETS), pockets={k: dict.fromkeys(KEYS) for k in reference()})
+def template(tray_profile=TEAM_PRINT):
+    data = dict(**dict.fromkeys(BUDGETS), pockets={k: dict.fromkeys(KEYS) for k in reference(tray_profile)})
+    if tray_profile != TEAM_PRINT:
+        data['tray_profile'] = tray_profile
+    return data
 
 
 def validate(survey):
     def numeric(value):
         return type(value) in (int, float) and isfinite(value)
 
-    if (not isinstance(survey, dict) or set(survey) != set(template())
+    profile = profile_for(survey)
+    grid = reference(profile.name)
+    if (set(survey) - {'tray_profile'} != {*BUDGETS, 'pockets'}
             or not isinstance(survey['pockets'], dict)
-            or set(survey['pockets']) != set(reference())
+            or set(survey['pockets']) != set(grid)
             or any(not numeric(survey[k]) or survey[k] < 0 for k in BUDGETS)):
         raise ValueError('Require error bounds in mm and all 12 measured pocket centres')
     for label, row in survey['pockets'].items():
@@ -56,6 +64,23 @@ def validate(survey):
                 or not all(map(numeric, row.values())) or not 0 < row['seat_z_mm'] < row['rim_z_mm']
                 or not THROUGH_R*2000 < row['bore_mm'] < BENCH['pocket_pitch_m']*1000):
             raise ValueError(f'Check measurements and millimetre units for {label}')
+        if profile.name == SUCTION_V2:
+            # The wall and suction pad are located relative to the surveyed slot origin.
+            # Do not accept a 32x32 report relabelled as a v2 print.
+            ref = grid[label]
+            if (np.hypot(row['x_mm']-ref['x_mm'], row['y_mm']-ref['y_mm']) >= TEACH_LIMIT*1000
+                    or any(abs(row[key]-ref[key]) >= TEACH_LIMIT*1000 for key in ('seat_z_mm', 'rim_z_mm'))):
+                raise ValueError('Wrong v2 pocket or slot datum: '+label)
+
+
+def verify_v2(path):
+    # Use B's checked-in CAD, never the A fixture or a second generated copy.
+    data = path.read_bytes()
+    if sha256(data).hexdigest() != V2_SHA256:
+        raise ValueError('Unreviewed v2 tray or wrong STL units')
+    faces = np.frombuffer(data, offset=84, dtype=[
+        ('n', '<f4', 3), ('xyz', '<f4', (3, 3)), ('tag', '<u2')])['xyz']
+    return check_shell(faces.astype(float)), {V2_STL: V2_SHA256}
 
 
 def verify_exports(folder):
@@ -157,35 +182,40 @@ def screen(stats, survey, approach_mm, jaw_profile):
                 jaw_recheck_required=bool(not same_z or jaw_gap <= 0), cases=results)
 
 
-def review(folder, measured=None, *, max_od_mm=None, sweep=False):
+def review(folder, measured=None, *, max_od_mm=None, sweep=False, tray_profile=TEAM_PRINT):
     from print_routes import evaluate, sweep as corner_sweep
     folder = dev_path(folder)
-    volume, digests = verify_exports(folder)
-    stats = measure(volume)
-    delta = stats['delta_open_bench_z_mm']
-    report = dict(geometry_only=True, motion_authorized=False, physical_grasp_validated=False,
-                  export_sha256=digests, volume_cm3=stats['volume_cm3'],
-                  delta_open_bench_z_mm=delta,
-                  old_command_bottom_vs_print_seat_mm=round(HAND['drop_clearance_m']*1000-delta, 5),
-                  positive_separation_at_hold_mm=stats['jaws']['positive_separation_at_hold_mm'],
-                  reference_mm=reference(), screens={})
-    if measured:
-        surveys = {'measured': json.loads(measured.read_text(encoding='utf-8'))}
+    nominal = dict(pockets=reference(tray_profile), **dict.fromkeys(BUDGETS, 0.))
+    if tray_profile != TEAM_PRINT:
+        nominal['tray_profile'] = tray_profile
+    profile = (json.loads(measured.read_text(encoding='utf-8')) if measured else
+               dict(nominal, xy_error_mm=MAX_XY_ERROR_MM, z_error_mm=.5, handle_error_mm=.5))
+    validate(profile)
+    if profile_for(profile).name != tray_profile:
+        raise ValueError('Selected tray and measurements disagree')
+    report = dict(tray_profile=tray_profile, geometry_only=True, motion_authorized=False,
+                  physical_grasp_validated=False, reference_mm=nominal['pockets'], screens={})
+    if tray_profile == SUCTION_V2:
+        mesh = Path(__file__).resolve().parents[2]/'bearing_logistics/meshes/tray'/V2_STL
+        volume, digests = verify_v2(mesh)
+        folder.mkdir(parents=True, exist_ok=True)
+        report.update(export_sha256=digests, volume_cm3=volume*1e6)
     else:
-        # A separate sensitivity case, never a claim about print or installation precision.
-        nominal = dict(pockets=reference(), **dict.fromkeys(BUDGETS, 0.))
-        surveys = {'design': nominal, 'hypothetical_xy_0.5_mm': dict(nominal, xy_error_mm=.5)}
-    for label, survey in surveys.items():
-        report['screens'][label] = dict(
-            inputs=survey,
-            configured=screen(stats, survey, HAND['pre_place_m']*1000, 'configured'),
-            hypothesis=screen(stats, survey, 48., 'candidate'))
-    # Preserve the two baseline screens. For the print follow the new routes
-    # from the measured centres and explicitly report the residual error budget.
-    if measured is None:
-        profile = dict(nominal, xy_error_mm=MAX_XY_ERROR_MM, z_error_mm=.5, handle_error_mm=.5)
-    else:
-        profile = surveys['measured']
+        # These historical paths and handle geometry apply only to the T print.
+        volume, digests = verify_exports(folder)
+        stats = measure(volume)
+        delta = stats['delta_open_bench_z_mm']
+        report.update(export_sha256=digests, volume_cm3=stats['volume_cm3'],
+                      delta_open_bench_z_mm=delta,
+                      old_command_bottom_vs_print_seat_mm=round(HAND['drop_clearance_m']*1000-delta, 5),
+                      positive_separation_at_hold_mm=stats['jaws']['positive_separation_at_hold_mm'])
+        surveys = ({'measured': profile} if measured else
+                   {'design': nominal, 'hypothetical_xy_0.5_mm': dict(nominal, xy_error_mm=.5)})
+        for label, survey in surveys.items():
+            report['screens'][label] = dict(
+                inputs=survey,
+                configured=screen(stats, survey, HAND['pre_place_m']*1000, 'configured'),
+                hypothesis=screen(stats, survey, 48., 'candidate'))
     # Keep out-of-policy measurements visible for diagnosis without authorizing use.
     try:
         check_xy_error_mm(profile['xy_error_mm'])
@@ -198,11 +228,11 @@ def review(folder, measured=None, *, max_od_mm=None, sweep=False):
     report['source'] = 'measured' if measured else 'assumptions'
     report['od_source'] = 'lot_max' if max_od_mm is not None else 'bench'
     if sweep:
-        report['corner_stress'] = corner_sweep()
+        report['corner_stress'] = corner_sweep(tray_profile)
     if measured is None:
         blank = dev_path(folder/'measurements-template.json')
         if not blank.exists():
-            dump(blank, template(), exclusive=True)
+            dump(blank, template(tray_profile), exclusive=True)
     output = folder/('preflight-measured.json' if measured else 'preflight.json')
     dump(output, report, exclusive=True)
     return report
@@ -211,14 +241,20 @@ def review(folder, measured=None, *, max_od_mm=None, sweep=False):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--folder', type=Path, required=True)
+    parser.add_argument('--tray-profile', choices=(TEAM_PRINT, SUCTION_V2), default=TEAM_PRINT)
+    parser.add_argument('--config', type=Path, help='Reviewed local real/dev_test offsets for measured data')
     parser.add_argument('--measurements', type=Path)
     parser.add_argument('--max-od', type=Path, help='JSON with upper lot diameters in mm')
     parser.add_argument('--sweep', action='store_true', help='Also replay eight synthetic installations')
     args = parser.parse_args()
+    if args.config:
+        from bearing_workcell.field_host import activate
+        activate(yaml.safe_load(args.config.read_text()))
     bounds = json.loads(args.max_od.read_text()) if args.max_od else None
     if args.max_od and not isinstance(bounds, dict):
         parser.error('Expected the three upper OD bounds')
-    result = review(args.folder, args.measurements, max_od_mm=bounds, sweep=args.sweep)
+    result = review(args.folder, args.measurements, max_od_mm=bounds, sweep=args.sweep,
+                    tray_profile=args.tray_profile)
     for kind, screens in result['screens'].items():
         for name in ['configured', 'hypothesis']:
             item = screens[name]

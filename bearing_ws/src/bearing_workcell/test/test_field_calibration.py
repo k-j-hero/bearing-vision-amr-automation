@@ -13,6 +13,7 @@ from bearing_workcell import field_calibration as fc
 from bearing_workcell.calibration import Calibration, CalibrationError
 from bearing_workcell.field_camera import FRAME_ID
 from bearing_workcell.settings import BENCH
+from bearing_workcell.tray_profile import SUCTION_V2, TEAM_PRINT
 
 
 def scene(*, distorted=False):
@@ -63,6 +64,7 @@ def test_detect_real_marker_and_teach_without_mutation():
     result = fc.calibrate(bgr, info, measured)
     assert measured == saved
     assert result['status'] == 'candidate_only'
+    assert 'tray_profile' not in result  # Rechecking pre-profile measurements stays reproducible.
     offsets = result['workspace_offsets_m']
     assert offsets['so101_base'] == pytest.approx([.216, .164, .001])
     assert result['base_yaw_rad'] == pytest.approx(np.pi-.025)
@@ -74,6 +76,36 @@ def test_detect_real_marker_and_teach_without_mutation():
     assert result['pick_top_z_m']['606ZZ'] == pytest.approx(.0679)
     for name in ('table', 'belt'):
         assert result['checks'][name]['max_mm'] < 1.5
+
+
+def test_suction_template_and_measured_grid(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    root = Path('logs/dev/survey')
+    bgr, info, measured, _ = scene()
+    fc._save_capture(root/'frame', bgr, info, 'simulated')
+    assert fc.template()['tray_profile'] == TEAM_PRINT
+    source = root/'measurements.json'
+    fc.main(['--out', str(source), 'template', '--tray-profile', SUCTION_V2])
+    blank = json.loads(source.read_text())
+    assert blank['tray_profile'] == SUCTION_V2 and blank['tray_floor_m'] is None
+    measured.update(tray_profile=blank['tray_profile'], tray_floor_m=.011)
+    # Independent v2 dimensions. The two slots have different support heights.
+    for slot, y, z in [('SLOT_A', .095, 0.), ('SLOT_B', .234, .0004)]:
+        measured['pockets_m'][slot] = [
+            [.046+dx, y+dy, z+.011] for dy in (-.027, .027) for dx in (-.035, 0., .035)]
+    source.write_text(json.dumps(measured))
+    survey = fc._fit(root/'frame', source)
+    assert survey['tray_profile'] == SUCTION_V2
+    assert survey['tray_floor_m'] == .011
+    assert survey['workspace_offsets_m']['slot_b_origin'] == pytest.approx([.046, .234, .0004])
+    assert survey['pockets_m'] == measured['pockets_m']
+    for change in (dict(tray_profile=TEAM_PRINT), dict(tray_profile='suction'),
+                   dict(tray_floor_m=.0024), dict(tray_profile=None)):
+        with pytest.raises(CalibrationError):
+            fc.calibrate(bgr, info, {**measured, **change})
+    measured['pockets_m']['SLOT_A'][1][2] += .002
+    with pytest.raises(CalibrationError, match='exceeds limit'):
+        fc.calibrate(bgr, info, measured)
 
 
 def test_off_axis_distorted_held_out_planes_and_non_standard_marker(monkeypatch):

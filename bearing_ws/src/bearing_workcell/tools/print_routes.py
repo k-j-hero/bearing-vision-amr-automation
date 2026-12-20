@@ -8,7 +8,8 @@ from bearing_workcell.arm import joint_limits
 from bearing_workcell.kinematics import _frames, _rotation, solve, TCP
 from bearing_workcell.route_motion import RouteArm
 from bearing_workcell.settings import BENCH, OFFSETS
-from bearing_workcell.team_tray import (GROOVE, INNER, OUTER, SLOT_W,
+from bearing_workcell.tray_profile import SUCTION_V2, TEAM_PRINT, profile_for
+from bearing_workcell.team_tray import (INNER, OUTER, SLOT_W,
                                          STEM_D, STEM_H, TOP)
 from check_route_transfer import interpolate, path
 from check_team_tray import meshes, transformed, under
@@ -211,6 +212,7 @@ def _rim(row):
 
 
 def _check(label, part, survey, ods, ticks=False):
+    profile = profile_for(survey)
     targets = survey['pockets']
     site = targets[label]
     x, y = site['x_mm'], site['y_mm']
@@ -227,7 +229,7 @@ def _check(label, part, survey, ods, ticks=False):
     z_axes = rot[:, 2, :] @ ORIENTATION
     tip = np.minimum(z_axes[:, None, :]*boxes[:, 0], z_axes[:, None, :]*boxes[:, 1]).sum(axis=2)
     centre, radius, bottom = _extents(carry, bias, diameter, height)
-    obstacle = max(map(_rim, targets.values())) + 1000*STEM_H + handle + dz
+    obstacle = max(map(_rim, targets.values())) + 1000*(profile.height_m-profile.top_m) + handle + dz
     gaps = dict(carry_part=bottom.min()-obstacle,
                 carry_jaw=(pos[:, 2]+tip.min(axis=1)).min()-pad-obstacle)
     # The two inbound vertical segments are checked at actual FK XY, not commanded XY.
@@ -263,13 +265,33 @@ def _check(label, part, survey, ods, ticks=False):
     gaps['jaw_slot'] = (half_slot-clip(max_rim)[2]-dy-inflate-xy
                         -max(abs(y-other['y_mm']) for other in same_row))
     gaps['jaw_floor'] = zmin+low_tip-max(map(_floor, same_row))
-    gaps['jaw_bottom'] = zmin+low_tip-max_rim+(TOP-GROOVE)*1000
+    gaps['jaw_bottom'] = zmin+low_tip-max_rim+(profile.top_m-profile.groove_m)*1000
     row_half = min(abs(y-OFFSETS[k][1]*1000) for k in ('slot_a_origin', 'slot_b_origin'))
-    side = row_half-STEM_D*500-handle-xy
+    side = row_half-(profile.pad_radius_m or STEM_D/2)*1000-handle-xy
     gaps['jaw_handle'] = side-clip(obstacle-dz)[2]-dy-inflate
     gaps['part_handle'] = side-max(
         (np.abs(c[:, 1]-y)+rad).max() for c, rad, _ in
         (_extents(d, bias, diameter, height) for d, _ in phases[1:3]))
+    if profile.name == SUCTION_V2:
+        # The stacking wall is higher than the bearing lip. Clip the swept jaws at
+        # wall height, including residuals. Restrict Y to the straight X-wall span
+        # so the rounded inside corners cannot be counted as free space.
+        slot = label.split('/')[0]
+        sx, sy, sz = np.array(OFFSETS[slot.lower()+'_origin'])*1000
+        hx, hy = np.array(profile.wall_half_m)*1000
+        corner = profile.wall_corner_m*1000
+        wall = max(obstacle-dz, sz+profile.height_m*1000+handle)
+        left, right, half_y = clip(wall)
+        room = min(hx+tcp[:, 0].min()-sx+left, hx-tcp[:, 0].max()+sx-right,
+                   hy-corner-abs(tcp[:, 1]-sy).max()-half_y)
+        gaps['jaw_wall'] = room-inflate-xy-handle
+        # The circular load fits the other inscribed rectangle: full Y extent,
+        # stopping short of both corners along X. No corner volume is assumed.
+        gaps['part_wall'] = min(
+            (np.minimum(hx-corner-abs(c[:, 0]-sx), hy-abs(c[:, 1]-sy))-rad).min()
+            for c, rad, _ in (_extents(d, bias, diameter, height) for d, _ in phases[1:3]))-xy-handle
+        if grip+RELEASE_TRAVEL > profile.open_limit_rad:
+            raise ValueError('Opening exceeds the v2 tray limit')
     for name, other in targets.items():
         if name == label:
             continue
@@ -304,13 +326,14 @@ def evaluate(survey, max_od_mm=None, *, ticks=False, include_paths=True):
                    for k, v in ods.items())):
         raise ValueError('Require the three upper OD bounds in mm, including measurement error')
     # Gross translation and frame mistakes must not silently move the workcell.
-    for key, ref in reference().items():
+    grid = reference(profile_for(survey).name)
+    for key, ref in grid.items():
         row = survey['pockets'][key]
         if any(abs(row[k]-ref[k]) >= PITCH/2 for k in ('x_mm', 'y_mm', 'rim_z_mm', 'seat_z_mm')):
             raise ValueError('Check pocket identity, frame and units: '+key)
     results = []
     for part in PARTS:
-        for key in reference():
+        for key in grid:
             try:
                 result = _check(key, part, survey, ods, ticks)
             except ValueError as exc:
@@ -326,18 +349,20 @@ def evaluate(survey, max_od_mm=None, *, ticks=False, include_paths=True):
                 approach_mm=OVER, guide_mm=GUIDE, drop_mm=DROP, release_shift_mm=RELIEF)
 
 
-def sweep():
+def sweep(tray_profile=TEAM_PRINT):
     """Eight corner installations. Offset each tray oppositely, reteach and sample discrete axes."""
     from itertools import product
     from field_tray import reference
     rows = []
     for tx, ty, tz in product((-.5, .5), repeat=3):
-        centres = reference()
+        centres = reference(tray_profile)
         for key, row in centres.items():
             sign = 1 if key.startswith('SLOT_A/') else -1
             for k, shift in zip(('x_mm', 'y_mm', 'rim_z_mm', 'seat_z_mm'), (tx, ty, tz, tz)):
                 row[k] += sign*shift
         test = dict(pockets=centres, xy_error_mm=.15, z_error_mm=.5, handle_error_mm=.5)
+        if tray_profile != TEAM_PRINT:
+            test['tray_profile'] = tray_profile
         report = evaluate(test, ticks=True, include_paths=False)
         rows.append(dict(slot_a_offset_mm=[tx, ty, tz], slot_b_offset_mm=[-tx, -ty, -tz], **report))
     return dict(installations=rows, evaluated=sum(r['evaluated'] for r in rows),

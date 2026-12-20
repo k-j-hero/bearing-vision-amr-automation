@@ -12,9 +12,11 @@
 source .vscode/part-a.bash
 export PYTHONPATH="$PWD/bearing_ws/src/bearing_workcell:$PYTHONPATH"
 out="$(mktemp -d logs/dev/teaching-XXXXXXXX)"
-python3 -m bearing_workcell.field_calibration --out "$out/measurements.json" template
+python3 -m bearing_workcell.field_calibration --out "$out/measurements.json" template --tray-profile suction_tray_v2
 read -r -p '현장용 설정 사본 경로 입력 > ' site_config
 ```
+
+[현장 양식](FIELD_RUN.md)으로 이미 만든 `measurements.json`이 있으면 그 파일을 사용한다. B의 `suction_tray_v2`는 중심 간격 X 0.035 m, Y 0.054 m이며 `tray_floor_m`의 설계값은 0.011 m다. 실제 높이를 측정해 입력한다. 보정 도구만 단독 실행할 때 옵션을 생략하면 이전 `team_print` 양식이 만들어진다.
 
 실물용 `site_config`는 공용 설정을 복사해 `system.mode`를 `real`, `system.exp_tag`를 `dev_test`로 지정한 로컬 파일이다. 보정과 촬영 시 같은 사본을 사용해 모의 영상의 전처리가 섞이지 않게 한다. 값을 검토한 후 이 사본에만 아래 실측값을 반영한다.
 
