@@ -10,28 +10,28 @@
 각 Gate의 모든 체크 항목이 충족되어야 다음 단계로 진입한다.
 
 ### Gate 1 — 인터페이스 동결 및 기구 출력 착수 (`12/11` 밤)
-- [ ] **인터페이스 동결**: `bearing_interfaces` 패키지 내 `.srv`/`.action` 파일 및 공용 `config.yaml` 커밋 (`main` 반영)
-- [ ] **환경 고정 확인**: 양쪽 PC(및 RPi)에서 `Ubuntu 22.04 / ROS 2 Humble / Gazebo Classic 11.10.2` 빌드 확인
-- [ ] **Onshape 설계 & Meter `.stl` Export**:
-  - 6구 포켓형 트레이 (2~3개 출력 착수 — SO-101/Dobot 기본 그리퍼 치수에 맞춘 포켓 간격 및 트레이 파지부 반영, **커스텀 핑거 팁 미사용**)
-  - TurtleBot3 상단 적재 가이드/데크 (1~2개 출력 착수)
-  - 더미 베어링 (15~25개 순차 출력)
-- [ ] **기준점 위치 확정**: 작업대 고정 캘리브레이션 마커(비간섭 코너) 위치, AMR 도킹 가이드 후면 벽 수직/45° 마커·정렬 가이드 위치 지정
+- [x] **인터페이스 동결**: `bearing_interfaces` 패키지 내 `.srv`/`.action` 파일 및 공용 `config.yaml` 커밋 (`main` 반영)
+- [x] **환경 고정 확인**: 양쪽 PC(및 RPi/Jetson)에서 `Ubuntu 22.04 / ROS 2 Humble / Gazebo Classic 11.10.2` 빌드 확인
+- [x] **Onshape 설계 & Meter `.stl` Export**:
+  - 6구 포켓형 트레이 (`suction_tray_v2` STL/3MF 및 Bambu 출력 팩 `main` 반영)
+  - TurtleBot3 상단 적재 가이드/데크 (`waffle_pi_tray_deck_m3_v3`, 공식 `(±76, ±64)` 매칭 `main` 반영)
+  - 더미 베어링 (`04_dummy_608` 출력 팩 포함)
+- [x] **기준점 위치 확정**: 작업대 고정 캘리브레이션 마커(`ArUco ID=0`), AMR 도킹 후면 `50×50mm` 수직 마커(`ID=10`, `Z=93mm`) 및 인쇄용 PNG 준비 완료 (`docs/bringup/markers/`)
 
 ### Gate 2 — 시뮬레이션 1차 Baseline 완주 (`12/15`)
-- [ ] **Gazebo Classic 11 구동**: 작업대(**정지형** 공급 벨트 기준)·SO-101·Dobot·TurtleBot3 스폰 및 ROS 2 제어 연동 (`<collision>` 단순화, 임시 Attach/Detach 적용)
-- [ ] **End-to-End 1사이클 완주**: 비전(또는 Mock) → SO-101 6구 적재(2-Slot 교대, IK/FK) → `TRAY_FULL` → **TurtleBot3 4단계 도킹(`DOCKED`)** → Dobot 상차(`TRAY_LOADED`) → `MOVING_NEXT` → 빈 트레이 복귀까지 끊김 없이 완주
-- [ ] **예외/복구 검증**: `ERROR` → `RECOVERING` → 정상 복귀(`recovery_ms`, `fail_code`) 동작 확인
-- [ ] **자동 로깅 검증**: `runs.csv`(15개 컬럼, `CYCLE`/`BATCH` 분리)와 `events.jsonl` 자동 생성 및 `exp_tag="baseline_sim"` 데이터 확보
-- [ ] **Feature Freeze**: 이 시점 이후 **시뮬레이션 전용 신규 기능 추가 금지** (실물 전환 및 MES 연동에 집중)
+- [x] **Gazebo Classic 11 구동**: 단일 월드(`gazebo_full_process_demo.launch.py`)에 작업대·컨베이어·SO-101·Dobot(석션 `.dae`)·Waffle Pi·D435i 스폰 및 ROS 2 제어 연동 (`<collision>` 단순화, 임시 Attach/Detach 적용)
+- [x] **End-to-End 1사이클 완주**: 실물 Jetson GPU `/cell/inspect`(`146~248ms`) → SO-101 6구 적재(2-Slot 교대, IK/FK) → `TRAY_FULL` → **TurtleBot3 4단계 도킹(`8.93mm/1.03°`)** → Dobot 석션 상차(`err=8.0mm`) → 하역 비우기(`dropoff_pad`) → 빈 트레이 복귀(`err=10.0mm/0.0mm`) 완주
+- [x] **예외/복구 검증**: `ERROR` → `RECOVERING` → 정상 복귀(`recovery_ms`, `fail_code` 5종) 동작 확인
+- [x] **자동 로깅 검증**: `runs.csv`(15개 컬럼, `CYCLE`/`BATCH` 분리)와 `events.jsonl` 자동 생성 확인 *(공식 `logs/exp/` `baseline_sim` 박제는 별도 실행 예정)*
+- [x] **Feature Freeze**: 시뮬레이션 신규 기능 동결 및 `real_cell_template.yaml` / `REAL_BRINGUP_CHECKLIST.md` 전환 완료
 
 ### Gate 3 — 실물 단품 동작 및 경량 MES 연동 준비 (`12/20`)
-- [ ] **실물 검수**: `608ZZ`(10~15개), 소형 비교 규격(5~10개), NG 테스트 샘플(2~3개 분리 표기), 3D 출력 트레이·상단 가이드 검수 완료
-- [ ] **작업대 세팅 및 동결**: 상단 카메라(`Z_cam=+540mm`), 조명(디퓨저), 고정 캘리브레이션 마커, 정지형 공급 벨트, 도킹 가이드 후면 수직/45° 마커·정렬 가이드 고정
+- [ ] **실물 검수**: `608ZZ`(10~15개), 소형 비교 규격(5~10개), NG 테스트 샘플(2~3개 분리 표기), 3D 출력 트레이·상단 가이드 실물 검수
+- [ ] **작업대 세팅 및 동결**: 상단 카메라(`1/4"-20` 클램프 암, `45~65cm`), 조명(디퓨저), 고정 `ArUco ID=0`, 정지형 공급 벨트, 도킹 후면 `50×50mm` `ArUco ID=10`(`Z=93mm`) 실물 고정
 - [ ] **단품 동작 확인**:
-  - 파트 A (Jetson + 컨베이어 RPi): 컨베이어 `Modbus :5020 reg[0..1]` 4-Phase 정지 공급, `D435i`+YOLO 규격/결함 판별, SO-101 정지형 픽 & 6구 IK/FK 적재 실물 티칭 확인
-  - 파트 B (별도 RPi + TB3 RPi + 노트북): **Dobot** 순수 Python 시리얼 상차/복귀, Waffle Pi **4단계 도킹 루프(`twist_mux`)** 및 `DOCKED` 판정, 별도 RPi 상태 머신·Edge 로거 실물 전환 확인
-- [ ] **경량 MES & 관제·진단 AI 에이전트 MVP 연동 (노트북 IT Level 3)**: `FastAPI(단일 서버) + PostgreSQL(Docker) + Vue.js`에서 `runs.csv`/`events.jsonl` Store-and-Forward 멱등 적재(노트북 DB 중단 후 재기동 복구 포함), Work Order 발행, 실시간 관제, AI 에이전트 3줄 원인 진단(API 장애 시 비블로킹·폴백 확인) 검증
+  - 파트 A (Jetson + 컨베이어 RPi): 컨베이어 `Modbus :5020 reg[0..1]` 실물 4-Phase 정지 공급, `D435i` 실물 이미지 YOLO/외경 판별, SO-101 실물 티칭 *(※ 실물 Jetson USB-C HIL GPU 추론 파이프라인은 `12/20` 검증 완료)*
+  - 파트 B (별도 RPi + TB3 RPi + 노트북): **Dobot** 순수 Python 시리얼 상차/복귀, Waffle Pi 실물 SLAM/Nav2 + **4단계 도킹 루프(`twist_mux`)**, 별도 RPi 상태 머신·Edge 로거 실물 전환
+- [x] **경량 MES & 관제·진단 AI 에이전트 MVP 연동 (노트북 IT Level 3)**: `FastAPI + PostgreSQL 16(Docker) + Vue.js`에서 `runs.csv`/`events.jsonl` Store-and-Forward 멱등 적재(**실제 `docker stop/start` 단절 후 `runs=8/8, events=8/8` 유실 0·중복 0 확인**), Work Order 발행, 실시간 관제, AI 에이전트 3줄 원인 진단(**`GMS_API_KEY=""` 라이브 폴백 `10~30ms` 확인**), `pytest 11/11` 통과
 
 ### Gate 4 — 실물 통합, 개선 전후 증명 및 국소 비교 확정 (`12/23`)
 - [ ] **`baseline_real` 확보**: `mode="real"` 상태에서 정지형 기준 1차 실물 기준선 측정 완료 (`logs/exp/`)

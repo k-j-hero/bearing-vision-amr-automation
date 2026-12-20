@@ -726,3 +726,11 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
   5. **실물 Jetson Orin Nano GPU HIL 실측 (`use_jetson_inspect:=true`)**: USB-C(`192.168.55.100 ↔ 192.168.55.1`)로 7회 연속 추론 성공 — 첫 워밍업 **`1184ms`**, 정상 구간 **`146~248ms`**, `glare=0.000`, `fail_code=NONE`, `pick_xyz` 실측 `(0.196, -0.010, 0.067/0.066)`(**X 오차 `1.0mm`, Y/Z `0.0mm`**), 타품종(`607ZZ`) 감지 후 `NG_ZONE` 자동 분류(`err=0.47mm`).
   6. **MES·AI 에이전트 연동**: `db_connected=true`, `ot_bridge_online=true`, `shipper_backlog_bytes=0`, `POST /api/agent/health-brief` 실호출(`gemini-2.5-flash-lite`) 정상 응답.
 - **잔여 이슈 (내일 실물 전환 시 확인)**: Jetson-HIL 장시간 연속 구동 중 `SLOT_B` 복귀 도킹에서 오픈루프 후진/전진(`sim_nav_bypass`) 누적 각도 오차로 `RETURN_DOCK_ERROR` 1회 발생 — 실물에서는 Nav2/AMCL 복귀 경로로 해소 예정. `real_cell_template.yaml` 기반 5노드 고정 IP·`udev`·Dobot 실물 티칭·TB3 `SLAM`/`Nav2`·실물 D435i 재학습이 다음 단계다.
+
+## 2026-12-20 · 파트 B · Gate 3 소프트웨어·장애·단절·폴백 사전 검증 완료 (실물 투입 직전)
+
+- **MES 백엔드 전체 테스트 (`env -u PYTHONPATH`, `TEST_DATABASE_URL=postgresql+asyncpg://...`)**: 기존 `lark` 임포트 에러는 셸 전역 ROS `PYTHONPATH` 혼입이 원인이었으며, 격리 실행 시 단위 8건 + 실 PostgreSQL 16 통합 3건 = **`11/11 passed (2.12s)`**.
+- **실제 Docker DB 단절 복구 (`docker stop/start bearing_mes_pg`)**: 단절 전 `6건` 전송 → DB 정지 중 `5 runs + 5 events` Edge 버퍼 보존(`failed=1, dlq=0`) → DB 재기동 후 잔여 `10건` 전송(`failed=0`) → 커서 초기화 전체 재전송(`16건`) 후 최종 DB 행 수 **`runs=8, events=8` (유실 0 · 중복 0)**.
+- **AI 에이전트 장애 폴백 (`GMS_API_KEY=""`, 실 PG 16 대상)**: `POST /api/agent/health-brief` **`30ms`**, `/api/agent/diagnose` **`16ms`**, `/api/agent/query` **`10ms`** (전건 `HTTP 200`, `fallback=True`, `< 5000ms` 충족).
+- **장애 주입→복구 (`CycleOrchestrator` mock)**: `VIS_GLARE_FAIL`(`recovery_ms=72`), `CAL_MARKER_MISS`(`71`), `JIG_GRASP_FAIL`(`71`), `COM_TIMEOUT`(`65`) 전건 `ERROR → CONFIRM_RECOVERY → IDLE` 통과 (`DOCK_TOL_EXCEED`는 `test_batch_fsm.py` 포함 `bearing_logistics pytest 46/46` 검증 완료).
+- **현장 준비물**: 300 DPI 실측 `50×50mm` ArUco 인쇄용 PNG 2종(`ID=0`, `ID=10`) 및 `docs/bringup/REAL_BRINGUP_CHECKLIST.md` 추가, `docs/05_Gate별_통합체크리스트.md` 완료 항목 현행화, 테스트 클론·T7 SSD 양쪽 모두 `origin/main` 동기화.
