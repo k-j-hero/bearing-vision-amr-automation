@@ -30,6 +30,7 @@ from .calibration import Calibration, CalibrationError
 from .pick_action import PickFailure, failure_code
 from .settings import BENCH, CFG, LOCAL, OFFSETS, PORT, STATES, TRAJECTORY, local_only, timeout
 from .tray import T, TrayProfile
+from .tray_policy import HOLD_MS, MAX_XY_ERROR_MM, wait_for_release
 
 
 TABLE = OFFSETS['table_height_abs']
@@ -39,6 +40,14 @@ HEIGHT = BENCH['bearings']['608ZZ'][2]
 
 def name(i):
     return f'piece_{i}' if i else 'bearing'
+
+
+def check_target_xy(pocket, commanded):
+    """Radial error of the fixture relative to the commanded target, both in metres."""
+    radial = np.linalg.norm(np.asarray(pocket[:2])-commanded[:2])
+    # Exact boundary measurements can differ by a rounding unit after translation.
+    if not radial <= MAX_XY_ERROR_MM / 1000 + np.finfo(float).eps:
+        raise PickFailure('JIG_GRASP_FAIL', f'Tray target residual {radial*1000:.6f} mm')
 
 
 def check_fit(record, part_type, idx, delta, *, releasing):
@@ -66,7 +75,7 @@ class Trial:
     park_rad = BENCH['park_rad']
     guided_descent = False
 
-    def __init__(self, node, *, native=False):
+    def __init__(self, node, *, native=False, belt=False):
         self.node = node
         self.guarded = False
         self.planner = None
@@ -77,7 +86,7 @@ class Trial:
         self.stage = 'startup'
         print('Trial evidence', self.trace, flush=True)
         self.arm = self.arm_adapter(node)
-        self.camera = Camera(node, compressed=True, native_png=native)
+        self.camera = Camera(node, compressed=True, native_png=native, belt=belt)
         group = ReentrantCallbackGroup()
         self.calls = {srv: node.create_client(srv, '/gazebo/'+key, callback_group=group)
                       for srv, key in [(GetEntityState, 'get_entity_state'), (SetEntityState, 'set_entity_state'),
@@ -183,6 +192,8 @@ class Trial:
             delta = datum - (dst + [0, 0, TABLE])
             self.record('TrayDatum', idx=idx, stage=stage, datum_world_m=datum.tolist(),
                         error_mm=float(np.linalg.norm(delta)*1000))
+            if stage in ('before_lower', 'at_entry', 'before_detach'):
+                check_target_xy(datum, dst)
             if np.linalg.norm(delta) > H['pad_tolerance_m']:
                 raise PickFailure('JIG_GRASP_FAIL', f'Pocket {idx} shifted at {stage}')
 
@@ -275,6 +286,20 @@ class Trial:
             self.arm.move(poses[6], settle=True)
         else:
             self.arm.move(poses[5])
+        # The moving jig already requires a full poll interval of consecutive
+        # in-band joint feedback at the release pose via settle=True.
+        if idx >= 0 and (not check_pocket or BENCH['poll_ms'] < HOLD_MS):
+            def check_hold():
+                with self.arm.condition:
+                    self.check_joint_allowed()
+                    if not 0 <= monotonic()-self.arm.received < timeout('modbus_io'):
+                        raise TimeoutError('COM_TIMEOUT')
+                    if not np.allclose(self.arm.position, poses[-3],
+                                       atol=BENCH['joint_tolerance_rad'], rtol=0):
+                        raise PickFailure('JIG_GRASP_FAIL', 'Arm left the tray release pose')
+
+            wait_for_release(check_hold, min(self.arm.deadline, t+timeout('pick_place_action')),
+                             clock=monotonic, pause=sleep)
         actual = self.pos(part)
         self.record('MOVE_PLACE', idx=idx, actual_world_m=actual.tolist())
         print('MOVE_PLACE', actual.round(5), flush=True)

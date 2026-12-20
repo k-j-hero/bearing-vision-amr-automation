@@ -28,6 +28,9 @@ async def run(node):
         raise ValueError('Bench supports sim and mock only')
     trial = node.declare_parameter('trial_picks', 0).value
     route_feed = node.declare_parameter('route_feed', False).value
+    spawn_seed = node.declare_parameter('spawn_seed', -1).value
+    if mode != 'sim' and spawn_seed != -1:
+        raise ValueError('Random belt entry requires simulation')
     registers = Registers()
     loop = asyncio.get_running_loop()
     node.create_subscription(Bool, '/cell/emergency_stop',
@@ -36,7 +39,7 @@ async def run(node):
     if mode == 'mock':
         from .mock import MockDevices
         MockDevices(node, compressed)
-    belt = GazeboBelt(node, part, trial, route_feed=route_feed) if mode == 'sim' else None
+    belt = GazeboBelt(node, part, trial, route_feed=route_feed, spawn_seed=spawn_seed) if mode == 'sim' else None
     server = ModbusTcpServer(ModbusServerContext(slaves={UNIT: registers}, single=False),
                              address=(LOCAL, PORT))
     try:

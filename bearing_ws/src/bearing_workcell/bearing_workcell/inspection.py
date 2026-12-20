@@ -7,7 +7,7 @@ import numpy as np
 
 from .calibration import Calibration, CalibrationError
 from .overhead import marker_dictionary
-from .settings import BENCH, CFG, OFFSETS, VISION
+from .settings import BENCH, CFG, OFFSETS, VISION, entry_error_m, is_belt_frame, sim_entry_window
 from .surface_guard import (FOCUS_HOLD, FOCUS_RECOVERY, RIM_HOLD, RIM_RECOVERY,
                             SURFACE_RMS_LIMIT, focus_pair_error, guard_surface,
                             marker_focus, optical_profile, rim_focus)
@@ -39,6 +39,10 @@ def marker_center(bgr):
     return None if len(selected) != 1 else corners[selected[0]][0].mean(axis=0)
 
 
+def native_frame(info):
+    return is_belt_frame(info) or (info.width, info.height) == (VISION['image_width'], VISION['image_height'])
+
+
 def estimate(bgr, info, trace=None):
     """Measure the visible ring independently of the part selected in the launch file."""
     try:
@@ -46,12 +50,12 @@ def estimate(bgr, info, trace=None):
         if trace is not None:
             trace['calibration'] = dict(method='aruco_solvepnp', marker_rms_px=camera.rms_px,
                                         camera_xyz_m=camera.origin.tolist())
-            native = (info.width, info.height) == (VISION['image_width'], VISION['image_height'])
+            native = native_frame(info)
             pixels = getattr(camera, 'marker_pixels', None)
             if optical_profile(native) and pixels is not None:
                 trace['marker_pixels'] = pixels.tolist()
                 trace['marker_focus'] = marker_focus(bgr, cv2.boundingRect(pixels.astype(np.float32)))
-        return measure_ring(bgr, camera, trace)
+        return measure_ring(bgr, camera, trace, belt=is_belt_frame(info))
     except CalibrationError as error:
         if trace is not None:
             trace['calibration_error'] = str(error)
@@ -116,10 +120,17 @@ def surface_contrast(gray, band, outer_px, dummy, *, native=False, trace=None):
     return 'NONE' if anomalies.any() else 'OK'
 
 
-def _ring_mask(gray, glare):
+def _ring_mask(gray, glare, *, sample_half=None):
     # A bright sector can make Otsu separate white from steel instead of
     # steel from the belt. Exclude highlights from the histogram only.
-    samples = gray[~glare] if glare.any() else gray
+    if sample_half is None:
+        samples = gray[~glare] if glare.any() else gray
+    else:
+        # A widened view contains a bright chute and gate. Estimate the
+        # belt/steel threshold on the original stop window, not the fixtures.
+        center = len(gray) // 2
+        box = slice(center - sample_half, center + sample_half)
+        samples = gray[box, box][~glare[box, box]]
     if not samples.size or samples.min() == samples.max():
         return glare.astype(np.uint8)
     threshold, _ = cv2.threshold(samples, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
@@ -219,15 +230,41 @@ def _silhouette_diameter(gray, contour, camera, corner, plane_z, scale):
     return 2*radius
 
 
-def measure_ring(bgr, camera, trace=None):
-    x, y, z = OFFSETS['conveyor_pick_zone']
+def belt_top_face(bgr, camera, center, size, bore, diameter):
+    """Rectify only the measured top plane for the simulated surface model.
+
+    The visible cylinder side and bore wall are outside the model's training
+    distribution. Retain the native image for contour, focus and glare checks.
+    """
+    pixel_size = P['roi_m'] / size
+    corners = np.float32([[0, 0], [size-1, 0], [size-1, size-1], [0, size-1]])
+    xyz = np.tile(np.asarray(center, dtype=float), (4, 1))
+    xyz[:, :2] += (corners[:, ::-1] - (size-1)/2) * pixel_size
+    source = camera.project(xyz).astype(np.float32)
+    if (source < 0).any() or (source >= np.array(bgr.shape[1::-1])-1).any():
+        raise CalibrationError('Clipped top face')
+    transform = cv2.getPerspectiveTransform(source, corners)
+    top = cv2.warpPerspective(bgr, transform, (size, size))
+    offset = (np.arange(size) - (size-1)/2) * pixel_size
+    radius = np.hypot(offset[:, None], offset)
+    background = np.median(top[radius > .75*diameter], axis=0)
+    top[(radius > diameter/2) | (radius < bore/2)] = background
+    return top
+
+
+def measure_ring(bgr, camera, trace=None, *, field_pick=None, belt=False):
+    x, y, z = OFFSETS['conveyor_pick_zone'] if field_pick is None else field_pick
     # A side silhouette spans both faces. Recover its centre on the midplane,
     # then translate vertically to return the top-face pick datum.
     estimate_z = z + BENCH['bearings']['608ZZ'][2]/2
     scale = camera.scale_at((x, y, estimate_z))
     origin = camera.project((x, y, estimate_z))
     u, v = np.rint(origin).astype(int)
-    half = round(P['roi_m'] * scale / 2)
+    # Enlarge only the search in the opt-in bench. The calibrated classifier
+    # crop and rim focus radius must retain their original physical scale.
+    window = sim_entry_window() if field_pick is None else (0., 0.)
+    crop_half = round(P['roi_m'] * scale / 2)
+    half = crop_half + int(np.ceil(np.hypot(*window) * scale))
     if min(u, v, bgr.shape[1]-u, bgr.shape[0]-v) < half:
         return Inspection(fail_code='CAL_MARKER_MISS'), None
     roi = bgr[v-half:v+half, u-half:u+half]
@@ -235,15 +272,19 @@ def measure_ring(bgr, camera, trace=None):
     yy, xx = np.indices(gray.shape)
     hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
     glare = (hsv[..., 2] >= P['saturated_value']) & (hsv[..., 1] <= P['max_saturation'])
-    mask = _ring_mask(gray, glare)
+    mask = _ring_mask(gray, glare, sample_half=crop_half if any(window) else None)
     edges, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-    native = bgr.shape[:2] == (VISION['image_height'], VISION['image_width'])
+    native = belt or bgr.shape[:2] == (VISION['image_height'], VISION['image_width'])
     margin = P['diameter_tolerance_m']
     lower, upper = BENCH['bearings']['606ZZ'][1]-margin, BENCH['bearings']['608ZZ'][1]+margin
     for contour in sorted(edges, key=cv2.contourArea, reverse=True):
         if len(contour) < 5:
             continue
-        (a, b), axes, _ = cv2.fitEllipse(contour)
+        # Fit in the original coordinate system. OpenCV returns float32
+        # centres, so even integer padding can change subpixel interpolation.
+        pad = half - crop_half
+        (a, b), axes, _ = cv2.fitEllipse(contour - pad if pad else contour)
+        a, b = a + pad, b + pad
         if min(axes) < max(axes)*0.70:
             continue
         row, col = round(b), round(a)
@@ -275,7 +316,7 @@ def measure_ring(bgr, camera, trace=None):
         if ratio > VISION['glare_threshold'] or mask[row, col]:
             return _geometry_hold(ratio, trace)
         band = surface_band(radius, inner, expected_od)
-        if (spec == '608ZZ' and CFG['system']['mode'] in ('sim', 'mock')
+        if (field_pick is None and spec == '608ZZ' and CFG['system']['mode'] in ('sim', 'mock')
                 and dummy_material(hsv, band, trace)):
             spec = 'DUMMY_608'
         px = np.array([a+u-half, b+v-half])
@@ -286,22 +327,38 @@ def measure_ring(bgr, camera, trace=None):
             trace['pick_center_offset_mm'] = round(1000 * center_error, 3)
             if 'marker_pixels' in trace:
                 trace['ring_center_px'] = px.tolist()
-        if center_error > BENCH['pick_tolerance_m']:
+        miss = entry_error_m(px_m-x, py_m-y) if any(window) else center_error
+        if trace is not None and any(window):
+            trace['entry_miss_mm'] = round(1000 * miss, 3)
+        if not np.isfinite(miss) or miss > BENCH['pick_tolerance_m']:
             if trace is not None:
                 trace['hold_reason'] = 'pick_center_outside_tolerance'
             return Inspection(part_type=spec, glare_pixel_ratio=ratio, fail_code='VIS_GLARE_FAIL'), None
         if trace is not None:
             if optical_profile(native) and 'marker_focus' in trace:
-                trace['rim_focus'] = rim_focus(gray, (a, b), len(gray)*expected_od/(2*P['roi_m']))
+                trace['rim_focus'] = rim_focus(gray, (a, b), crop_half*expected_od/P['roi_m'])
             trace['surface_contrast'] = surface_contrast(
                 gray, band, expected_od*scale, spec == 'DUMMY_608', native=native, trace=trace)
         # Align the classifier crop to the subpixel centre, never the nominal belt stop.
-        centred = cv2.getRectSubPix(bgr, (half*2, half*2), tuple(map(float, px)))
+        if belt:
+            centred = belt_top_face(bgr, camera, (px_m, py_m, z+height), crop_half*2, inner, od)
+            if trace is not None:
+                trace['surface_projection'] = 'belt_top_plane'
+        else:
+            centred = cv2.getRectSubPix(bgr, (crop_half*2, crop_half*2), tuple(map(float, px)))
         return Inspection(spec, 'NONE', ratio, float(px_m), float(py_m), z+height), centred
     # Without a usable contour there is no reliable diameter. A coherent
     # foreground patch in the stop zone is not evidence of an empty belt.
     diameter_px = max(d[1] for d in BENCH['bearings'].values()) * scale
     region = np.hypot(xx-half, yy-half) <= diameter_px/2
+    if any(window):
+        # An off-centre, occluded ring is not an empty stop. Restrict this
+        # fallback to the projected entry rectangle to exclude the fixed gate.
+        dx, dy = window
+        corners = camera.project([(x+i, y+j, estimate_z)
+                                  for i, j in ((-dx, -dy), (dx, -dy), (dx, dy), (-dx, dy))])
+        bounds = np.rint(corners - (u-half, v-half)).astype(np.int32)
+        region |= cv2.fillConvexPoly(np.zeros_like(mask), bounds, 1).astype(bool)
     ratio = float(glare[region].mean())
     if (ratio > VISION['glare_threshold']
             or mark_component(region & (mask != 0), diameter_px, region.sum())):
@@ -406,7 +463,8 @@ def common_pose_stop(first, second, original, info):
         return False
     try:
         sharp_pose = Calibration.from_corners(b, info)
-        measured, roi = measure_ring(original, sharp_pose)
+        options = {'belt': True} if is_belt_frame(info) else {}
+        measured, roi = measure_ring(original, sharp_pose, **options)
     except CalibrationError:
         return False
     if (roi is None or measured.fail_code != 'NONE'
@@ -464,8 +522,9 @@ def classify_surface(part, roi, classifier, native, trace):
     # Match the 608 image scale using only the measured class. Keep the
     # unfiltered original for all optical and contrast checks.
     model_roi = roi
-    if (optical_profile(native) and part == '606ZZ'
-            and trace.get('diameter_method') == 'cylinder'):
+    if (trace.get('surface_projection') == 'belt_top_plane'
+            or (optical_profile(native) and part == '606ZZ'
+                and trace.get('diameter_method') == 'cylinder')):
         model_roi, trace['model_border_px'] = model_crop(part, roi)
     verdict = classifier.classify(model_roi)
     trace.update(surface_method='sim_yolo', candidates=classifier.scores)
@@ -498,7 +557,7 @@ def inspect(bgr, info, classifier, trace=None):
     result, roi = estimate(bgr, info, trace)
     trace.update(geometry=vars(result).copy(), roi=roi)
     if roi is not None:
-        native = (info.width, info.height) == (VISION['image_width'], VISION['image_height'])
+        native = native_frame(info)
         proposed = classify_surface(result.part_type, roi, classifier, native, trace)
         result.verdict = guard_surface(result.part_type, roi, proposed, native, trace)
         if optical_profile(native) and near_diameter_cutoff(trace):

@@ -9,6 +9,10 @@ from .geometry import shape
 from .settings import BENCH, OFFSETS
 
 
+# Black layer above the white backing in this Gazebo fixture only.
+MARKER_THICKNESS_M = .0001
+
+
 def marker_dictionary():
     return cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
 
@@ -45,7 +49,8 @@ def add_overhead(link):
     generate = getattr(cv2.aruco, 'generateImageMarker', None) or cv2.aruco.drawMarker
     marker = generate(marker_dictionary(), BENCH['marker_id'], 6)
     shape(link, 'paper', (0, 0, table+0.00005), (side*1.35, side*1.35, 0.0001), '1 1 1', False)
-    shape(link, 'aruco', (0, 0, table+BENCH['marker_surface_z_m']-0.00005), (side, side, 0.0001), '0 0 0', False)
+    shape(link, 'aruco', (0, 0, table+BENCH['marker_surface_z_m']-MARKER_THICKNESS_M/2),
+          (side, side, MARKER_THICKNESS_M), '0 0 0', False)
     for r, c in np.argwhere(marker):
         shape(link, f'bit_{r}_{c}', ((r-2.5)*side/6, (c-2.5)*side/6, table+0.00025),
               (side/6, side/6, 0.0001), '1 1 1', False)

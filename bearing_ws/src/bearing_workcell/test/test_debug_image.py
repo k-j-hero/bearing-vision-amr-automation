@@ -141,6 +141,23 @@ def test_measurement_window_and_measured_midplane_are_projected(extension, verdi
     assert np.any(image[v-6:v+6, u-half-3:u-half+4, 0] > 190)  # measurement window
 
 
+@pytest.mark.parametrize('reason', ['ESTOP during inspection', 'COM_TIMEOUT: inspection deadline exceeded'])
+def test_discarded_frame_shows_failure_without_rejected_pick(reason, monkeypatch):
+    x, y, z = OFFSETS['conveyor_pick_zone']
+    rejected = Inspection('608ZZ', 'OK', 0., x+.001, y, z+.0069)
+    trace = dict(result=asdict(Inspection(fail_code='COM_TIMEOUT')), discarded=True, error=reason,
+                 geometry=asdict(rejected), pick_center_offset_mm=1., candidates=[(0, .91)],
+                 surface_method='sim_yolo', recapture='confirmed')
+    circle = Mock(wraps=cv2.circle)
+    monkeypatch.setattr(cv2, 'circle', circle)
+    _, text = annotated(frame('.png'), trace, monkeypatch)
+    assert 'HOLD' in text and 'DISCARDED' in text and reason in text
+    assert 'RMS' in text and 'Ring centre unavailable' in text and 'Pick offset n/a' in text
+    assert all(item not in text for item in ('608ZZ', 'OK', '1.000 mm', 'ring 0.91', 'sim_yolo'))
+    circle.assert_not_called()
+    assert trace['geometry'] == asdict(rejected) and trace['pick_center_offset_mm'] == 1.
+
+
 @pytest.mark.parametrize('marker,code,status', [
     (True, 'NONE', 'EMPTY'),
     (True, 'VIS_GLARE_FAIL', 'HOLD'),

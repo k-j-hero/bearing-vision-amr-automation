@@ -104,7 +104,9 @@ ros2 launch bearing_workcell bench.launch.py gui:=false hil:=true native_inspect
 ```
 
 ```bash
-# 두 번째 터미널
+# Jetson에서 2단계 환경을 불러온 뒤 실행
+python -m bearing_workcell.jetson --native --serve-sim --record
+# 보드에서 /cell/inspect ready가 뜨면 노트북 두 번째 터미널에서 실행
 python -m bearing_workcell.hil --native
 ```
 
@@ -128,7 +130,7 @@ finally:
 PY
 ```
 
-   보드에서 2단계 환경으로 `python -m bearing_workcell.jetson --native --serve-sim --record`를 실행한다. 서비스가 준비되면 노트북의 세 번째 터미널에서 `python -m bearing_workcell.latency --one-hz`를 실행해 30건을 저장한다. 서비스만 종료하고 보드 시작 명령에 2단계의 예열 옵션 두 개를 더해 같은 시험을 반복한다. [당시 실행 코드](../../../logs/dev/service14-rw7bALOf/run.py)는 전용 SSH 연결을 사용하는 로컬 시험 자료다. 검토 후 검사 도구는 서비스 제공자와 타입을 대조하며, 서비스 내부 시간이 한 번이라도 500 ms 이상이면 결과를 저장하고 실패로 종료한다.
+   노트북의 세 번째 터미널에서 `python -m bearing_workcell.latency --one-hz`를 실행해 30건을 저장한다. 송신기와 서비스를 종료하고 보드 시작 명령에 2단계의 예열 옵션 두 개를 더해 서비스를 다시 시작한다. 송신기를 다시 켜고 같은 부품을 추가 공급 없이 검사한다. [당시 실행 코드](../../../logs/dev/service14-rw7bALOf/run.py)는 전용 SSH 연결을 사용하는 로컬 시험 자료다. 검토 후 검사 도구는 서비스 제공자와 타입을 대조하며, 서비스 내부 시간이 한 번이라도 500 ms 이상이면 결과를 저장하고 실패로 종료한다.
 
 5. 단일 부품 시험을 종료한 후 [연속 시험](OPTICAL_LINE.md#재현-순서)으로 넘어간다. 이번 연속 회차에서 `verify_team_hil.py`에 `--clear-park`를 추가했다. 지속 흐림 회차는 별도의 빈 월드에서 실행했다. 광학 시험의 0번 요청은 빈 벨트이므로 사전 서비스 호출을 넣지 않는다.
 6. 기존 공정 및 광학 검증 명령 후 `python "$tools/analyze_service_line.py" "$trial" "$board" "$out/line.json"`으로 분해한다. 입력값은 해당 회차의 시험 경로, Jetson 검사 경로, 새 보고서를 쓸 기존 개발 폴더다. 중앙 기록은 읽기만 한다.
