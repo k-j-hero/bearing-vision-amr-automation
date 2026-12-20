@@ -74,4 +74,19 @@ SCHEMA_STATEMENTS = (
     """,
     "CREATE INDEX IF NOT EXISTS idx_events_run_time ON events (run_id, recorded_at DESC);",
     "CREATE INDEX IF NOT EXISTS idx_events_meta_gin ON events USING GIN (meta);",
+    """
+    CREATE TABLE IF NOT EXISTS incident_resolutions (
+        id                BIGSERIAL PRIMARY KEY,
+        run_id            TEXT NOT NULL,
+        fail_code         TEXT NOT NULL CHECK (fail_code IN ('NONE','VIS_GLARE_FAIL','JIG_GRASP_FAIL','CAL_MARKER_MISS','DOCK_TOL_EXCEED','COM_TIMEOUT')),
+        action_category   TEXT NOT NULL DEFAULT 'OTHER',
+        root_cause        TEXT NOT NULL DEFAULT '',
+        operator_note     TEXT NOT NULL DEFAULT '',
+        sop_update_needed BOOLEAN NOT NULL DEFAULT FALSE,
+        sop_draft         TEXT NOT NULL DEFAULT '',
+        recovery_ms       INT NOT NULL DEFAULT 0,
+        created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_resolutions_fail_time ON incident_resolutions (fail_code, created_at DESC);",
 )

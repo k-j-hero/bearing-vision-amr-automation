@@ -477,6 +477,34 @@
   2. **이중 적재 방지 인터록**: [slot_mutex.py](../../bearing_ws/src/bearing_logistics/bearing_logistics_py/slot_mutex.py)의 `claim_full_slot_for_handover()`가 어느 슬롯이든 `IN_TRANSIT_SLOT_STATES`(`HANDOVER_LOCKED`/`ON_AMR`/`RETURNING_LOCKED`)이면 `None`을 반환해, 작업자 정리 전까지 다른 `FULL_WAIT` 슬롯이 TB3에 중복 상차되지 않게 차단한다. (SO-101의 빈 슬롯 적재는 정상 진행 후 `WAIT_AVAILABLE_SLOT` 대기)
   3. **상황별 2-트랙 복구**: 공중 정지(`HANDOVER_LOCKED`/`RETURNING_LOCKED`)는 안전상 `RESET_SLOT`만 허용하고, 주행 중 정지(`ON_AMR`)는 현장 여건에 따라 `RESET_SLOT`(사람이 직접 치운 경우) 또는 `RESUME_RETURN`(TB3가 멀쩡해 복귀 도킹 후 `RETURN_TO_SLOT`까지 마저 완료하는 경우)을 MES UI 복구 배너·슬롯 카드에서 선택하도록 구현했다.
 
+## DEC-048 · Dobot Magician 엔드이펙터 진공 흡착컵(`suction`) 기본 전환
+
+- **일자와 범위** · 2026-12-18, 강주호, `bearing_logistics/` (`dobot_adapter.py`, `dobot_handover_node.py`, `dobot_magician_gazebo.urdf.xacro`, `dobot_controllers.yaml`).
+- **배경** · 초기 `DEC-005`/`docs/08` 문서는 Dobot 공압 그리퍼+T-핸들 파지를 가정했으나, 실제 트레이 이송 운용 방식을 진공 흡착컵(`suction`)으로 확정했다.
+- **고려한 대안** · (A) 기존 `grip()` 하드코딩 유지, (B) `end_effector` 파라미터(`suction` 기본 / `gripper` 선택 가능)로 실물 `.suck(..., wait=False)` 및 Gazebo 4축+흡착컵 URDF로 전환.
+- **선택 근거** · (B)를 채택해 실물 흡착컵 제어(`pydobotplus.suck(..., wait=False)`)와 Gazebo 4축(`dobot_joint_1..4`) 흡착컵 시각 모델을 기본으로 맞추면서도, 필요 시 `end_effector:=gripper`로 즉시 되돌릴 수 있는 호환성을 보존했다.
+
+## DEC-049 · 실물 Z 좌표계 통일(`world_abs_mm`), `pydobotplus` 정합 및 도킹 미검출 즉시 중단 안전 가드
+
+- **일자와 범위** · 2026-12-19, 강주호, `bearing_logistics/` (`dobot_adapter.py`, `dobot_teach.yaml`, `dobot_teach_cli.py`, `precision_dock_core.py`, `aruco_pose_core.py`, `aruco_dock_detector_node.py`, `tb3_cam_calibrate.py`).
+- **배경** · 월요일 실물 투입 전 코드 감사에서 (1) `PyDobotPlusTransport.enqueue_ptp()`가 작업대 바닥 기준 Z(`210~270mm`)를 Dobot 로컬 원점 API에 그대로 보내 물리 상한을 초과하는 문제와 `home()`/`suck()`/`_set_queued_cmd_stop_exec()` 시그니처 불일치, (2) `PrecisionDockController`가 `APPROACH` 중 마커 미검출 시 `0.04 m/s` 블라인드 전진하는 충돌 위험, (3) `target_dx_m` 불일치(`0.30` vs `0.16`) 및 카메라 `calibration_yaml` 부재가 확인됐다.
+- **고려한 대안** · (A) 실물만 Dobot 로컬 Z로 따로 관리하는 안 vs (B) 시뮬·IK·추후 학습 좌표계와 일치하도록 티칭 저장소([dobot_teach.yaml](../../bearing_ws/src/bearing_logistics/config/dobot_teach.yaml), `bearing_interfaces` 동결 유지)와 컨트롤러는 `world_abs_mm`로 통일하고 실물 전송층(`PyDobotPlusTransport.to_local_z_mm()`)에서만 `table_height_abs_mm=180mm`를 감산·범위 검사하는 안.
+- **선택 근거** · 향후 학습/Sim-to-Real 확장성과 작업대 안전을 모두 확보하기 위해 (B)를 채택했다. 도킹 `APPROACH`는 마커 미검출 시 정지 후 `blind_abort_s` 초과 시 즉시 `DOCK_TOL_EXCEED`로 중단하도록 강화했고, 전면 카메라 토픽 리맵·`calibration_yaml` fallback 및 5-노드 배포 번들([config/network/](../../bearing_ws/src/bearing_logistics/config/network))을 분리 추가했다.
+
+## DEC-050 · SSAFY GMS Gemini v1beta 멀티프로바이더 라우팅 및 선제 병목·드리프트 진단(`health-brief`) 채택
+
+- **일자와 범위** · 2026-12-19, 강주호, `mes_app/` (`agent.py`, `analytics.py`, `main.py`, `config.py`, `App.vue`, `docs/07`).
+- **배경** · SSAFY GMS 실측 벤치마크에서 OpenAI 계열(`gpt-4o-mini`/`gpt-4.1-mini`)은 Track B 평균 응답시간이 `~5420ms`로 `5000ms` SLA를 초과했고 `gpt-5-nano`/`gpt-5-mini`는 `chat.completions` 호출이 실패(`0/6`, `0/4`)했다. 반면 Gemini(`gemini-2.5-flash-lite` · `gemini-2.5-flash`)는 GMS에서 OpenAI Bearer와 다른 `x-goog-api-key` + `v1beta :generateContent` 엔드포인트를 요구했다.
+- **고려한 대안** · (A) OpenAI 단일 클라이언트만 유지하고 `gpt-4o-mini` 단독 운용, (B) `agent.py` 내부에 `httpx` 기반 Gemini `v1beta` Tool-Calling 경로를 분리 구현하고 실측 최적 2모델(`gemini-2.5-flash-lite` + `gemini-2.5-flash`)을 채택.
+- **선택 근거** · (B)를 채택해 외부 의존성 추가 없이 Track A `1478.3ms`(1 Credit, `6/6`) · Track B `2098.5ms`(`4/4`, 2.6배 고속)로 `5000ms` SLA를 안정 충족했다. 추가로 사후 진단 외에 `POST /api/agent/health-brief`로 2-Slot 대기 비율·도킹 드리프트 추세·재발 장애를 선제 브리핑하고, UI에 `GMS Live`/`Fallback`·Tool·DB 근거 뷰어를 노출했다.
+
+## DEC-051 · 상용 AI 코파일럿 4대 기능(Attention Score·Time Capsule·Living KB·Loss Pareto), Single-Shot/ReAct 파이프라인 이원화 및 Track B 모델 재선정(`gemini-3.1-flash-lite`)
+
+- **일자와 범위** · 2026-12-19, 강주호, `bearing_logistics/cycle_fsm.py`, `mes_app/` (`schema.py`, `models.py`, `telemetry.py`, `analytics.py`, `agent.py`, `main.py`, `config.py`, `App.vue`, `benchmark_llm.py`, `docs/07`).
+- **배경** · 현장형 MES AI 코파일럿 고도화를 위해 (1) Siemens Senseye(`Attention Score` 우선순위화)·InOrbit(`Time Capsule` T-30s 링버퍼 인과)·Tulip(`Living KB` 조치/SOP 개정 누적)·MS Factory Agent(`Loss Pareto` 병목 분해) 4대 패턴을 통합하고, (2) 기존 전 엔드포인트 ReAct Tool-Calling 방식의 불필요한 왕복 지연을 제거한 뒤 퀄리티·SLA·GMS 크레딧 가성비 관점에서 Track A/B 모델을 재선정할 필요가 있었다.
+- **고려한 대안** · (A) 기존 ReAct 단독 + `gemini-2.5-flash` (`30 C`) 유지, (B) `diagnose`/`health-brief`/`report`는 서버 사전 조립 **Single-Shot Grounded JSON/MD**(0 Tool-Calling RTT)로, `query`만 **ReAct 5-Tool**로 이원화하고 시니어 5축 루브릭(`무환각 30% + 스키마 20% + SLA 20% + 크레딧 20% + 도구/타임라인 10%`, Hard Gate `max_ms <= 5000ms`)으로 재평가하는 안.
+- **선택 근거** · (B)를 채택했다. `benchmark_llm.py` 라이브 실측에서 Track A는 **`gemini-2.5-flash-lite`**(`1 C`, `1620.8ms`, `100%`, **95.9점**)가 1위를 유지했고, Track B는 **`gemini-3.1-flash-lite`**(`4 C`, `5/5 live`, 무환각 `100%`, `max 2965ms < 5000ms`, **96.6점**)가 `gpt-4o-mini`/`gpt-4.1-mini`(8.9s~15.6s로 `5s` SLA Fail)를 제치고 기존 `gemini-2.5-flash`(`30 C`, 81.0점) 대비 **호출 비용 86.7%(7.5배) 절감 + 100% SLA 충족**을 달성했다. `incident_resolutions` 적재와 `cycle_fsm` `resolved_fail_code` 메타는 읽기/쓰기 IT DB에만 추가되어 OT 제어 경계 및 `runs.csv` 15개 동결 컬럼은 변경되지 않는다.
+
 ## DEC-052 · 장비 인수 전 파트 A의 구동 허가와 실측값 분리
 
 - **일자·담당** · 2026-12-18 · 임나경 · 파트 A
@@ -556,3 +584,21 @@
 - **고려한 대안** · 대기 상태와 완료 건수만 비교하거나 A가 빈 슬롯을 추정하면 중복 상차와 누락된 안착 기록을 놓칠 수 있다.
 - **결정** · 주문·슬롯·통로·복구 명령은 B가 관리한다. A는 기동 시 슬롯별 수량과 중단 내역을 확인하고 두봇 인수 중단 시 수동 정리를 기다린다. 단일 `ON_AMR`은 B의 복귀 절차를 위해 허용한다. 자동 시험의 주문 전환에는 두 슬롯의 빈 트레이 반환과 일치하는 중앙 기록이 필요하다.
 - **검증 범위** · [연동 시험](../../bearing_ws/src/bearing_workcell/tools/team_test_operator.py)에서 제어기와 실제 Modbus 대상, 시뮬레이션 우회 설정을 확인한다. [자동 주문 감사](../../bearing_ws/src/bearing_workcell/tools/audit_auto_orders.py)는 전체가 구형인 기록도 지원하되 신형 완료 필드가 일부만 빠진 회차는 거부한다. 초기 비상정지 해제 신호가 없으면 실물 구동을 보류한다.
+
+## DEC-063 · 통합 Gazebo 물류 정합 기준: Waffle Pi 상판 오프셋·50mm ArUco 광축·흡착 입술 보정 및 하이브리드 PnP
+
+- **일자·담당** · 2026-12-20 · 강주호 · 파트 B
+- **배경** · 단일 Gazebo Classic 11 통합 시연에서 두봇 석션 핸드오버 시 `cup_err=109.1~109.6mm` 오차로 허공 스냅이 발생하고, `target_dx=0.10m` 근접 도킹에서 `80×80mm` ArUco ID=10 상단이 카메라 FOV(`y=0`)에 잘려 `RETURN_DOCK_ERROR`가 발생했다.
+- **고려한 대안** · ① 시뮬레이션 흡착 허용 반경(`120~180mm`)을 유지하는 안은 실제 기하 오류를 은폐한다. ② `SOLVEPNP_ITERATIVE` 단일 전환은 근접 플립을 없애지만 원거리 경사(`0.5m, 6°`)에서 yaw 오차가 `1.33°`로 증가해 기존 단위 테스트가 실패했다.
+- **선택 근거** ·
+  1. `turtlebot3_waffle_pi/model.sdf` 실측 기준 **카메라(`+76mm`) ↔ 상판 중심(`-64mm`) = `140mm` 편차**를 반영해 `aruco_dock_marker`를 테이블 모서리(`x=-0.020m`)에 밀착, `target_dx_m=0.10m`, `waffle_tray_deck` 중심 `x_local=-0.064m`, 두봇 `tb3_dock_mm=[-110, 245, 232]mm`로 정렬했다.
+  2. `suction_cup.dae` COLLADA 변환행렬 검증으로 실제 고무컵 입술이 IK 가정(`-55mm`)보다 **`14.1mm` 더 아래(`-69.1mm`)**임을 확인해 `slots_mm Z=212`, `tb3_dock_mm Z=232` 및 시뮬 흡착 반경을 **`28mm` Attach / `32mm` Release**로 엄격화했다.
+  3. 마커를 Waffle Pi 카메라 광축 높이(`Z=0.093m`)의 **`50×50mm` ID=10**으로 조정해 상단 클리핑을 제거하고, `aruco_pose_core.py`는 **하이브리드 PnP(`tz < 0.25m` → `SOLVEPNP_ITERATIVE`, 그 외 `SOLVEPNP_IPPE_SQUARE`)**를 적용해 근접 플립과 원거리 오차를 동시에 제거했다.
+- **적용 범위** · 파트 B(`bearing_logistics/`) 전용. 동결된 `bearing_interfaces`, `bearing_description`, `bearing_workcell`은 수정하지 않는다.
+
+## DEC-064 · Jetson Orin Nano GPU USB-C HIL 중계 브리지(로컬 Gazebo 격리)
+
+- **일자·담당** · 2026-12-20 · 강주호 · 파트 B
+- **배경** · `sim-mark-v1.pt` 가중치와 CUDA 환경은 실물 Jetson Orin Nano(`192.168.55.1`)에만 존재하며, 로컬 Gazebo 전체 셀(`ROS_LOCALHOST_ONLY=1`)과 USB-C CycloneDDS(`ROS_LOCALHOST_ONLY=0`)를 혼용하면 도메인 간 트래픽·디스커버리 충돌이 발생한다.
+- **결정** · `bearing_logistics/scripts/jetson_hil_bridge.py`에 이중 워커(`local` ↔ TCP `:5035` ↔ `usb` 노드명 `part_a_usb_camera`, `ParticipantIndex=20`)를 구현해 상단 D435i JPEG(640×360)와 `/cell/inspect` RPC만 USB-C로 중계한다. `sim_full_cell_node.py`의 `use_jetson_inspect:=true` 플래그로 활성화하며, 오프라인 시 `false` 기본값으로 동작한다.
+- **범위** · `sim/dev_test` 전용이며 Jetson 원본 코드·가중치는 수정하지 않는다.

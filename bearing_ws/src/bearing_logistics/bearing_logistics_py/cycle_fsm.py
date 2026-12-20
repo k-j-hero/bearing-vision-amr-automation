@@ -593,12 +593,27 @@ class CycleOrchestrator:
                 "TRAY_FULL_EVENT",
                 "TRAY_FULL",
                 step_ms=place_res.step_ms,
-                meta={"slot": target_slot, "count": new_count},
+                meta={
+                    "slot": target_slot,
+                    "count": new_count,
+                    "target_slot": effective_slot,
+                    "pocket_idx": effective_pocket,
+                    "place_err_mm": place_res.place_err_mm,
+                },
             )
             self._set_state("IDLE", "CYCLE_COMPLETE_SWITCH_SLOT")
             return f"TRAY_FULL:{target_slot}"
 
-        self._set_state("IDLE", "CYCLE_COMPLETE", step_ms=place_res.step_ms)
+        self._set_state(
+            "IDLE",
+            "CYCLE_COMPLETE",
+            step_ms=place_res.step_ms,
+            meta={
+                "target_slot": effective_slot,
+                "pocket_idx": effective_pocket,
+                "place_err_mm": place_res.place_err_mm,
+            },
+        )
         return "CYCLE_OK" if is_target_ok else "CYCLE_NG"
         # 성공적으로 놓았으면 품번별 카운터와 _ok_total/_ng_total을 올리고, 양품(is_target_ok)인 경우 슬롯 적재 완료(complete_pocket_load)를 호출
         # 사이클 전체 소요 시간(total_ms)을 로그에 남기고, 트레이가 가득 찼으면(became_full) "TRAY_FULL_EVENT" → "IDLE"을 거쳐 "TRAY_FULL:슬롯명"을, 아니면 "IDLE"로 복귀하며 "CYCLE_OK" 또는 "CYCLE_NG"를 반환
@@ -673,7 +688,12 @@ class CycleOrchestrator:
 
     def _complete_recovery(self, note: str = "") -> int:
         with self._state_lock:
-            self._set_state("RECOVERING", "RECOVERY_START", meta={"note": note})
+            resolved_fail_code = self.last_fail_code
+            self._set_state(
+                "RECOVERING",
+                "RECOVERY_START",
+                meta={"note": note, "resolved_fail_code": resolved_fail_code},
+            )
             recovery_ms = 0
             if self._error_started_at is not None:
                 recovery_ms = self._elapsed_ms(self._error_started_at)
@@ -683,7 +703,11 @@ class CycleOrchestrator:
                 "IDLE",
                 "RECOVERY_DONE",
                 step_ms=recovery_ms,
-                meta={"recovery_ms": recovery_ms, "note": note},
+                meta={
+                    "recovery_ms": recovery_ms,
+                    "note": note,
+                    "resolved_fail_code": resolved_fail_code,
+                },
             )
             return recovery_ms
     # _complete_recovery: "RECOVERING"을 거쳐 에러가 난 뒤부터 지금까지 걸린 복구 시간(recovery_ms)을 계산하고, last_fail_code를 "NONE"으로 되돌린 뒤 "IDLE"로 복귀

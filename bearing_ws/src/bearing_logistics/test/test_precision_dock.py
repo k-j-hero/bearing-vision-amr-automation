@@ -150,3 +150,25 @@ def test_precision_dock_tol_exceed() -> None:
     assert res.success is False
     assert res.fail_code == "DOCK_TOL_EXCEED"
     assert res.retries_used == 2
+
+
+def test_precision_dock_stops_immediately_when_marker_missing() -> None:
+    clock = StepClock()
+    ctrl = PrecisionDockController(
+        approach_vel_mps=0.08,
+        max_retries=2,
+        pos_tol_mm=10.0,
+        yaw_tol_deg=3.0,
+        settle_ms=100,
+        tick_s=0.05,
+        blind_abort_s=0.25,
+        monotonic_fn=clock,
+        sleep_fn=clock.sleep,
+    )
+    provider = ScriptedDockProvider([None])
+    res = ctrl.execute(provider)
+    assert res.success is False
+    assert res.fail_code == "DOCK_TOL_EXCEED"
+    # Never sends positive forward motion when marker is invisible
+    assert all(lin <= 0.0 for lin, _ang in provider.cmd_history)
+    assert provider.stops >= 1

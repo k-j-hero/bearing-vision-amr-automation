@@ -26,7 +26,9 @@ from .models import (
     AgentReportRequest,
     DiagnoseRequest,
     EventIngestRow,
+    HealthBriefRequest,
     OperatorCommandRequest,
+    ResolutionCreateRequest,
     RunIngestRow,
     WorkOrderCreate,
     WorkOrderStatusPatch,
@@ -284,21 +286,67 @@ def create_app(
 
     @app.post("/api/operator-cmd")
     async def relay_operator_command(body: OperatorCommandRequest) -> Dict[str, Any]:
+        snap = hub.current_status().get("snapshot") or {}
+        cmd_upper = body.command.upper().strip()
+        resolved_fc = body.fail_code or str(snap.get("last_fail_code") or "NONE")
+        if resolved_fc == "NONE" and cmd_upper in ("RESET_SLOT", "RESUME_RETURN"):
+            resolved_fc = "COM_TIMEOUT"
         try:
             headers = {"X-OT-Token": cfg.ot_bridge_token} if cfg.ot_bridge_token else {}
             resp = await bridge_http.post(
                 f"{cfg.rpi_bridge_url.rstrip('/')}/bridge/command",
-                json=body.model_dump(),
+                json={
+                    "command": body.command,
+                    "target_fsm": body.target_fsm,
+                    "operator_note": body.operator_note,
+                },
                 headers=headers,
                 timeout=3.0,
             )
             if resp.status_code >= 400:
                 raise HTTPException(status_code=resp.status_code, detail=resp.text)
-            return resp.json()
+            res_json = resp.json()
         except HTTPException:
             raise
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"OT bridge unreachable: {exc}")
+
+        if (
+            res_json.get("accepted")
+            and cmd_upper in ("CONFIRM_RECOVERY", "RESET_SLOT", "RESUME_RETURN")
+            and (
+                body.action_category
+                or body.root_cause
+                or (body.operator_note and body.operator_note not in ("inline recover", "MES UI recover"))
+            )
+        ):
+            try:
+                async with database.session() as sess:
+                    await sess.execute(
+                        text(
+                            """
+                            INSERT INTO incident_resolutions (
+                                run_id, fail_code, action_category, root_cause,
+                                operator_note, sop_update_needed, sop_draft, recovery_ms
+                            ) VALUES (
+                                :run_id, :fail_code, :action_category, :root_cause,
+                                :operator_note, :sop_update_needed, :sop_draft, 0
+                            )
+                            """
+                        ),
+                        {
+                            "run_id": str(snap.get("run_id") or "manual_ops"),
+                            "fail_code": resolved_fc if resolved_fc in ("NONE", "VIS_GLARE_FAIL", "JIG_GRASP_FAIL", "CAL_MARKER_MISS", "DOCK_TOL_EXCEED", "COM_TIMEOUT") else "COM_TIMEOUT",
+                            "action_category": body.action_category or "OTHER",
+                            "root_cause": body.root_cause,
+                            "operator_note": body.operator_note,
+                            "sop_update_needed": bool(body.sop_update_needed),
+                            "sop_draft": body.sop_draft,
+                        },
+                    )
+            except Exception:
+                pass
+        return res_json
 
     # ------------------------------------------------------------------
     # API-06 & API-07: Idempotent Store-and-Forward Ingest (with DLQ rejected[])
@@ -560,13 +608,87 @@ def create_app(
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"Database unavailable: {exc}")
 
+    @app.post("/api/resolutions", status_code=201)
+    async def create_resolution(body: ResolutionCreateRequest) -> Dict[str, Any]:
+        try:
+            async with database.session() as sess:
+                row = (
+                    await sess.execute(
+                        text(
+                            """
+                            INSERT INTO incident_resolutions (
+                                run_id, fail_code, action_category, root_cause,
+                                operator_note, sop_update_needed, sop_draft, recovery_ms
+                            ) VALUES (
+                                :run_id, :fail_code, :action_category, :root_cause,
+                                :operator_note, :sop_update_needed, :sop_draft, :recovery_ms
+                            )
+                            RETURNING id, run_id, fail_code, action_category, root_cause,
+                                      operator_note, sop_update_needed, sop_draft, recovery_ms, created_at
+                            """
+                        ),
+                        body.model_dump(),
+                    )
+                ).mappings().one()
+                item = dict(row)
+                item["created_at"] = item["created_at"].isoformat(timespec="milliseconds")
+                return item
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"Database unavailable: {exc}")
+
+    @app.get("/api/resolutions")
+    async def list_resolutions(
+        fail_code: Optional[str] = None,
+        sop_only: bool = False,
+        limit: int = Query(default=30, ge=1, le=200),
+    ) -> Dict[str, Any]:
+        clauses = []
+        params: Dict[str, Any] = {"limit": limit}
+        if fail_code:
+            clauses.append("fail_code = :fail_code")
+            params["fail_code"] = fail_code
+        if sop_only:
+            clauses.append("sop_update_needed = TRUE")
+        where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+        try:
+            async with database.read_only_session() as sess:
+                rows = (
+                    await sess.execute(
+                        text(
+                            f"""
+                            SELECT id, run_id, fail_code, action_category, root_cause,
+                                   operator_note, sop_update_needed, sop_draft, recovery_ms, created_at
+                            FROM incident_resolutions
+                            {where_sql}
+                            ORDER BY created_at DESC, id DESC
+                            LIMIT :limit
+                            """
+                        ),
+                        params,
+                    )
+                ).mappings().all()
+                items = []
+                for r in rows:
+                    d = dict(r)
+                    d["created_at"] = d["created_at"].isoformat(timespec="milliseconds")
+                    items.append(d)
+                return {"items": items}
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"Database unavailable: {exc}")
+
     # ------------------------------------------------------------------
-    # API-13 ~ API-15: Read-Only AI Agent Endpoints
+    # API-13 ~ API-15 + Health Brief: Read-Only AI Agent Endpoints
     # ------------------------------------------------------------------
     @app.post("/api/agent/diagnose")
     async def post_agent_diagnose(body: DiagnoseRequest) -> Dict[str, Any]:
         try:
-            return await agent.diagnose(body.run_id, body.fail_code, body.window_events)
+            return await agent.diagnose(
+                body.run_id,
+                body.fail_code,
+                body.window_events,
+                live_snapshot=hub.current_status().get("snapshot"),
+                ring_snapshots=hub.recent_snapshots(15),
+            )
         except RateLimitExceeded as exc:
             raise HTTPException(status_code=429, detail=str(exc))
 
@@ -585,6 +707,17 @@ def create_app(
                 baseline_jig_ver=body.baseline_jig_ver,
                 target_exp_tag=body.target_exp_tag,
                 target_jig_ver=body.target_jig_ver,
+            )
+        except RateLimitExceeded as exc:
+            raise HTTPException(status_code=429, detail=str(exc))
+
+    @app.post("/api/agent/health-brief")
+    async def post_agent_health_brief(body: HealthBriefRequest) -> Dict[str, Any]:
+        try:
+            return await agent.health_brief(
+                exp_tag=body.exp_tag,
+                recent_batches=body.recent_batches,
+                live_snapshot=hub.current_status().get("snapshot"),
             )
         except RateLimitExceeded as exc:
             raise HTTPException(status_code=429, detail=str(exc))

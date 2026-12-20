@@ -76,10 +76,12 @@ def main(args=None) -> None:
     except KeyboardInterrupt:
         pass
     finally:
-        # Always publish zero velocity on shutdown
-        node._cmd_pub.publish(Twist())
+        # Always publish zero velocity on shutdown when context is still valid
+        if rclpy.ok():
+            node._cmd_pub.publish(Twist())
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == "__main__":

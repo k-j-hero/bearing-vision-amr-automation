@@ -7,51 +7,59 @@
 
 ## 1. 관제·진단 AI 에이전트 모델 선정 방법론 (SSAFY GMS 프록시 기준)
 
-### 1.1 핵심 원칙 — Read-Only Tool-Calling & 용도별 최적 모델 분리 전략
-우리 **관제·진단 AI 에이전트**는 단순 텍스트 요약이 아니라 허용된 읽기 전용 도구 4종(`get_recent_events`, `query_metrics_compare`, `get_recovery_sop`, `query_runs_summary`)을 자율 조합 호출하며, 호출 빈도와 요구 품질이 다른 **두 가지 워크로드**로 나뉜다. 모든 요청에 단일 고비용 모델을 쓰지 않고, 실제 `events.jsonl`·`runs.csv` 샘플 케이스로 후보 모델을 정량 비교해 용도별 최적 2개 모델(`.env` `LLM_MODEL_TRACK_A` / `LLM_MODEL_TRACK_B`)을 선정한다.
+### 1.1 핵심 원칙 — 하이브리드 파이프라인(Single-Shot JSON + ReAct) & 용도별 모델 분리
+우리 **관제·진단 AI 에이전트**는 단순 자유 응답이 아니라 DB·OT 인메모리 원천 데이터(`Time Capsule` 링 버퍼 + `incident_resolutions` Living KB + 4구역 `Attention Score` + `Loss Pareto`)만을 근거로 동작하며, **워크로드 특성에 맞춰 파이프라인과 모델을 이원화**한다.
 
-* **제어 비개입 & 폴백 가드레일**: 어떤 모델이든 읽기 전용 도구만 허용되며 응답 타임아웃(`5000ms`) 또는 API 오류 발생 시 즉시 **Rule-based 템플릿 요약**으로 폴백해, 현장 OT(별도 RPi·Jetson·컨베이어·TB3)에는 `0%` 영향을 준다.
+1. **파이프라인 최적화 (Single-Shot Grounded JSON vs ReAct Tool-Calling)**:
+   * **Single-Shot Grounded JSON (`diagnose`, `health-brief`, `report`)**: 요청 시점에 서버가 DB/링버퍼 근거를 이미 정확히 조립할 수 있으므로 LLM Tool-Calling 왕복(2~3 RTT)을 제거하고 단일 JSON 스키마 호출(`responseMimeType: application/json` / `json_object`)로 지연을 `~1.5~2.9s`로 단축한다.
+   * **ReAct Tool-Calling (`query`)**: 사용자 자연어 질의는 의도가 가변적이므로 읽기 전용 도구 5종(`get_recent_events`, `query_metrics_compare`, `get_recovery_sop`, `query_runs_summary`, `get_cell_health_brief`) 자율 조합 루프를 유지한다.
+2. **제어 비개입 & 폴백 가드레일**: 모든 경로는 읽기 전용(`0%` OT 제어)이며, 응답 타임아웃(`5000ms`) 또는 API 오류 시 즉시 **Rule-based 요약**으로 폴백한다.
 
-| 워크로드 | 호출 특성 | 최우선 선정 기준 |
+| 워크로드 | 호출 파이프라인 | 최우선 선정 기준 |
 | :--- | :--- | :--- |
-| **트랙 A: 이상 원인 3줄 진단 & 복구 가이드**<br>(`POST /api/agent/diagnose`) | `fail_code` 발생 시 즉시 호출 (실시간성 중요, Tool 호출 1~2회) | **빠른 응답 속도(`latency`) · Tool 호출 정확도 · 3줄 형식 준수 · 낮은 크레딧** |
-| **트랙 B: MES 자연어 로그 조회 & 배치 실험 리포트**<br>(`POST /api/agent/query`, `/report`) | 배치 종료 후 또는 관리자 질의 시 간헐 호출 (정확한 수치 인용 중요) | **수치 환각(Hallucination) `0%` · 다중 Tool 조합 및 전후 비교 해석 정밀도** |
+| **트랙 A: `diagnose`** (`POST /api/agent/diagnose`) | Single-Shot Grounded JSON (`Time Capsule` + `Living KB` + SOP) | **초저지연(`<2000ms`) · JSON 스키마 100% · 원인 무환각 · 최저 크레딧** |
+| **트랙 B: `health-brief` · `report` · `query`** | `health-brief`/`report`: Single-Shot JSON·MD / `query`: ReAct 5-Tool | **수치 무환각 100% · 전 케이스 `5000ms` SLA 준수 · 장기 운영 크레딧 가성비** |
 
 ---
 
-### 1.2 후보 모델 및 평가 설계 (SSAFY GMS 프록시)
+### 1.2 시니어 AI 에이전트 엔지니어 5축 평가 기준 (Senior Rubric & Hard Gates)
 
-* **후보 모델군 (SSAFY GMS 제공 기준 — 트랙별 집중 3종, 최종 2개 모델 분리 채택)**:
-  * **트랙 A (경량/고속군 → `LLM_MODEL_TRACK_A`)**: `gpt-4.1-nano`, `gpt-4o-mini`, `gemini-2.5-flash-lite`
-  * **트랙 B (정밀/분석군 → `LLM_MODEL_TRACK_B`)**: `gpt-4o-mini`, `gpt-4.1-mini`, `gemini-2.5-flash` *(GMS 프로바이더별 Base URL `GMS_BASE_URL` / `GMS_GEMINI_BASE_URL` 가용성 사전 확인 후 확정)*
-* **평가 데이터셋 (자동 벤치마크 스크립트 — Gate 2 `baseline_sim` 직후 구축)**:
-  * **트랙 A 테스트 케이스 (`6건` — `fail_code`별 1건 + 복합 장애 1건)**: 각 장애 직전 `events.jsonl` `15줄` 타임라인 입력 (`window_events=15`)
-  * **트랙 B 테스트 케이스 (`4건`)**: `exp_tag`별 평균 지표 비교, 최대 도킹 오차 run 추적, `Baseline` vs `imp1` 개선율(%) 계산 및 배치 요약 생성
-* **정량 평가 지표**:
-  1. **정확도 / 수치 일치율 (%)**: 실제 `runs.csv`/`events.jsonl` 원본 수치와 `fail_code` 근본 원인을 환각 없이 정확히 지목한 비율
-  2. **형식 준수율 (%)**: 트랙 A의 경우 3줄 이내(원인/근거/작업자 조치) JSON/텍스트 스키마 준수 여부
-  3. **평균 응답 시간 (`ms`)**: `timeouts_ms.llm_agent (5000ms)` 이내 안정 응답 여부
-  4. **크레딧 비용 (`Credit / 100 calls`)**: SSAFY GMS 크레딧 효율
+SSAFY GMS 총 할당 크레딧(`30,000 Credit`) 한도와 운영 타임아웃(`AGENT_TIMEOUT_MS=5000ms`)을 동시 만족하기 위해 가중 점수(`100점`) + **통과 필수 조건(Hard Gate)**을 수립했다 (`mes_app/backend/scripts/benchmark_llm.py`).
 
-### 1.3 모델 비교 평가 결과표 (Gate 3 실측 후 기입)
+* **가중치 (100점 만점)**:
+  1. **수치 무환각 / 원인 정확도 (`30%`)**: 원본 DB/OT 수치(`dock_pos_err_mm`, `attention_scores`, `fail_code` 등)를 창작 없이 정확히 인용한 비율
+  2. **엄격한 JSON/형식 준수 (`20%`)**: `summary_lines`/`brief_lines`/`top_priority_zone` 등 UI 바인딩 스키마 100% 준수율
+  3. **SLA 대비 응답 속도 (`20%`)**: Track A `<2000ms`, Track B Single-Shot `<3500ms` / ReAct `<5000ms`
+  4. **크레딧 가성비 (`20%`)**: GMS 공시 1회당 과금 크레딧(`1 C` = 100점 ~ `30 C` = 10점, `100회 기준 소비량` 산출)
+  5. **맥락/도구 활용도 (`10%`)**: `Time Capsule` 인과 bullet 생성률(A) · ReAct Tool 호출 적정성(B)
+* **Hard Gate (미충족 시 1순위 탈락)**: `live_ok = 100%` AND `schema_pct >= 95%` AND **운영 타임아웃 상한(`max_ms <= 5000ms`) 전 케이스 준수**
 
-#### 트랙 A — 이상 원인 3줄 진단 (`POST /api/agent/diagnose`)
-| 후보 모델 | 원인·Tool 정확도 (%) | 3줄 형식 준수 (%) | 평균 응답시간 (ms) | 크레딧 (C) | 비고 / 채택 여부 |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| `gpt-4.1-nano` | *TBD* | *TBD* | *TBD* | *TBD* | |
-| `gpt-4o-mini` | *TBD* | *TBD* | *TBD* | *TBD* | |
-| `gemini-2.5-flash-lite` | *TBD* | *TBD* | *TBD* | *TBD* | |
+### 1.3 모델 비교 평가 결과표 (2026-12-19 SSAFY GMS v2 시니어 루브릭 실측)
 
-#### 트랙 B — 자연어 로그 조회 & 배치 리포트 (`POST /api/agent/query`, `/report`)
-| 후보 모델 | 수치 무환각률 (%) | 인사이트/요약 품질 (5점) | 평균 응답시간 (ms) | 크레딧 (C) | 비고 / 채택 여부 |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| `gpt-4o-mini` | *TBD* | *TBD* | *TBD* | *TBD* | |
-| `gpt-4.1-mini` | *TBD* | *TBD* | *TBD* | *TBD* | |
-| `gemini-2.5-flash` | *TBD* | *TBD* | *TBD* | *TBD* | |
+#### [참고] v1 초기 벤치마크 (ReAct 전용 구조 · Single-Shot 분리 전)
+* Single-Shot 분리 전에는 Track B Tool-Calling 왕복으로 `gpt-4o-mini`(`5435.2ms`)·`gpt-4.1-mini`(`5414.8ms`)가 `5s` SLA를 초과해 고비용 모델 `gemini-2.5-flash`(`30 C`, `2098.5ms`)만 통과했다. 이를 **Single-Shot + ReAct 하이브리드**로 개편한 뒤 저비용 신규군(`gemini-3.1-flash-lite`, `gpt-5.4-nano`)까지 포함해 재평가했다.
 
-* **최종 채택 결론 *(Gate 3 실측 완료 후 작성)***:
-  * 트랙 A 채택 모델: `TBD` (사유: ...)
-  * 트랙 B 채택 모델: `TBD` (사유: ...)
+#### 트랙 A — `diagnose` Single-Shot JSON (5모델 × 6케이스, Hard Gate: `max/avg < 5s`, `100% live`)
+| 후보 모델 | 1회 비용 (`100회`) | Live | 원인 정확도 | JSON 스키마 | 평균 응답시간 | Hard Gate | **시니어 종합점수** | 비고 / 채택 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| **`gemini-2.5-flash-lite`** | **`1 C` (`100 C`)** | **`6/6`** | **`100.0%`** | **`100.0%`** | **`1620.8ms`** | **PASS** | **`95.9`** | **속도·비용 모두 압도적 1위 → 최종 채택** |
+| `gemini-3.1-flash-lite` | `4 C` (`400 C`) | `6/6` | `100.0%` | `100.0%` | `2147.2ms` | PASS | `90.4` | 2위 (Track A 용도 대비 비용 4배) |
+| `gpt-4.1-mini` | `4 C` (`400 C`) | `6/6` | `100.0%` | `100.0%` | `3028.2ms` | PASS | `84.5` | 안정적이나 Gemini 대비 ~1.9배 지연 |
+| `gpt-5.4-nano` | `4 C` (`400 C`) | `6/6` | `100.0%` | `100.0%` | `3187.5ms` | PASS | `83.4` | 지연 `3.19s`·비용 4배 |
+| `gpt-4o-mini` | `2 C` (`200 C`) | `6/6` | `100.0%` | `100.0%` | `3565.0ms` | PASS | `82.3` | 비용 우수하나 `2.5-flash-lite` 대비 2.2배 지연 |
+
+#### 트랙 B — `health-brief` · `report` (Single-Shot) + `query` (ReAct) (5모델 × 5케이스, Hard Gate: `max_ms <= 5000ms`)
+| 후보 모델 | 1회 비용 (`100회`) | Live | 수치 일치율 | 스키마 | 5s SLA 준수 (`max_ms`) | Single/ReAct 평균 | Hard Gate | **시니어 종합점수** | 비고 / 채택 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| **`gemini-3.1-flash-lite`** | **`4 C` (`400 C`)** | **`5/5`** | **`100.0%`** | **`100.0%`** | **`100%` (`2965ms`)** | `2468 / 1873ms` | **PASS** | **`96.6`** | **1위: `2.5-flash` 대비 비용 86.7% 절감(7.5배) + 전건 3s 내 완료 → 최종 재선정** |
+| `gemini-2.5-flash` *(기존)* | `30 C` (`3000 C`) | `5/5` | `100.0%` | `100.0%` | `100%` (`3704ms`) | `2294 / 1331ms` | PASS | `81.0` | 최고속이나 `30 C` 과금(`30,000 C` 기준 1,000회 상한)으로 가성비 열위 |
+| `gpt-4o-mini` | `2 C` (`200 C`) | `5/5` | `100.0%` | `100.0%` | `80%` (`8948ms`) | `5709 / 2289ms` | **FAIL** | `91.9` | `report` 마크다운 생성 `8.95s`로 운영 `5s` 타임아웃 초과 |
+| `gemini-2.5-flash-lite` | `1 C` (`100 C`) | `4/5` | `80.0%` | `80.0%` | `80%` (`5006ms`) | `3012 / 2054ms` | **FAIL** | `82.6` | 복합 JSON/툴 1건 누락·`5s` 경계 초과 |
+| `gpt-4.1-mini` | `4 C` (`400 C`) | `4/5` | `80.0%` | `80.0%` | `60%` (`15577ms`) | `7545 / 3720ms` | **FAIL** | `76.4` | `report` 최대 `15.6s`로 타임아웃 실패 |
+
+* **최종 모델 재선정 결론 *(2026-12-19 아키텍처 + 시니어 루브릭 확정)***:
+  * **Track A (`LLM_MODEL_TRACK_A`)**: **`gemini-2.5-flash-lite`** (`1 C`, `1620.8ms`, 루브릭 **`95.9점`**) 유지
+  * **Track B (`LLM_MODEL_TRACK_B`)**: `gemini-2.5-flash` (`30 C`) → **`gemini-3.1-flash-lite`** (`4 C`, `2230.0ms`, `max 2965ms < 5s`, 루브릭 **`96.6점`**)로 재선정. 파이프라인을 Single-Shot JSON + ReAct로 분리한 덕분에 **`100%` `5000ms` SLA와 무환각을 유지하면서도 Track B API 크레딧 소모를 `3,000 C → 400 C`(100회 기준 `-86.7%`)로 절감**했다. (`gpt-5.4-nano` 4C 별도 확인 시에도 `report=12.8s`로 SLA 초과 확인.)
 
 ---
 
@@ -100,3 +108,52 @@
 ---
 
 *(※ 이후 **진행 중(기능 구현 · 트러블슈팅 · 안전 복구 · UI 개선)** 및 **마무리(전체 코드 기준 문서/로직 정리)** 사례는 작업 완료 시 이 아래에 계속 추가한다.)*
+
+### [단계: 진행 중] [2026-12-17] [담당: 파트 B] 경량 MES 풀 스택 구축, HMI UX 고도화 및 E-Stop 이중 적재 방지 인터록 (`DEC-045`~`047`)
+- **사용 에이전트**: Antigravity (파트 B)
+- **프롬프트 요약**:
+  - IT/OT 완전 분리 원칙을 지키면서 `FastAPI + Docker PG16 + Vue 3` 경량 MES 풀 스택과 `log_shipper`/`mes_bridge`를 구현하고, 실사용 UX 관점에서 대시보드를 재설계하며, E-Stop 복구 이후 `ON_AMR` 슬롯 잔류 및 이중 적재 위험을 원천 차단해 줘.
+- **결과 요약**:
+  - `mes_app/` 전체(PG16 Range 파티션 DDL, `ON CONFLICT` 멱등 적재, SSE `state_snapshot`/`alert_fail_code`/`db_updated`, Read-Only AI Tool 4종 + Rule-based 폴백)와 2-트랙 E2E 스텝퍼·2D SVG 셀 맵·Poka-Yoke 운전 잠금 UI 구현
+  - E-Stop 이후 `IN_TRANSIT_SLOT_STATES` 점유 시 신규 상차 차단 인터록과 `RESET_SLOT` / `RESUME_RETURN` 2-트랙 복구 경로 구현 (`test_mes_backend_unit.py` · `test_mes_pg_integration.py` 통과)
+- **Before → After (전후 비교)**:
+  - **Before**: Edge CSV/JSONL 로그만 로컬에 남고 실시간 관제·전후 비교 시각화 부재; E-Stop 해제 후 재시작 시 `SLOT_B`가 `ON_AMR`로 고착돼 1-슬롯 축소 및 TB3 이중 적재 충돌 위험 존재
+  - **After**: Event-driven SSE(~250ms 반영) + PG16 0유실/0중복 영속화 + `RESET_SLOT`/`RESUME_RETURN` 명시적 안전 복구 완결
+- **캡처/증빙 경로**: 커밋 `8b6bc8b`, `docs/logs/DECISION_LOG.md` (`DEC-045~047`), `docs/logs/EXPERIMENT_WORKLOG.md`
+
+### [단계: 진행 중] [2026-12-18 ~ 2026-12-19] [담당: 파트 B] Dobot 흡착컵 `.dae` Gazebo E2E 시뮬레이션 · 실물 안전 결함 보완 & Pre-Real 패키지 (`DEC-048`)
+- **사용 에이전트**: Antigravity (파트 B)
+- **프롬프트 요약**:
+  - Dobot 엔드이펙터를 진공 흡착컵(`.dae` 3D 메쉬 · FOV 회피 홈 포즈 · L자 작업대) + Waffle Pi 통합 Gazebo E2E로 확장하고, 월요일 실물 투입 전 코드 결함(Z 좌표계, `pydobotplus` API, 도킹 블라인드 전진, 카메라 `calibration_yaml`, 5-노드 DDS/`udev`/`chrony`)을 전수 보완해 줘.
+- **결과 요약**:
+  - `dobot_adapter.py`: `PyDobotPlusTransport` 로컬 Z(`table_height_abs=180mm`) 자동 변환·안전 범위 가드 및 실제 `pydobotplus 0.1.2` 시그니처(`home()`, `suck()`, `_set_queued_cmd_stop_exec()`) 수정, `dobot_teach.yaml` + `dobot_teach_cli.py`(`F-B14`) 구현
+  - `precision_dock_core.py` · `aruco_dock_detector_node.py` · `tb3_cam_calibrate.py`: 마커 미검출 시 블라인드 전진 제거(정지 후 즉시 중단), `target_dx_m=0.16` 동기화, `calibration_yaml` fallback + 체커보드 캘리브 CLI(`F-B15a`) 구현
+  - `config/network/`(`cyclonedds.xml`, `99-bearing-ot.rules`, `chrony_rpi_master.conf`), `tb3_nav2_real.launch.py`, `gazebo_logistics_cell.launch.py` Full E2E 옵션(`enable_orchestrator`) 구축
+- **Before → After (전후 비교)**:
+  - **Before**: 실물 Dobot `move_to()`에 바닥 Z(`210~270mm`) 전달·없는 메서드 호출(`AttributeError`) 위험, 마커 유실 시 벽면 블라인드 전진(`0.04 m/s`), `target_dx_m` 불일치(`0.30` vs `0.16`), 5-노드 배포 설정 부재
+  - **After**: `bearing_logistics` 단위 테스트 **45/45 통과**, Gazebo E2E(`PrecisionDock` + `Dobot` 흡착컵) 1배치 완주 검증 및 월요일 실물 즉시 브링업 패키지 완비
+- **캡처/증빙 경로**: `bearing_ws/src/bearing_logistics/`, `docs/logs/EXPERIMENT_WORKLOG.md`
+
+### [단계: 진행 중] [2026-12-19] [담당: 파트 B] SSAFY GMS 실측 벤치마크 & 현장형 Read-Only 관제 에이전트 4종 고도화 (`DEC-050`)
+- **사용 에이전트**: Antigravity (파트 B)
+- **프롬프트 요약**:
+  - SSAFY GMS 실 카탈로그·가이드 기준으로 OpenAI + Gemini 멀티프로바이더 에이전트를 구현·실측해 최적 2모델을 확정하고, 실제 생산 현장에서 설비/생산기술 엔지니어가 바로 활용할 수 있는 Read-Only 관제 서비스로 고도화해 줘.
+- **결과 요약**:
+  - Gemini `v1beta :generateContent` (`x-goog-api-key`) Tool-Calling 구현 후 `benchmark_llm.py` 실측으로 `gemini-2.5-flash-lite`(Track A, `1478.3ms`) · `gemini-2.5-flash`(Track B, `2098.5ms`) 확정
+  - 선제 병목·드리프트 진단(`POST /api/agent/health-brief` · `get_cell_health_brief`), 진단 시 실시간 `interrupted_slots`/`recurring_count` 연동, Vue UI `GMS Live`·Tool·DB 근거 뷰어·프리셋 질문 4종·리포트 `.md` 내보내기 구현 및 전 엔드포인트 라이브 검증(`fallback=False`) 완료
+- **Before → After (전후 비교)**:
+  - **Before**: OpenAI Bearer 클라이언트 단일 지원으로 Gemini 호출 불가(`fallback=True`), `gpt-4o-mini`/`4.1-mini` Track B `~5.4s`로 SLA(`5s`) 초과, UI에 호출 근거/선제 병목 분석 부재
+  - **After**: Track A/B 모두 `~1.5~2.6s` 내 `5000ms` SLA 충족(`100%` 무환각), 사후 장애 대응뿐 아니라 2-Slot 대기·도킹 드리프트 선제 브리핑까지 완비
+- **캡처/증빙 경로**: `mes_app/`, `docs/07_LLM모델선정_및_AI활용기록.md` 1.3절, `docs/logs/DECISION_LOG.md` (`DEC-050`)
+
+### [단계: 진행 중] [2026-12-19] [담당: 파트 B] 상용 MES 코파일럿 수준 현장형 4대 AI 고도화 및 시니어 5축 루브릭 기반 모델 재선정 (`DEC-051`)
+- **사용 에이전트**: Antigravity (파트 B)
+- **프롬프트 요약**:
+  - Siemens Senseye·InOrbit·Tulip·MS Factory Operations Agent 상용 레퍼런스를 참고해 4구역 Attention Score·Time Capsule·Living KB·Loss Pareto & SOP 개정 리포트 파이프라인을 구현하고, 에이전트 개발 시니어 관점의 품질/가성비 평가 기준으로 Track A/B 모델을 재선정해 줘.
+- **결과 요약**:
+  - `analytics.py`/`schema.py`/`telemetry.py`/`main.py`/`agent.py`/`cycle_fsm.py`/`App.vue`: 4구역 Attention Score(`0~100`), PG+링버퍼 결합 Time Capsule, `incident_resolutions` Living KB(복구 배너 액션 태그 연동), Loss Pareto + SOP 개정 권고 리포트, **Single-Shot Grounded JSON(`diagnose`/`health-brief`/`report`) + ReAct(`query`)** 이원화 완성
+  - `benchmark_llm.py` 시니어 5축 루브릭 실측: Track A `gemini-2.5-flash-lite` (`1 C`, `95.9점`) 유지, Track B `gemini-3.1-flash-lite` (`4 C`, `max 2965ms < 5s`, **`96.6점`**) 재선정으로 `gemini-2.5-flash` (`30 C`, `81.0점`) 대비 **비용 86.7% 절감** 달성
+- **Before → After (전후 비교)**:
+  - **Before**: 4개 엔드포인트 모두 다중 Tool-Calling 왕복 구조, 복구 조치 이력·SOP 개정 누적 DB 부재, Track B가 고비용(`30 C`) `gemini-2.5-flash`에 의존
+  - **After**: Single-Shot JSON 전환으로 구조화 응답 + 4구역 히트맵/Time Capsule/Living KB/Pareto 완비 및 Track B 크레딧 **7.5배 절감(`30 C → 4 C`)**
+- **캡처/증빙 경로**: `mes_app/`, `docs/07_LLM모델선정_및_AI활용기록.md` 1.2~1.3절, `docs/logs/DECISION_LOG.md` (`DEC-051`)

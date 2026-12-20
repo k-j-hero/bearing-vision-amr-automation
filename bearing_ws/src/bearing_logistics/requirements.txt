@@ -1,0 +1,4 @@
+# Part B (bearing_logistics) hardware & runtime dependencies (③ Master RPi / ⑤ TB3 / laptop test)
+pydobotplus>=0.1.2
+pyserial>=3.4
+pymodbus>=2.5.3

@@ -66,6 +66,7 @@ class PrecisionDockController:
         tick_s: float = 0.05,
         target_dx_m: float = 0.30,
         align_timeout_s: float = 4.0,
+        blind_abort_s: float = 0.5,
         ema_alpha: float = 0.55,
         monotonic_fn: Optional[Callable[[], float]] = None,
         sleep_fn: Optional[Callable[[float], None]] = None,
@@ -79,6 +80,7 @@ class PrecisionDockController:
         self.tick_s = max(0.01, float(tick_s))
         self.target_dx_m = float(target_dx_m)
         self.align_timeout_s = max(0.2, float(align_timeout_s))
+        self.blind_abort_s = max(0.0, float(blind_abort_s))
         self.ema_alpha = max(0.1, min(1.0, float(ema_alpha)))
         self._monotonic = monotonic_fn or time.monotonic
         self._sleep = sleep_fn or time.sleep
@@ -157,6 +159,8 @@ class PrecisionDockController:
 
         try:
             # Stage 1: APPROACH (curved centerline tracking down to dx_mm <= 100mm)
+            missed_approach = 0
+            max_blind_ticks = max(1, int(round(self.blind_abort_s / self.tick_s)))
             while True:
                 if self._cancel_event.is_set() or self._monotonic() >= deadline:
                     provider.stop()
@@ -165,6 +169,7 @@ class PrecisionDockController:
                     )
                 obs = provider.read_marker()
                 if obs is not None and obs.visible:
+                    missed_approach = 0
                     last_obs = obs
                     filt = _smooth(obs)
                     _emit("APPROACH", obs)
@@ -173,8 +178,19 @@ class PrecisionDockController:
                     lin_x, prev_ang = self._compute_stanley_cmd(filt, prev_ang)
                     provider.send_cmd_vel(lin_x, prev_ang)
                 else:
+                    # Never drive forward blindly when marker is lost; hold stationary then abort safely.
                     prev_ang = 0.0
-                    provider.send_cmd_vel(self.approach_vel_mps * 0.5, 0.0)
+                    provider.stop()
+                    missed_approach += 1
+                    if missed_approach > max_blind_ticks:
+                        return PrecisionDockOutcome(
+                            False,
+                            last_obs.pos_err_mm,
+                            last_obs.yaw_err_deg,
+                            retries_used,
+                            _elapsed_ms(),
+                            "DOCK_TOL_EXCEED",
+                        )
                 self._sleep(self.tick_s)
 
             # Stage 2: MARKER_ALIGN (closed-loop align + back-up re-align retries)

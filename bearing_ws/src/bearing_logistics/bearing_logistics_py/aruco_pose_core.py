@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass
-from typing import Optional
+from pathlib import Path
+from typing import Optional, Tuple
 
 import cv2
 import numpy as np
+import yaml
 
 
 @dataclass(frozen=True)
@@ -74,10 +77,23 @@ def estimate_marker_pose(
         dtype=np.float64,
     )
 
-    flag = getattr(cv2, "SOLVEPNP_IPPE_SQUARE", cv2.SOLVEPNP_ITERATIVE)
-    ok, rvec, tvec = cv2.solvePnP(obj_pts, img_pts, camera_matrix, dist_coeffs, flags=flag)
-    if not ok:
+    # Hybrid PnP: SOLVEPNP_IPPE_SQUARE is accurate at oblique mid-range (e.g. 0.5m, 6 deg),
+    # while SOLVEPNP_ITERATIVE avoids head-on planar ambiguity flips (±8 deg) at close docking range.
+    flag_ippe = getattr(cv2, "SOLVEPNP_IPPE_SQUARE", cv2.SOLVEPNP_ITERATIVE)
+    ok_iter, rvec_iter, tvec_iter = cv2.solvePnP(
+        obj_pts, img_pts, camera_matrix, dist_coeffs, flags=cv2.SOLVEPNP_ITERATIVE
+    )
+    ok_ippe, rvec_ippe, tvec_ippe = cv2.solvePnP(
+        obj_pts, img_pts, camera_matrix, dist_coeffs, flags=flag_ippe
+    )
+    if not ok_iter and not ok_ippe:
         return None
+    if ok_iter and float(tvec_iter[2, 0]) < 0.25:
+        rvec, tvec = rvec_iter, tvec_iter
+    elif ok_ippe:
+        rvec, tvec = rvec_ippe, tvec_ippe
+    else:
+        rvec, tvec = rvec_iter, tvec_iter
 
     tx, _ty, tz = float(tvec[0, 0]), float(tvec[1, 0]), float(tvec[2, 0])
     if tz <= 0.0:
@@ -94,3 +110,68 @@ def estimate_marker_pose(
         dyaw_deg=dyaw_deg,
         raw_distance_m=tz,
     )
+
+
+def load_camera_calibration_yaml(yaml_path: str | Path) -> Tuple[np.ndarray, np.ndarray]:
+    """Load (K, D) from standard ROS camera_calibration YAML (or flat K/D keys)."""
+    path = Path(yaml_path).expanduser().resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"Camera calibration YAML not found: {path}")
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"Invalid calibration YAML format: {path}")
+
+    if isinstance(raw.get("camera_matrix"), dict) and "data" in raw["camera_matrix"]:
+        k_data = raw["camera_matrix"]["data"]
+    elif "K" in raw:
+        k_data = raw["K"]
+    else:
+        raise ValueError(f"Missing camera_matrix.data in {path}")
+    K = np.array(k_data, dtype=np.float64).reshape(3, 3)
+    if float(K[0, 0]) <= 0.0:
+        raise ValueError(f"Invalid camera_matrix fx<=0 in {path}")
+
+    if isinstance(raw.get("distortion_coefficients"), dict) and "data" in raw["distortion_coefficients"]:
+        d_data = raw["distortion_coefficients"]["data"]
+    elif "D" in raw:
+        d_data = raw["D"]
+    else:
+        d_data = [0.0, 0.0, 0.0, 0.0, 0.0]
+    D = np.array(d_data, dtype=np.float64).reshape(-1, 1)
+    return K, D
+
+
+def save_camera_calibration_yaml(
+    yaml_path: str | Path,
+    camera_matrix: np.ndarray,
+    dist_coeffs: np.ndarray,
+    image_width: int,
+    image_height: int,
+    camera_name: str = "tb3_front_camera",
+) -> Path:
+    """Save (K, D) in standard ROS camera_calibration YAML format (LF line endings)."""
+    path = Path(yaml_path).expanduser().resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    K = np.asarray(camera_matrix, dtype=np.float64).reshape(3, 3)
+    D = np.asarray(dist_coeffs, dtype=np.float64).reshape(-1)
+    payload = {
+        "image_width": int(image_width),
+        "image_height": int(image_height),
+        "camera_name": camera_name,
+        "camera_matrix": {
+            "rows": 3,
+            "cols": 3,
+            "data": [float(v) for v in K.reshape(-1)],
+        },
+        "distortion_model": "plumb_bob",
+        "distortion_coefficients": {
+            "rows": 1,
+            "cols": int(D.size),
+            "data": [float(v) for v in D],
+        },
+    }
+    tmp = path.with_suffix(".yaml.tmp")
+    text = yaml.safe_dump(payload, sort_keys=False, default_flow_style=False)
+    tmp.write_text(text.replace("\r\n", "\n"), encoding="utf-8", newline="\n")
+    os.replace(tmp, path)
+    return path

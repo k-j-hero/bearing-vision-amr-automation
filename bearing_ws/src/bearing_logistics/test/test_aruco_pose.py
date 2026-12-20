@@ -101,3 +101,85 @@ def test_aruco_pose_returns_none_on_blank_image() -> None:
     K = np.array([[600.0, 0.0, 320.0], [0.0, 600.0, 240.0], [0.0, 0.0, 1.0]], dtype=np.float64)
     D = np.zeros((5, 1), dtype=np.float64)
     assert estimate_marker_pose(blank, K, D) is None
+
+
+def test_camera_calibration_yaml_roundtrip_and_checkerboard_cli(tmp_path) -> None:
+    import importlib.util
+    from pathlib import Path
+    from bearing_logistics_py.aruco_pose_core import (
+        load_camera_calibration_yaml,
+        save_camera_calibration_yaml,
+    )
+
+    K_true = np.array([[610.0, 0.0, 320.0], [0.0, 610.0, 240.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+    D_true = np.zeros((5, 1), dtype=np.float64)
+
+    # Render synthetic 6x4 inner-corner (7x5 squares) checkerboard views from varied poses
+    cols, rows, sq_m = 6, 4, 0.03
+    sq_px = 50
+    board_w, board_h = (cols + 1) * sq_px, (rows + 1) * sq_px
+    board = np.full((board_h, board_w), 255, dtype=np.uint8)
+    for r in range(rows + 1):
+        for c in range(cols + 1):
+            if (r + c) % 2 == 0:
+                board[r * sq_px : (r + 1) * sq_px, c * sq_px : (c + 1) * sq_px] = 0
+
+    src_quad = np.array([[0, 0], [board_w, 0], [board_w, board_h], [0, board_h]], dtype=np.float32)
+    obj_quad = np.array(
+        [
+            [-0.5 * board_w / sq_px * sq_m, -0.5 * board_h / sq_px * sq_m, 0.0],
+            [0.5 * board_w / sq_px * sq_m, -0.5 * board_h / sq_px * sq_m, 0.0],
+            [0.5 * board_w / sq_px * sq_m, 0.5 * board_h / sq_px * sq_m, 0.0],
+            [-0.5 * board_w / sq_px * sq_m, 0.5 * board_h / sq_px * sq_m, 0.0],
+        ],
+        dtype=np.float64,
+    )
+    img_dir = tmp_path / "calib_imgs"
+    img_dir.mkdir()
+    poses = [
+        ((0.0, 0.0, 0.45), (0.05, -0.05, 0.0)),
+        ((0.04, -0.02, 0.42), (-0.18, 0.12, 0.15)),
+        ((-0.04, 0.02, 0.48), (0.20, -0.15, -0.12)),
+        ((0.02, 0.03, 0.40), (-0.12, -0.18, 0.22)),
+        ((-0.03, -0.02, 0.50), (0.14, 0.16, -0.20)),
+    ]
+    for idx, (t, euler) in enumerate(poses):
+        R, _ = cv2.Rodrigues(np.array(euler, dtype=np.float64))
+        rvec, _ = cv2.Rodrigues(R)
+        tvec = np.array(t, dtype=np.float64).reshape(3, 1)
+        proj, _ = cv2.projectPoints(obj_quad, rvec, tvec, K_true, D_true)
+        H = cv2.getPerspectiveTransform(src_quad, proj.reshape(4, 2).astype(np.float32))
+        warped = cv2.warpPerspective(board, H, (640, 480), borderValue=210)
+        cv2.imwrite(str(img_dir / f"img_{idx}.png"), cv2.cvtColor(warped, cv2.COLOR_GRAY2BGR))
+
+    cli_path = Path(__file__).resolve().parents[1] / "scripts" / "tb3_cam_calibrate.py"
+    spec = importlib.util.spec_from_file_location("tb3_cam_calibrate", cli_path)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(mod)
+
+    out_yaml = tmp_path / "tb3_front_camera_calib.yaml"
+    rc = mod.run_cli(
+        [
+            "--image-dir",
+            str(img_dir),
+            "--cols",
+            str(cols),
+            "--rows",
+            str(rows),
+            "--square-size-m",
+            str(sq_m),
+            "--output-yaml",
+            str(out_yaml),
+        ]
+    )
+    assert rc == 0
+    K_loaded, D_loaded = load_camera_calibration_yaml(out_yaml)
+    assert K_loaded.shape == (3, 3)
+    assert abs(K_loaded[0, 0] - 610.0) < 25.0
+    assert D_loaded.shape[0] >= 4
+
+    yaml_p = save_camera_calibration_yaml(tmp_path / "manual.yaml", K_true, D_true, 640, 480)
+    K2, _D2 = load_camera_calibration_yaml(yaml_p)
+    assert abs(K2[0, 0] - 610.0) < 1e-6
+

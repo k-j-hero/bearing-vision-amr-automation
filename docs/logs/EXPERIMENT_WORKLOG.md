@@ -472,6 +472,73 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
   - `colcon build --packages-select bearing_logistics` 성공 및 `ros2 launch bearing_logistics logistics.launch.py --show-args` 12개 인자 확인.
   - `bearing_logistics` pytest **40 / 40 통과** (6.94s), `test_offline_report.py` **1 / 1 통과** (0.66s), `mes_app/backend/tests/` (PG16 통합 포함) **8 / 8 통과** (1.70s), `benchmark_llm.py --allow-fallback` 드라이런 exit 0 확인.
 
+## 2026-12-18 · 파트 B · Gazebo Classic 11 Dobot Magician 4축 궤적 시뮬레이션 연동
+
+- **담당 및 기준** · 강주호, `feat/b-mes-and-recovery` (파트 A/공용 패키지·URDF 수정 0건).
+- **현상(근거)** · `dobot_handover_node.py`가 `mode:=sim`에서도 메모리 내 `MockDobotTransport`만 호출해 Gazebo Classic 11 화면에서 4축 관절 움직임과 핸드오버 궤적이 시각화되지 않았다.
+- **조치(이유)** · [DEC-048](DECISION_LOG.md#dec-048--dobot-magician-엔드이펙터-진공-흡착컵suction-기본-전환) 반영.
+  1. [dobot_adapter.py](../../bearing_ws/src/bearing_logistics/bearing_logistics_py/dobot_adapter.py): 4축 해석적 IK/FK(`calc_dobot_ik_rad`, `calc_dobot_fk_mm`), `end_effector="suction"` 기본 지원(`.suck(..., wait=False)` / `gripper` 겸용), `FollowJointTrajectory` 비동기 큐 어댑터 `GazeboTrajectoryDobotTransport`를 구현했다.
+  2. [dobot_handover_node.py](../../bearing_ws/src/bearing_logistics/scripts/dobot_handover_node.py): `sim_backend` (`auto`/`gazebo`/`mock`)와 `end_effector` (`suction` 기본) 파라미터, `/dobot/suction_active` 발행을 추가했다.
+  3. [dobot_magician_gazebo.urdf.xacro](../../bearing_ws/src/bearing_logistics/urdf/dobot_magician_gazebo.urdf.xacro) · [dobot_controllers.yaml](../../bearing_ws/src/bearing_logistics/config/dobot_controllers.yaml) · [gazebo_dobot_demo.launch.py](../../bearing_ws/src/bearing_logistics/launch/gazebo_dobot_demo.launch.py): Gazebo Classic 11 `libgazebo_ros2_control.so` 기반 4축+진공 흡착컵 모델 및 데모 런치를 추가했다. *(Humble `rcl` 파라미터 파서 개행/주석 오류 회피를 위해 Xacro XML 단일행 정제 적용)*
+- **검증 결과** ·
+  - `bearing_logistics` 단위 테스트 (`python3 -m pytest -p no:anyio -v`): **42 / 42 통과** (IK/FK `<0.05mm` 검증 및 `GazeboTrajectoryDobotTransport` E-Stop 취소 테스트 2건 포함, 7.43s).
+  - 라이브 Gazebo Classic 11 헤드리스 검증(`ros2 launch bearing_logistics gazebo_dobot_demo.launch.py gui:=false`): `LOAD_TO_AMR(SLOT_A)` `SUCCEEDED` (`step_ms=6353`), `RETURN_TO_SLOT(SLOT_A)` `SUCCEEDED` (`step_ms=5992`), `/dobot/joint_states`에서 `SLOT_A` 목표 조인트 각도(`j1=-0.3446rad`, `j2+j3+j4=pi/2`) 도달 확인.
+
+## 2026-12-18 · 파트 B · Dobot 오픈소스 `.dae` 메쉬 · FOV 회피 홈 포즈 · L자 작업대 및 통합 Gazebo 셀 런치
+
+- **담당 및 기준** · 강주호, `feat/b-mes-and-recovery` (파트 A/공용 패키지 수정 0건).
+- **현상(근거)** · 팀원 시뮬레이션 장면(`/home/ssafy/Downloads/image.webp`) 대조 결과, 기존 프리미티브 박스형 Dobot 대신 실물 CAD 외형이 필요하며, 홈 포즈가 상단 D435i / 기준 ArUco 마커 `(0, 0)` 시야(FOV)를 가려 `CAL_MARKER_MISS` 위험이 있었고, Dobot과 TurtleBot3 Waffle Pi 도킹을 한 Gazebo 화면에서 동시 검증할 통합 런치가 필요했다. 또한 `dobot_magician`을 먼저 스폰하면 `libgazebo_ros2_control.so`의 `<namespace>/dobot</namespace>`가 후속 TurtleBot3 플러그인에 전파되어 `/camera/image_raw`·`/cmd_vel`이 `/dobot/*` 아래로 밀리는 네임스페이스 오염이 확인됐다.
+- **조치(이유)** ·
+  1. [meshes/dobot/](../../bearing_ws/src/bearing_logistics/meshes/dobot/): MIT 라이선스 오픈소스 Dobot Magician 3D `.dae` 메쉬 6종(`magicianBase.dae`, `magicianLink1~4.dae`, `suction_cup.dae`) 및 `LICENSE`를 파트 B 패키지 내에 배치했다.
+  2. [dobot_adapter.py](../../bearing_ws/src/bearing_logistics/bearing_logistics_py/dobot_adapter.py): `DOBOT_HOME_JOINTS_RAD`를 `(pi/2, 0.15, 1.25, pi/2 - 1.40)`(TB3 방향 `+90°` 회전 및 상단 퇴피)로 조정하고 `execute_handover()` 완료 후 자동 홈 복귀를 추가해 카메라/마커 FOV 침범을 방지했다.
+  3. [dobot_magician_gazebo.urdf.xacro](../../bearing_ws/src/bearing_logistics/urdf/dobot_magician_gazebo.urdf.xacro): Waffle Pi 진입부(`x < -0.020, y > +0.240`)를 비운 L자 컷아웃 작업대(`SLOT_A`·`SLOT_B`·`NG_ZONE` 표시 포함) 및 초기 조인트 각도(`DOBOT_HOME_JOINTS_RAD` 일치)를 반영했다.
+  4. [gazebo_logistics_cell.launch.py](../../bearing_ws/src/bearing_logistics/launch/gazebo_logistics_cell.launch.py): `waffle_pi`(`-robot_namespace /`)를 먼저 스폰 완료한 뒤(`OnProcessExit`) `dobot_magician` 및 컨트롤러 스포너를 순차 기동해 `/camera/image_raw`·`/cmd_vel`·`/odom`과 `/dobot/*` 네임스페이스를 완전 분리했고, `aruco_dock_marker`(ID 10) + `tb3_twist_mux` + `tb3_aruco_dock_detector` + `tb3_precision_dock`을 단일 런치로 통합했다.
+- **검증 결과** ·
+  - `colcon build --packages-select bearing_logistics` 성공, `bearing_logistics` pytest (`python3 -m pytest -p no:anyio -v src/bearing_logistics/test/`): **43 / 43 통과** (8.14s, 10-포인트 홈 복귀 궤적 검증 포함).
+  - 통합 Gazebo 런치(`ros2 launch bearing_logistics gazebo_logistics_cell.launch.py gui:=true`) 라이브 검증: `/camera/image_raw`·`/cmd_vel`·`/odom`·`/amr/marker_pose`(`x=0.417m, y=-0.012m` 검지)·`/amr/precision_dock`·`/cell/handover_tray`·`/dobot/joint_trajectory_controller/follow_joint_trajectory` 네임스페이스 분리 확인 및 `LOAD_TO_AMR(SLOT_A)` `SUCCEEDED` (`step_ms=11769`, `fail_code=NONE`).
+
+## 2026-12-19 · 파트 B · 월요일 실물 투입 전 결함 보완, 티칭/캘리브/5-노드 번들 및 Gazebo Full E2E 완주
+
+- **담당 및 기준** · 강주호, `feat/b-mes-and-recovery`, [DEC-049](DECISION_LOG.md#dec-049--실물-z-좌표계-통일world_abs_mm-pydobotplus-정합-및-도킹-미검출-즉시-중단-안전-가드) (파트 A/공용 `bearing_interfaces` 수정 0건).
+- **현상(근거)** · 실물 투입 전 코드·환경 점검에서 (1) `PyDobotPlusTransport`가 작업대 바닥 기준 Z(`210~270mm`)를 Dobot 로컬 API로 직접 송신하고 `pydobotplus 0.1.2` 실제 메서드(`home()`, `suck()`, `_set_queued_cmd_stop_exec()`)와 시그니처가 불일치했으며, (2) `PrecisionDockController`가 `APPROACH` 중 마커 미검출 시 `0.04 m/s` 블라인드 전진을 수행하고 `target_dx_m`(`0.30` vs `0.16`)가 불일치했고, (3) 5-노드 DDS/`udev`/`chrony` 설정 및 카메라 `calibration_yaml` 로더·티칭 CLI가 미비했다.
+- **조치(이유)** ·
+  1. **Dobot 실물 정합 & `F-B14` 티칭 CLI**: [dobot_adapter.py](../../bearing_ws/src/bearing_logistics/bearing_logistics_py/dobot_adapter.py) (`to_local_z_mm()` 감산·범위 가드, `pydobotplus 0.1.2` 시그니처 교정, `load_dobot_teach_config`), [dobot_teach.yaml](../../bearing_ws/src/bearing_logistics/config/dobot_teach.yaml), [dobot_teach_cli.py](../../bearing_ws/src/bearing_logistics/scripts/dobot_teach_cli.py), [dobot_handover_node.py](../../bearing_ws/src/bearing_logistics/scripts/dobot_handover_node.py) 연동 (`pydobotplus`/`pyserial` 로컬 설치 및 [requirements.txt](../../bearing_ws/src/bearing_logistics/requirements.txt) 반영).
+  2. **도킹 안전 & `F-B15a` 카메라 캘리브**: [precision_dock_core.py](../../bearing_ws/src/bearing_logistics/bearing_logistics_py/precision_dock_core.py) (`APPROACH` 마커 미검출 시 블라인드 전진 제거, 정지 후 `blind_abort_s` 초과 시 `DOCK_TOL_EXCEED` 즉시 중단), [aruco_pose_core.py](../../bearing_ws/src/bearing_logistics/bearing_logistics_py/aruco_pose_core.py) · [aruco_dock_detector_node.py](../../bearing_ws/src/bearing_logistics/scripts/aruco_dock_detector_node.py) (`calibration_yaml` fallback, 빈 `K` 무시), [tb3_cam_calibrate.py](../../bearing_ws/src/bearing_logistics/scripts/tb3_cam_calibrate.py), [logistics.launch.py](../../bearing_ws/src/bearing_logistics/launch/logistics.launch.py) 토픽/도킹 인자 리맵.
+  3. **5-노드 번들 & Gazebo Full E2E**: [config/network/](../../bearing_ws/src/bearing_logistics/config/network) (`cyclonedds.xml`, `99-bearing-ot.rules`, `chrony_rpi_master.conf`), [tb3_nav2_real.launch.py](../../bearing_ws/src/bearing_logistics/launch/tb3_nav2_real.launch.py), [orchestrator_node.py](../../bearing_ws/src/bearing_logistics/scripts/orchestrator_node.py) (`sim_workcell_mock`, `sim_nav_bypass`), [gazebo_logistics_cell.launch.py](../../bearing_ws/src/bearing_logistics/launch/gazebo_logistics_cell.launch.py) (`enable_orchestrator` 옵션).
+- **검증 결과** ·
+  - `colcon build --packages-select bearing_logistics` 성공.
+  - `bearing_logistics` pytest (`python3 -m pytest -p no:anyio -v src/bearing_logistics/test/`): **45 / 45 통과** (8.58s — `pydobotplus` Z오프셋/API·`dobot_teach_cli` dry-run, 마커 미검출 정지 중단, 체커보드 캘리브 YAML 라운드트립 포함).
+  - `mes_app/backend` 단위 테스트: **5 / 5 통과** (3.59s), `test_offline_report.py` 통과.
+  - 파트 A 회귀 검증: `check_batch_recovery.py` **7 / 7 통과**, `check_stop_race.py` **16 / 16 통과**.
+  - **라이브 Gazebo Full E2E 1배치 완주 (`gazebo_logistics_cell.launch.py gui:=false enable_orchestrator:=true auto_start:=true enable_mes_bridge:=false`)**: `CYCLE` 12회(2-Slot 교대) → `DOCKED_FOR_LOAD` (`dock_pos_err_mm=7.01mm`, `yaw=0.26°`) → Dobot `LOAD_TO_AMR` → 하역 복귀 도킹 `RETURN_DOCKED` → Dobot `RETURN_TO_SLOT` → **`BATCH` 1배치 완주** (`runs.csv`: `total_ms=69944`, `dock_pos_err_mm=7.238`, `dock_yaw_err_deg=0.104`, `fail_code=NONE`).
+- **남은 항목** ·
+  - 호스트 `sudo apt install ros-humble-laser-filters ros-humble-rmw-cyclonedds-cpp` 및 Docker 소켓 권한(PG16 E2E 확인), 월요일 실물 연동(`OP-05`/`IT-02`).
+
+## 2026-12-19 · 파트 B · SSAFY GMS LLM 벤치마크 확정(`F-B28`) 및 현장형 Read-Only AI 관제 서비스 4종 고도화
+
+- **담당 및 기준** · 강주호, `feat/b-mes-and-recovery`, [DEC-050](DECISION_LOG.md#dec-050--ssafy-gms-gemini-v1beta-멀티프로바이더-라우팅-및-선제-병목드리프트-진단health-brief-채택).
+- **현상(근거)** · SSAFY GMS 카탈로그(`30,000 Credit`) 확인 결과 OpenAI(`Bearer`)와 Gemini(`x-goog-api-key` + `v1beta :generateContent`)의 인증/호출 규약이 달랐으며, 기존 MES UI는 Q&A·리포트의 `fallback`/`tools_used`/DB 근거 표시와 선제 병목 분석 기능이 부족했다.
+- **조치(이유)** ·
+  1. [agent.py](../../mes_app/backend/app/agent.py) · [config.py](../../mes_app/backend/app/config.py): Gemini `v1beta :generateContent`(`x-goog-api-key`, `nullable` 스키마 변환) 멀티프로바이더 Tool-Calling 루프와 `gpt-5` 파라미터 안전 분기 구현.
+  2. [benchmark_llm.py](../../mes_app/backend/scripts/benchmark_llm.py) · [docs/07](../07_LLM모델선정_및_AI활용기록.md): Track A(3모델×6건) + Track B(4모델×4건) 실측 후 `gemini-2.5-flash-lite`(Track A) · `gemini-2.5-flash`(Track B) 채택 확정.
+  3. [analytics.py](../../mes_app/backend/app/analytics.py) · [main.py](../../mes_app/backend/app/main.py) · [App.vue](../../mes_app/frontend/src/App.vue): `get_cell_health_brief` + `POST /api/agent/health-brief`(2-Slot 대기·도킹 드리프트·재발 경보), 진단 시 실시간 `interrupted_slots`/`recurring_count` 맥락 연동, UI 근거/Tool/폴백 배지·프리셋 질문 4종·마크다운 복사/다운로드 추가.
+- **검증 결과** ·
+  - `benchmark_llm.py` 라이브 실측: Track A `gemini-2.5-flash-lite` `live_ok=6/6`, 정확도 `100%`, `1478.3ms`(`1 C`) vs `gpt-4o-mini` `3382.7ms` / Track B `gemini-2.5-flash` `live_ok=4/4`, 무환각 `100%`, `2098.5ms` vs `gpt-4o-mini`(`5435.2ms`)·`gpt-4.1-mini`(`5414.8ms`).
+  - `mes_app/frontend` 빌드(`npm run build`, 5.20s) 및 `test_mes_backend_unit.py` **7 / 7 통과** (4.11s).
+  - 라이브 PG16 + SSAFY GMS 4종 엔드포인트 전수 프로브 (`fallback=False`): `/api/agent/diagnose`(`1645ms`), `/api/agent/health-brief`(`1672ms`), `/api/agent/query`(`1526ms`), `/api/agent/report`(`2600ms`) 전건 정상 응답.
+
+## 2026-12-19 · 파트 B · 현장형 4대 AI 서비스 고도화 & Single-Shot/ReAct 분리 + 시니어 루브릭 모델 재선정
+
+- **담당 및 기준** · 강주호, `feat/b-mes-and-recovery`, [DEC-051](DECISION_LOG.md#dec-051--상용-ai-코파일럿-4대-기능attention-scoretime-capsuleliving-kbloss-pareto-single-shotreact-파이프라인-이원화-및-track-b-모델-재선정gemini-31-flash-lite).
+- **현상(근거)** · 상용 제조 코파일럿 대비 직전 30초 인과 추적(링버퍼 결핍), 4구역 위험 점수(`Attention Score`), 작업자 조치 이력(`Living KB`) 및 SOP 개정 자동 반영, 시간 손실 `Pareto` 분해가 부족했고, Track B가 1회 `30 C` 고비용 모델(`gemini-2.5-flash`)을 사용 중이었다.
+- **조치(이유)** ·
+  1. [cycle_fsm.py](../../bearing_ws/src/bearing_logistics/bearing_logistics_py/cycle_fsm.py) · [telemetry.py](../../mes_app/backend/app/telemetry.py): `TRAY_FULL`/`CYCLE_COMPLETE`에 `target_slot`/`pocket_idx`/`place_err_mm`, `RECOVERY_START`/`DONE`에 `resolved_fail_code` 기록 및 `TelemetryHub` 30-스냅샷 링버퍼 구축.
+  2. [schema.py](../../mes_app/backend/app/schema.py) · [models.py](../../mes_app/backend/app/models.py) · [analytics.py](../../mes_app/backend/app/analytics.py) · [main.py](../../mes_app/backend/app/main.py): `incident_resolutions` DDL 및 `POST/GET /api/resolutions`, `compute_attention_scores()`, `compute_loss_pareto()`, `extract_time_capsule()`, `query_living_kb()` 구현(RPi OT 브리지는 3필드 동결 유지).
+  3. [agent.py](../../mes_app/backend/app/agent.py) · [App.vue](../../mes_app/frontend/src/App.vue): `diagnose`/`health-brief`/`report`를 Single-Shot Grounded JSON/MD로, `query`를 ReAct 5-Tool로 분리하고 Vue 복구 배너 조치 폼·4구역 스코어·Time Capsule·Living KB·Pareto UI 추가.
+  4. [benchmark_llm.py](../../mes_app/backend/scripts/benchmark_llm.py) · [config.py](../../mes_app/backend/app/config.py) · [docs/07](../07_LLM모델선정_및_AI활용기록.md): 시니어 5축 루브릭(무환각·스키마·SLA·크레딧·도구) 재실측 후 Track B를 `gemini-3.1-flash-lite` (`4 C`)로 재선정.
+- **검증 결과 (Before → After)** ·
+  - `benchmark_llm.py` Track B (100회 기준 비용 & `5s` SLA): `gemini-2.5-flash` (`30 C`, `3,000 C/100회`, `81.0점`) → **`gemini-3.1-flash-lite`** (`4 C`, **`400 C/100회`, `-86.7%` 비용 절감**, `5/5 live`, `100%` 무환각/스키마, `avg 2230ms` / `max 2965ms < 5000ms`, **`96.6점`**). Track A **`gemini-2.5-flash-lite`** (`1 C`, `6/6 live`, `1620.8ms`, **`95.9점`**).
+
 ## 2026-12-17~18 · 파트 A · Jetson 검사와 자동 이송 검증
 
 ### 2026-12-17 · 임나경 · PR #4 병합 후 노트북 통합 재시험
@@ -646,3 +713,16 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
 - **빌드와 시험** · 두 구성에서 ROS 2 Humble 패키지 5개를 새로 빌드했다. CycloneDDS 루프백에서 A의 pytest 1,795건이 각각 통과했다. B는 main 40건, 최신 B 46건이 통과했다. 설치된 제어기로 [정지 경합](../../bearing_ws/src/bearing_workcell/tools/check_stop_race.py) 16건과 [물류 복구](../../bearing_ws/src/bearing_workcell/tools/check_batch_recovery.py) 7건을 각각 확인했다.
 - **주문과 기록** · 두 버전의 중앙 상태 머신과 모의 장치로 자동 및 고정 트레이 시험을 각각 18사이클 수행했다. 주문 2건에서 12개 적재와 6개 분리를 확인했다. 자동 이송은 2배치가 복귀했고 고정 트레이는 이송 0건이었다. 잘못된 완료 상태, 누락된 메타데이터, 도킹 오차 자료형 등을 바꾼 검사 32건은 모두 거부했다.
 - **기동 조건** · 로컬 ROS 그래프에서 두 제어기의 일반 시험 설정을 확인했다. 최신 B의 `sim_workcell_mock`과 `sim_nav_bypass`를 각각 켜면 A 연동 시험이 중단됐다. 실물 중앙 제어기의 초기 정지 상태 전달은 파트 B와 확인이 필요하다. [인수 조건](../../bearing_ws/src/bearing_workcell/FIELD_READINESS.md)에 따라 이번 결과를 실물 구동 승인으로 사용하지 않는다.
+
+## 2026-12-20 · 파트 B · 단일 Gazebo 풀 공정 + 실물 Jetson Orin Nano GPU HIL + 경량 MES 통합 검증
+
+- **환경·범위** · `dev_test` 전용 (`test/integrate-jetson-1220`, `bearing_logistics/` 한정 수정, `bearing_workcell/`·`bearing_interfaces/`·`bearing_description/` 무변경). Ubuntu 22.04 / ROS 2 Humble / Gazebo Classic 11 / PostgreSQL 16 Docker / FastAPI + Vue 3 / Jetson Orin Nano(`aarch64`, `torch 2.5.0a0+872d972e41.nv24.08`, CUDA `Orin`, `sim-mark-v1.pt` SHA-256 일치).
+- **통합 구성** · `gazebo_full_process_demo.launch.py`로 Dobot Magician(석션 `.dae`), SO-101(파트 A STL 읽기 전용 재사용), 컨베이어, 상단 D435i, `suction_tray_v2`, Waffle Pi + `waffle_pi_tray_deck_m3_v3`, `50×50mm` ArUco ID=10, 노란 `dropoff_pad`를 단일 월드에 결합하고 `mes_bridge(:8081)`·`log_shipper`·MES(`:8000`)·SSAFY GMS AI 에이전트를 실시간 연동했다.
+- **현상·조치·지표 변화 (Before → After)**:
+  1. **두봇·와플파이 흡착 정합**: 마커(`x=-0.045`, `dx=0.16m`)·카메라(`+76mm`)·상판 중심(`-64mm`) 편차로 정차 오차 **`109.1~109.6mm`**(허공 스냅) 발생 → 마커 flush(`x=-0.020`, `dx=0.10m`), 데크 `x_local=-0.064m`, `suction_cup.dae` 입술 `+14.1mm` 반영, 흡착 허용 반경 `28mm/32mm` 엄격화 → **`ATTACH SLOT_A 0.0mm` / `RELEASE -> ON_AMR 8.0~9.9mm` / `RETURN ATTACH 10.0mm` / `RETURN RELEASE 0.0mm`** (`MISS`·`DROP_MISALIGNED` 0건).
+  2. **근접 도킹 PnP 플립 & 마커 클리핑**: `80×80mm`(`Z=0.110m`) 마커가 `dx=0.10m`에서 상단 클리핑(`top_dark=335px`), `SOLVEPNP_IPPE_SQUARE`가 실제 yaw `-1.10°`에서 **`+8.16°`** 플립 → `50×50mm`(`Z=0.093m`) + 하이브리드 PnP(`tz<0.25m` `ITERATIVE`, 외 `IPPE_SQUARE`) 적용 → **1배치(`SLOT_A`) `dock_pos_err 8.93mm / 1.03°`, 복귀 `9.27mm / 0.129°`, `BATCH total_ms=45,297ms`, `fail_code=NONE`, `bearing_logistics pytest 46/46` 통과**.
+  3. **하역·비우기 연동**: `sim_nav_bypass` 시 `dropoff_pad`(`x≈-0.97m`)까지 후진(`-0.14m/s × 5.5s`) 후 `/amr/unload_done` 발행 → 6개 베어링 비우기 → 도킹 베이 복귀 주행(`+0.14m/s × 3.6s`) → 빈 트레이 원위치 반납 검증.
+  4. **SO-101 컨베이어 상공 IK 한계 확인 (파트 A 참고)**: `conveyor_pick_zone`(`z=0.060m`)에서 수직-TCP IK가 `+0.015m`까지만 도달(`+0.055m` 실패) → 시뮬 어댑터에서 `+0.015m` + `approach_rad` 경유로 우회해 `place_err_mm=0.32~0.52mm` 달성.
+  5. **실물 Jetson Orin Nano GPU HIL 실측 (`use_jetson_inspect:=true`)**: USB-C(`192.168.55.100 ↔ 192.168.55.1`)로 7회 연속 추론 성공 — 첫 워밍업 **`1184ms`**, 정상 구간 **`146~248ms`**, `glare=0.000`, `fail_code=NONE`, `pick_xyz` 실측 `(0.196, -0.010, 0.067/0.066)`(**X 오차 `1.0mm`, Y/Z `0.0mm`**), 타품종(`607ZZ`) 감지 후 `NG_ZONE` 자동 분류(`err=0.47mm`).
+  6. **MES·AI 에이전트 연동**: `db_connected=true`, `ot_bridge_online=true`, `shipper_backlog_bytes=0`, `POST /api/agent/health-brief` 실호출(`gemini-2.5-flash-lite`) 정상 응답.
+- **잔여 이슈 (내일 실물 전환 시 확인)**: Jetson-HIL 장시간 연속 구동 중 `SLOT_B` 복귀 도킹에서 오픈루프 후진/전진(`sim_nav_bypass`) 누적 각도 오차로 `RETURN_DOCK_ERROR` 1회 발생 — 실물에서는 Nav2/AMCL 복귀 경로로 해소 예정. `real_cell_template.yaml` 기반 5노드 고정 IP·`udev`·Dobot 실물 티칭·TB3 `SLAM`/`Nav2`·실물 D435i 재학습이 다음 단계다.

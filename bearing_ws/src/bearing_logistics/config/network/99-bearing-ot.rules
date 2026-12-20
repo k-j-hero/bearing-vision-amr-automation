@@ -1,0 +1,13 @@
+# F-C02 / HW-04 / HW-05: Persistent USB serial symlinks for Part B OT hardware
+# Install on ③ Master RPi & ⑤ TB3 Waffle Pi:
+#   sudo cp 99-bearing-ot.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+# Tip: Verify exact idVendor/idProduct/serial on Monday with:
+#   udevadm info -a -n /dev/ttyUSB0 | grep -E "idVendor|idProduct|serial"
+
+# ③ Master RPi -> Dobot Magician (/dev/dobot) [CP2102 10c4:ea60 or CH340 1a86:7523]
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", SYMLINK+="dobot", MODE="0666", GROUP="dialout"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", SYMLINK+="dobot", MODE="0666", GROUP="dialout"
+
+# ⑤ TB3 Waffle Pi -> OpenCR STM32 (/dev/opencr) [0483:5740]
+SUBSYSTEM=="tty", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5740", SYMLINK+="opencr", MODE="0666", GROUP="dialout"

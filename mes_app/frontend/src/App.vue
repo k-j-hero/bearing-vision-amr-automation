@@ -48,10 +48,39 @@ const compareFilter = ref({
 const compareResult = ref(null);
 
 const aiDiag = ref(null);
+const aiHealth = ref(null);
 const aiQuestion = ref("최근 도킹 오차와 병목 대기 시간을 요약해줘");
 const aiQueryRes = ref(null);
 const aiReportRes = ref(null);
+const copyNotice = ref("");
 const busyAction = ref(false);
+const busyAi = ref(false);
+const recoveryForm = ref({
+  action_category: "DIFFUSER_ADJUST",
+  operator_note: "",
+  root_cause: "",
+  sop_update_needed: false,
+  sop_draft: "",
+});
+
+function buildResolutionPayload(defaultNote) {
+  const f = recoveryForm.value;
+  return {
+    fail_code: snapshot.value?.last_fail_code || lastAlert.value?.fail_code || null,
+    action_category: f.action_category || "OTHER",
+    operator_note: (f.operator_note || "").trim() || defaultNote,
+    root_cause: (f.root_cause || "").trim(),
+    sop_update_needed: Boolean(f.sop_update_needed),
+    sop_draft: f.sop_update_needed ? (f.sop_draft || "").trim() : "",
+  };
+}
+
+const QUERY_PRESETS = [
+  { label: "최대 도킹 오차 Run", q: "도킹 오차가 가장 큰 run_id와 위치·각도 오차 수치를 정확히 알려줘." },
+  { label: "2-Slot 대기 병목", q: "2-Slot 교대 중 handover_wait_ms 대기가 발생한 사이클과 병목 비율을 알려줘." },
+  { label: "품번별 양품/NG", q: "저장된 실험별 OK/NG 비율과 최근 fail_code 발생 내역을 요약해줘." },
+  { label: "Baseline 전후 비교", q: "현재 데이터 기준으로 개선 전후 핵심 지표 변화를 수치로 비교해줘." },
+];
 
 let evtSource = null;
 let healthTimer = null;
@@ -175,7 +204,7 @@ async function submitWorkOrder() {
   }
 }
 
-async function sendOpCmd(command, targetFsm = "ALL", note = "", requireConfirm = false) {
+async function sendOpCmd(command, targetFsm = "ALL", note = "", requireConfirm = false, extra = {}) {
   if (requireConfirm) {
     const promptText = typeof requireConfirm === "string"
       ? requireConfirm
@@ -184,13 +213,18 @@ async function sendOpCmd(command, targetFsm = "ALL", note = "", requireConfirm =
   }
   busyAction.value = true;
   try {
+    const payload = { command, target_fsm: targetFsm, operator_note: note, ...extra };
     const res = await apiJson("/api/operator-cmd", {
       method: "POST",
-      body: JSON.stringify({ command, target_fsm: targetFsm, operator_note: note }),
+      body: JSON.stringify(payload),
     });
     cmdStatus.value = `${command}(${targetFsm}) -> ${res.accepted ? "수락" : "거절"}: ${res.message}`;
-    if (command === "CONFIRM_RECOVERY" && res.accepted) {
-      lastAlert.value = null;
+    if (res.accepted && ["CONFIRM_RECOVERY", "RESET_SLOT", "RESUME_RETURN"].includes(command)) {
+      if (command === "CONFIRM_RECOVERY") lastAlert.value = null;
+      recoveryForm.value.operator_note = "";
+      recoveryForm.value.root_cause = "";
+      recoveryForm.value.sop_update_needed = false;
+      recoveryForm.value.sop_draft = "";
     }
   } catch (err) {
     cmdStatus.value = `명령 실패(${command}): ${err.message}`;
@@ -202,6 +236,7 @@ async function sendOpCmd(command, targetFsm = "ALL", note = "", requireConfirm =
 async function runDiagnose(failCode = null, runId = null) {
   const fc = failCode || snapshot.value?.last_fail_code || "NONE";
   const rid = runId || snapshot.value?.run_id || null;
+  busyAi.value = true;
   try {
     aiDiag.value = await apiJson("/api/agent/diagnose", {
       method: "POST",
@@ -210,22 +245,49 @@ async function runDiagnose(failCode = null, runId = null) {
     if (fc !== "NONE") speakText(aiDiag.value.tts_text);
   } catch (err) {
     cmdStatus.value = `AI 진단 오류: ${err.message}`;
+  } finally {
+    busyAi.value = false;
   }
 }
 
-async function runAgentQuery() {
+async function runHealthBrief() {
+  busyAi.value = true;
+  try {
+    aiHealth.value = await apiJson("/api/agent/health-brief", {
+      method: "POST",
+      body: JSON.stringify({
+        exp_tag: activeTab.value === "analytics" ? (compareFilter.value.baseline_exp_tag || null) : (snapshot.value?.exp_tag || null),
+        recent_batches: 12,
+      }),
+    });
+  } catch (err) {
+    cmdStatus.value = `병목 진단 오류: ${err.message}`;
+  } finally {
+    busyAi.value = false;
+  }
+}
+
+async function runAgentQuery(presetQuestion = null) {
+  if (typeof presetQuestion === "string" && presetQuestion.trim()) {
+    aiQuestion.value = presetQuestion;
+  }
   if (!aiQuestion.value.trim()) return;
+  busyAi.value = true;
   try {
     aiQueryRes.value = await apiJson("/api/agent/query", {
       method: "POST",
-      body: JSON.stringify({ question: aiQuestion.value, run_id: selectedRunFilter.value || snapshot.value?.run_id || null }),
+      body: JSON.stringify({ question: aiQuestion.value, run_id: selectedRunFilter.value || null }),
     });
   } catch (err) {
     cmdStatus.value = `AI 질의 오류: ${err.message}`;
+  } finally {
+    busyAi.value = false;
   }
 }
 
 async function runAgentReport() {
+  busyAi.value = true;
+  copyNotice.value = "";
   try {
     aiReportRes.value = await apiJson("/api/agent/report", {
       method: "POST",
@@ -238,7 +300,30 @@ async function runAgentReport() {
     });
   } catch (err) {
     cmdStatus.value = `리포트 생성 오류: ${err.message}`;
+  } finally {
+    busyAi.value = false;
   }
+}
+
+async function copyReportMarkdown() {
+  if (!aiReportRes.value?.markdown) return;
+  try {
+    await navigator.clipboard.writeText(aiReportRes.value.markdown);
+    copyNotice.value = "클립보드 복사 완료";
+  } catch {
+    copyNotice.value = "복사 권한 없음 (수동 선택 복사)";
+  }
+}
+
+function downloadReportMarkdown() {
+  if (!aiReportRes.value?.markdown) return;
+  const blob = new Blob([aiReportRes.value.markdown], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${compareFilter.value.baseline_exp_tag || "bearing"}_report.md`;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 function selectRunFilter(runId) {
@@ -546,6 +631,9 @@ onUnmounted(() => {
       <span class="badge" :class="sseConnected ? 'ok' : 'warn'">
         SSE: {{ sseConnected ? "Push 수신" : "재연결 중" }}
       </span>
+      <span class="badge" :class="health.gms_configured ? 'ok' : 'warn'">
+        AI: {{ health.gms_configured ? `GMS (${health.models?.track_a || "LLM"})` : "Rule Fallback" }}
+      </span>
       <label class="badge" style="cursor: pointer;">
         <input type="checkbox" v-model="ttsEnabled" /> 음성 안내(TTS)
       </label>
@@ -575,7 +663,7 @@ onUnmounted(() => {
             1. CLEAR_ESTOP
           </button>
           <span>→</span>
-          <button class="info" :disabled="busyAction || !canConfirmRecovery" @click="sendOpCmd('CONFIRM_RECOVERY', 'ALL', 'inline recover', true)">
+          <button class="info" :disabled="busyAction || !canConfirmRecovery" @click="() => { const p = buildResolutionPayload('inline recover'); sendOpCmd('CONFIRM_RECOVERY', 'ALL', p.operator_note, true, p); }">
             2. CONFIRM_RECOVERY
           </button>
           <span>→</span>
@@ -584,6 +672,21 @@ onUnmounted(() => {
           </button>
           <button v-if="lastAlert && !snapshot?.estop_latched && snapshot?.cell_state !== 'ERROR' && interruptedSlots.length === 0" class="secondary" @click="lastAlert = null">닫기</button>
         </div>
+      </div>
+      <div class="row" style="gap: 6px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.12); align-items: center;">
+        <select v-model="recoveryForm.action_category" style="max-width: 170px;">
+          <option value="DIFFUSER_ADJUST">조명·디퓨저 보정</option>
+          <option value="MARKER_RECAL">마커 재캘리브레이션</option>
+          <option value="JIG_CLEAN">지그·그리퍼 정리</option>
+          <option value="DOCK_ALIGN">도킹 가이드 정렬</option>
+          <option value="NET_RESET">통신·노드 재확인</option>
+          <option value="OTHER">기타 현장 조치</option>
+        </select>
+        <input v-model="recoveryForm.operator_note" placeholder="현장 조치 기록 (Living KB 자동 적재 — 예: 반사광 제거, 트레이 정리)" style="flex: 2; min-width: 200px;" />
+        <label class="small" style="display: flex; align-items: center; gap: 4px; cursor: pointer;">
+          <input type="checkbox" v-model="recoveryForm.sop_update_needed" /> SOP 개정 권고
+        </label>
+        <input v-if="recoveryForm.sop_update_needed" v-model="recoveryForm.sop_draft" placeholder="SOP 보완 초안" style="flex: 1; min-width: 150px;" />
       </div>
       <div v-if="interruptedSlots.length > 0" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.12);">
         <div class="small" style="color: #ffd8a8;">
@@ -601,7 +704,7 @@ onUnmounted(() => {
               class="info"
               :disabled="busyAction || !canResumeReturn"
               :title="!snapshot?.running ? '3. START 재개 후 실행 가능' : ''"
-              @click="sendOpCmd('RESUME_RETURN', item.slot, `MES UI resume return ${item.slot}`, `${item.slot} 트레이가 TB3 위에 안전하게 실려 있고 경로가 확보되었나요? TB3가 먼저 복귀 도킹 후 트레이를 반납합니다.`)"
+              @click="() => { const p = buildResolutionPayload(`MES UI resume return ${item.slot}`); sendOpCmd('RESUME_RETURN', item.slot, p.operator_note, `${item.slot} 트레이가 TB3 위에 안전하게 실려 있고 경로가 확보되었나요? TB3가 먼저 복귀 도킹 후 트레이를 반납합니다.`, p); }"
             >
               TB3 복귀 회수 ({{ item.slot }})
             </button>
@@ -611,7 +714,7 @@ onUnmounted(() => {
             <button
               class="warn"
               :disabled="busyAction || !canResetSlot(item.slot, item.fsm)"
-              @click="sendOpCmd('RESET_SLOT', item.slot, `MES UI manual clear ${item.slot}`, `현장에서 ${item.slot} 트레이를 직접 치우고 빈 트레이를 작업대 제자리에 두셨나요? (${item.fsm} → READY_EMPTY)`)"
+              @click="() => { const p = buildResolutionPayload(`MES UI manual clear ${item.slot}`); sendOpCmd('RESET_SLOT', item.slot, p.operator_note, `현장에서 ${item.slot} 트레이를 직접 치우고 빈 트레이를 작업대 제자리에 두셨나요? (${item.fsm} → READY_EMPTY)`, p); }"
             >
               수동 정리 완료 → 슬롯 비우기 ({{ item.slot }})
             </button>
@@ -708,17 +811,80 @@ onUnmounted(() => {
           </div>
 
           <div class="card">
-            <h2>3. 장애 3줄 진단 (Read-Only AI)</h2>
-            <button class="info" @click="runDiagnose()" style="width: 100%; margin-bottom: 8px;">
-              현재 상태 즉시 진단
-            </button>
-            <div v-if="aiDiag">
-              <div class="small" style="margin-bottom: 4px;">
-                {{ aiDiag.fail_code }} · {{ aiDiag.model_used }} · fallback={{ aiDiag.fallback }} ({{ aiDiag.latency_ms }}ms)
+            <h2>3. AI 장애 진단 · 병목 브리핑 <span class="small">(Read-Only · 제어 0%)</span></h2>
+            <div class="row" style="margin-bottom: 8px;">
+              <button class="info" :disabled="busyAi" @click="runDiagnose()" style="flex: 1;">
+                현재 상태 즉시 진단
+              </button>
+              <button class="secondary" :disabled="busyAi" @click="runHealthBrief()" style="flex: 1;">
+                라인 병목·드리프트 분석
+              </button>
+            </div>
+            <div v-if="aiDiag" style="margin-bottom: 10px;">
+              <div class="row" style="margin-bottom: 4px; gap: 6px;">
+                <span class="badge" :class="aiDiag.fallback ? 'warn' : 'ok'">
+                  {{ aiDiag.fallback ? "Fallback" : "GMS Live" }} · {{ aiDiag.model_used }} ({{ aiDiag.latency_ms }}ms)
+                </span>
+                <span v-if="(aiDiag.recurring_count || 0) >= 2" class="badge err">
+                  반복 재발 {{ aiDiag.recurring_count }}회 — 현장 점검 필요
+                </span>
               </div>
               <div class="pre">{{ aiDiag.summary_lines.join("\n") }}</div>
+              <div v-if="(aiDiag.timeline_bullets || []).length > 0" style="margin-top: 6px; padding: 6px 8px; border-radius: 6px; background: rgba(255,255,255,0.04);">
+                <div class="small" style="color: var(--accent); margin-bottom: 3px;"><strong>Time Capsule (직전 인과 타임라인)</strong></div>
+                <div v-for="(tb, idx) in aiDiag.timeline_bullets" :key="idx" class="small mono">- {{ tb }}</div>
+              </div>
+              <div v-if="aiDiag.past_case_hint" style="margin-top: 6px; padding: 6px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.10); border: 1px solid rgba(56, 189, 248, 0.25);">
+                <div class="small" style="color: #7dd3fc;"><strong>Living KB (과거 유사 조치 이력)</strong></div>
+                <div class="small">{{ aiDiag.past_case_hint }}</div>
+              </div>
+              <div class="chips" style="margin-top: 6px;" v-if="(aiDiag.config_keys || []).length > 0">
+                <span class="chip mono small" v-for="k in aiDiag.config_keys" :key="k">{{ k }}</span>
+              </div>
             </div>
-            <div v-else class="small">장애 발생 시 원인·영향·복구 3줄 가이드가 자동 생성됩니다.</div>
+            <div v-if="aiHealth">
+              <div class="row" style="margin-bottom: 4px; gap: 6px;">
+                <span class="badge" :class="aiHealth.severity === 'CRITICAL' ? 'err' : aiHealth.severity === 'CAUTION' ? 'warn' : 'ok'">
+                  라인 등급: {{ aiHealth.severity }}
+                </span>
+                <span v-if="aiHealth.top_priority_zone" class="badge warn">
+                  최우선 구역: {{ aiHealth.top_priority_zone }}
+                </span>
+                <span class="badge" :class="aiHealth.fallback ? 'warn' : 'ok'">
+                  {{ aiHealth.fallback ? "Fallback" : "GMS Live" }} · {{ aiHealth.model_used }} ({{ aiHealth.latency_ms }}ms)
+                </span>
+              </div>
+              <div class="pre">{{ (aiHealth.brief_lines || []).join("\n") }}</div>
+              <div v-if="aiHealth.health_snapshot?.attention_scores?.zones" style="margin-top: 8px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;">
+                <div v-for="z in aiHealth.health_snapshot.attention_scores.zones" :key="z.key" style="padding: 6px 8px; border-radius: 6px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08);">
+                  <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <span class="small"><strong>{{ z.label }}</strong></span>
+                    <span class="badge mono" :class="z.score >= 70 ? 'err' : z.score >= 35 ? 'warn' : 'ok'">{{ z.score }}점 ({{ z.grade }})</span>
+                  </div>
+                  <div class="small" style="color: var(--muted); margin-top: 2px;">{{ (z.drivers || [])[0] || "-" }}</div>
+                </div>
+              </div>
+              <div v-if="(aiHealth.health_snapshot?.loss_pareto?.buckets || []).length > 0" style="margin-top: 6px;">
+                <div class="small" style="color: var(--muted); margin-bottom: 3px;"><strong>시간 손실 Pareto</strong></div>
+                <div class="chips">
+                  <span class="chip mono small" v-for="b in aiHealth.health_snapshot.loss_pareto.buckets" :key="b.key">
+                    {{ b.label }}: {{ b.pct }}% ({{ b.ms }}ms)
+                  </span>
+                </div>
+              </div>
+              <div v-if="(aiHealth.next_imp_proposals || []).length > 0" style="margin-top: 6px; padding: 6px 8px; border-radius: 6px; background: rgba(34, 197, 94, 0.08);">
+                <div class="small" style="color: #86efac;"><strong>다음 imp* 개선 제안</strong></div>
+                <div v-for="(p, idx) in aiHealth.next_imp_proposals" :key="idx" class="small">• {{ p }}</div>
+              </div>
+              <div class="chips" style="margin-top: 6px;" v-if="aiHealth.health_snapshot">
+                <span class="chip mono small">2-Slot 대기: {{ aiHealth.health_snapshot.handover_wait?.wait_ratio_pct ?? 0 }}%</span>
+                <span class="chip mono small">도킹 평균/최대: {{ aiHealth.health_snapshot.precision?.dock_pos_avg_mm ?? "-" }}/{{ aiHealth.health_snapshot.precision?.dock_pos_max_mm ?? "-" }}mm</span>
+                <span class="chip mono small">복구 손실: {{ aiHealth.health_snapshot.faults?.recovery_total_ms ?? 0 }}ms</span>
+              </div>
+            </div>
+            <div v-if="!aiDiag && !aiHealth" class="small">
+              장애 시 원인·영향·복구 3줄 가이드가 자동 생성되며, 버튼으로 2-Slot 대기 병목과 도킹 오차 드리프트를 선제 점검할 수 있습니다.
+            </div>
           </div>
         </section>
 
@@ -1039,20 +1205,57 @@ onUnmounted(() => {
 
       <div class="analytics-grid">
         <div class="card">
-          <h2>MES 자연어 로그 질의 (API-14)</h2>
+          <h2>MES 자연어 로그 질의 (API-14 · Tool 근거 검증)</h2>
+          <div class="chips" style="margin-bottom: 8px;">
+            <button
+              v-for="p in QUERY_PRESETS"
+              :key="p.label"
+              class="secondary mini-btn"
+              :disabled="busyAi"
+              @click="runAgentQuery(p.q)"
+            >
+              {{ p.label }}
+            </button>
+          </div>
           <div class="field">
             <textarea rows="2" v-model="aiQuestion"></textarea>
           </div>
-          <button class="info" @click="runAgentQuery" style="width: 100%; margin-bottom: 8px;">질의 실행</button>
-          <div v-if="aiQueryRes" class="pre">{{ aiQueryRes.answer }}</div>
+          <button class="info" :disabled="busyAi" @click="runAgentQuery()" style="width: 100%; margin-bottom: 8px;">
+            {{ busyAi ? "조회/분석 중..." : "질의 실행" }}
+          </button>
+          <template v-if="aiQueryRes">
+            <div class="row" style="margin-bottom: 6px; gap: 6px;">
+              <span class="badge" :class="aiQueryRes.fallback ? 'warn' : 'ok'">
+                {{ aiQueryRes.fallback ? "Rule Fallback" : "GMS Live" }} · {{ aiQueryRes.model_used }} ({{ aiQueryRes.latency_ms }}ms)
+              </span>
+              <span class="badge" v-for="t in (aiQueryRes.tools_used || [])" :key="t">{{ t }}</span>
+            </div>
+            <div class="pre">{{ aiQueryRes.answer }}</div>
+            <details style="margin-top: 6px;">
+              <summary class="small" style="cursor: pointer; color: var(--accent);">조회된 Read-Only DB 원천 수치 근거 보기</summary>
+              <pre class="pre" style="margin-top: 6px; max-height: 180px; overflow: auto;">{{ JSON.stringify(aiQueryRes.supporting_data, null, 2) }}</pre>
+            </details>
+          </template>
         </div>
 
         <div class="card">
-          <h2>배치 · 실험 요약 리포트 초안 (API-15)</h2>
-          <button class="secondary" @click="runAgentReport" style="width: 100%; margin-bottom: 8px;">
-            현재 비교 조건으로 리포트 생성
-          </button>
-          <div v-if="aiReportRes" class="pre">{{ aiReportRes.markdown }}</div>
+          <h2>배치 · 실험 요약 리포트 스튜디오 (API-15)</h2>
+          <div class="row" style="margin-bottom: 8px;">
+            <button class="secondary" :disabled="busyAi" @click="runAgentReport" style="flex: 1;">
+              현재 비교 조건으로 리포트 생성
+            </button>
+            <button v-if="aiReportRes" class="info mini-btn" @click="copyReportMarkdown">마크다운 복사</button>
+            <button v-if="aiReportRes" class="secondary mini-btn" @click="downloadReportMarkdown">.md 저장</button>
+          </div>
+          <template v-if="aiReportRes">
+            <div class="row" style="margin-bottom: 6px; gap: 6px;">
+              <span class="badge" :class="aiReportRes.fallback ? 'warn' : 'ok'">
+                {{ aiReportRes.fallback ? "Rule Fallback" : "GMS Live" }} · {{ aiReportRes.model_used }} ({{ aiReportRes.latency_ms }}ms)
+              </span>
+              <span v-if="copyNotice" class="small" style="color: var(--accent);">{{ copyNotice }}</span>
+            </div>
+            <div class="pre" style="max-height: 280px; overflow: auto;">{{ aiReportRes.markdown }}</div>
+          </template>
         </div>
       </div>
 

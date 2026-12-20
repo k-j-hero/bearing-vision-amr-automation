@@ -15,7 +15,10 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import CameraInfo, CompressedImage, Image
 
-from bearing_logistics_py.aruco_pose_core import estimate_marker_pose
+from bearing_logistics_py.aruco_pose_core import (
+    estimate_marker_pose,
+    load_camera_calibration_yaml,
+)
 
 
 class ArucoDockDetectorNode(Node):
@@ -25,12 +28,14 @@ class ArucoDockDetectorNode(Node):
         super().__init__("tb3_aruco_dock_detector")
         self.declare_parameter("image_topic", "/tb3/front_camera/image_raw/compressed")
         self.declare_parameter("camera_info_topic", "/tb3/front_camera/camera_info")
+        self.declare_parameter("calibration_yaml", "")
         self.declare_parameter("marker_id", 10)
         self.declare_parameter("marker_size_m", 0.06)
         self.declare_parameter("target_dx_m", 0.30)
 
         image_topic = self.get_parameter("image_topic").get_parameter_value().string_value
         info_topic = self.get_parameter("camera_info_topic").get_parameter_value().string_value
+        calib_yaml = self.get_parameter("calibration_yaml").get_parameter_value().string_value
         self._marker_id = int(self.get_parameter("marker_id").get_parameter_value().integer_value)
         self._marker_size_m = float(self.get_parameter("marker_size_m").get_parameter_value().double_value)
         self._target_dx_m = float(self.get_parameter("target_dx_m").get_parameter_value().double_value)
@@ -38,6 +43,12 @@ class ArucoDockDetectorNode(Node):
         self._calib_lock = threading.Lock()
         self._K: Optional[np.ndarray] = None
         self._D: Optional[np.ndarray] = None
+        if calib_yaml:
+            try:
+                self._K, self._D = load_camera_calibration_yaml(calib_yaml)
+                self.get_logger().info(f"Loaded fallback camera calibration YAML: {calib_yaml}")
+            except Exception as exc:
+                self.get_logger().warn(f"Failed loading calibration_yaml '{calib_yaml}': {exc}")
 
         sensor_qos = QoSProfile(depth=5, reliability=ReliabilityPolicy.BEST_EFFORT)
         self.create_subscription(CameraInfo, info_topic, self._on_camera_info, sensor_qos)
@@ -54,6 +65,9 @@ class ArucoDockDetectorNode(Node):
 
     def _on_camera_info(self, msg: CameraInfo) -> None:
         K = np.array(msg.k, dtype=np.float64).reshape(3, 3)
+        if float(K[0, 0]) <= 0.0 or float(K[1, 1]) <= 0.0:
+            # Ignore uncalibrated CameraInfo so valid calibration_yaml is preserved
+            return
         D = np.array(msg.d, dtype=np.float64).reshape(-1, 1) if msg.d else np.zeros((5, 1), dtype=np.float64)
         with self._calib_lock:
             self._K = K
@@ -116,7 +130,8 @@ def main(args=None) -> None:
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == "__main__":

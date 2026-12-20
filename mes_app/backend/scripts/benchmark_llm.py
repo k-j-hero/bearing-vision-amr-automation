@@ -24,8 +24,32 @@ from app.config import Settings
 from app.db import Database
 
 KST = timezone(timedelta(hours=9))
-TRACK_A_MODELS = ("gpt-4.1-nano", "gpt-4o-mini", "gemini-2.5-flash-lite")
-TRACK_B_MODELS = ("gpt-4o-mini", "gpt-4.1-mini", "gemini-2.5-flash")
+MODEL_CREDIT_COST: Dict[str, int] = {
+    "gemini-2.5-flash-lite": 1,
+    "gpt-5-nano": 1,
+    "gpt-4o-mini": 2,
+    "gpt-4.1-mini": 4,
+    "gpt-5.4-nano": 4,
+    "gemini-3.1-flash-lite": 4,
+    "gemini-3.5-flash-lite": 5,
+    "gpt-5-mini": 5,
+    "gemini-3.5-flash": 18,
+    "gemini-2.5-flash": 30,
+}
+TRACK_A_MODELS = (
+    "gemini-2.5-flash-lite",
+    "gpt-4o-mini",
+    "gpt-4.1-mini",
+    "gpt-5.4-nano",
+    "gemini-3.1-flash-lite",
+)
+TRACK_B_MODELS = (
+    "gemini-2.5-flash-lite",
+    "gpt-4o-mini",
+    "gemini-3.1-flash-lite",
+    "gpt-4.1-mini",
+    "gemini-2.5-flash",
+)
 
 TRACK_A_CASES = [
     ("bench_a_glare", "VIS_GLARE_FAIL", ["조명", "난반사", "디퓨저", "glare", "D435i"]),
@@ -37,11 +61,27 @@ TRACK_A_CASES = [
 ]
 
 TRACK_B_CASES = [
-    ("query", "bench_base_01과 bench_imp1_01의 도킹 위치 오차와 사이클 시간 변화를 수치로 비교해줘.", ["8.400", "3.100", "63.1"]),
+    ("query", "bench_base_01과 bench_imp1_01의 도킹 위치 오차와 사이클 시간 변화를 수치로 비교해줘.", ["8.4", "3.1", "63.1"]),
     ("query", "도킹 오차가 가장 큰 run_id와 그 수치를 정확히 알려줘.", ["bench_base_01", "8.4"]),
     ("report", ("bench_base", "v0_raw", "bench_imp1", "v1_chamfer"), ["3200", "2700", "8.4", "3.1"]),
-    ("report", ("bench_base", None, None, None), ["3200", "16000", "8.4"]),
+    ("health_brief", "bench_base", ["8.4", "TB3", "46"]),
+    ("health_brief", "bench_imp1", ["3.1", "17", "TB3"]),
 ]
+
+
+def _latency_score(avg_ms: float, sla_ms: float) -> float:
+    if avg_ms <= 0:
+        return 0.0
+    if avg_ms <= sla_ms * 0.5:
+        return 100.0
+    if avg_ms >= sla_ms * 2.0:
+        return 0.0
+    return round(max(0.0, min(100.0, 100.0 * (sla_ms * 2.0 - avg_ms) / (sla_ms * 1.5))), 1)
+
+
+def _cost_score(credit: int) -> float:
+    # 1 C -> 100 pts, 4 C -> 88 pts, 18 C -> 40 pts, 30 C -> 10 pts
+    return round(max(10.0, min(100.0, 104.0 - credit * 3.5)), 1)
 
 
 async def _seed_benchmark_data(db: Database) -> None:
@@ -128,22 +168,22 @@ async def main(allow_fallback: bool = False) -> int:
 
     results: Dict[str, Any] = {"track_a": [], "track_b": []}
     try:
-        # Track A: 3 models x 6 cases
+        # Track A (Single-Shot JSON): 5 models x 6 cases
         for model in TRACK_A_MODELS:
             cfg = base_settings.model_copy(
                 update={
                     "llm_model_track_a": model,
-                    "gms_base_url": _base_url_for_model(base_settings.gms_base_url, model),
                     "agent_rate_limit_per_min": 200,
-                    "agent_timeout_ms": 8000,
+                    "agent_timeout_ms": 10000,
                 }
             )
             agent = MonitoringAgent(db, cfg)
             latencies: List[int] = []
             tokens: List[int] = []
-            ok_fmt = 0
+            ok_schema = 0
             ok_cause = 0
             ok_live = 0
+            ok_timeline = 0
 
             for rid, fc, keywords in TRACK_A_CASES:
                 res = await agent.diagnose(run_id=rid, fail_code=fc, window_events=15)
@@ -151,64 +191,132 @@ async def main(allow_fallback: bool = False) -> int:
                 tokens.append(res["token_usage"]["prompt"] + res["token_usage"]["completion"])
                 if not res["fallback"]:
                     ok_live += 1
-                lines = res["summary_lines"]
-                if 1 <= len(lines) <= 3:
-                    ok_fmt += 1
-                joined = " ".join(lines).lower()
-                if any(k.lower() in joined for k in keywords):
-                    ok_cause += 1
+                    lines = res["summary_lines"]
+                    if 1 <= len(lines) <= 3:
+                        ok_schema += 1
+                    if len(res.get("timeline_bullets") or []) >= 1:
+                        ok_timeline += 1
+                    joined = " ".join(lines).lower()
+                    if any(k.lower() in joined for k in keywords):
+                        ok_cause += 1
+
+            avg_ms = round(sum(latencies) / len(latencies), 1)
+            credit = MODEL_CREDIT_COST.get(model, 5)
+            cause_pct = round((ok_cause / len(TRACK_A_CASES)) * 100, 1)
+            schema_pct = round((ok_schema / len(TRACK_A_CASES)) * 100, 1)
+            tl_pct = round((ok_timeline / len(TRACK_A_CASES)) * 100, 1)
+            lat_sc = _latency_score(avg_ms, 2000.0) if ok_live > 0 else 0.0
+            cost_sc = _cost_score(credit) if ok_live > 0 else 0.0
+            rubric = round(cause_pct * 0.30 + schema_pct * 0.20 + lat_sc * 0.20 + cost_sc * 0.20 + tl_pct * 0.10, 1)
+            gate = ok_live == len(TRACK_A_CASES) and cause_pct >= 95.0 and schema_pct >= 95.0
 
             results["track_a"].append(
                 {
                     "model": model,
-                    "live_ok": f"{ok_live}/6",
-                    "cause_acc_pct": round((ok_cause / 6) * 100, 1),
-                    "format_pct": round((ok_fmt / 6) * 100, 1),
-                    "avg_ms": round(sum(latencies) / len(latencies), 1),
+                    "credit_per_call": credit,
+                    "cost_100_calls_c": credit * 100,
+                    "live_ok": f"{ok_live}/{len(TRACK_A_CASES)}",
+                    "cause_acc_pct": cause_pct,
+                    "schema_pct": schema_pct,
+                    "avg_ms": avg_ms,
                     "avg_tokens": round(sum(tokens) / len(tokens), 1),
+                    "hard_gate_pass": gate,
+                    "rubric_score": rubric,
                 }
             )
 
-        # Track B: 3 models x 4 cases
+        # Track B (Single-Shot JSON/MD + ReAct query): 5 models x 5 cases
         for model in TRACK_B_MODELS:
             cfg = base_settings.model_copy(
                 update={
                     "llm_model_track_b": model,
-                    "gms_base_url": _base_url_for_model(base_settings.gms_base_url, model),
                     "agent_rate_limit_per_min": 200,
-                    "agent_timeout_ms": 10000,
+                    "agent_timeout_ms": 15000,
                 }
             )
             agent = MonitoringAgent(db, cfg)
             latencies = []
+            single_lats: List[int] = []
+            react_lats: List[int] = []
             tokens = []
             ok_live = 0
             ok_facts = 0
+            ok_schema = 0
+            ok_tools = 0
+            react_n = 0
 
             for kind, arg, expected_strs in TRACK_B_CASES:
                 if kind == "query":
+                    react_n += 1
                     res = await agent.query(question=arg, run_id=None)
                     text_out = res["answer"]
-                else:
+                    react_lats.append(res["latency_ms"])
+                elif kind == "report":
                     b_exp, b_jig, t_exp, t_jig = arg
                     res = await agent.report(b_exp, b_jig, t_exp, t_jig)
                     text_out = res["markdown"]
+                    single_lats.append(res["latency_ms"])
+                else:
+                    res = await agent.health_brief(exp_tag=arg, recent_batches=12)
+                    text_out = json.dumps(
+                        {
+                            "brief_lines": res.get("brief_lines"),
+                            "top_priority_zone": res.get("top_priority_zone"),
+                            "next_imp_proposals": res.get("next_imp_proposals"),
+                        },
+                        ensure_ascii=False,
+                    )
+                    single_lats.append(res["latency_ms"])
+
                 latencies.append(res["latency_ms"])
                 tokens.append(res["token_usage"]["prompt"] + res["token_usage"]["completion"])
                 if not res["fallback"]:
                     ok_live += 1
-                # Count grounded if at least 2 expected numeric facts appear verbatim
-                hits = sum(1 for s in expected_strs if s in text_out or s.rstrip("0").rstrip(".") in text_out)
-                if hits >= min(2, len(expected_strs)):
-                    ok_facts += 1
+                    if kind == "query":
+                        if len(res.get("tools_used") or []) >= 1:
+                            ok_tools += 1
+                        ok_schema += 1
+                    elif kind == "health_brief":
+                        if (res.get("brief_lines") and res.get("top_priority_zone")):
+                            ok_schema += 1
+                    else:
+                        if len(res.get("markdown") or "") > 40:
+                            ok_schema += 1
+                    hits = sum(1 for s in expected_strs if s in text_out or s.rstrip("0").rstrip(".") in text_out)
+                    if hits >= min(2, len(expected_strs)):
+                        ok_facts += 1
+
+            n_cases = len(TRACK_B_CASES)
+            avg_ms = round(sum(latencies) / len(latencies), 1)
+            single_avg = round(sum(single_lats) / max(1, len(single_lats)), 1)
+            react_avg = round(sum(react_lats) / max(1, len(react_lats)), 1)
+            credit = MODEL_CREDIT_COST.get(model, 5)
+            factual_pct = round((ok_facts / n_cases) * 100, 1)
+            schema_pct = round((ok_schema / n_cases) * 100, 1)
+            tool_pct = round((ok_tools / max(1, react_n)) * 100, 1)
+            max_ms = max(latencies)
+            sla_ok_pct = round((sum(1 for x in latencies if x <= 5000) / n_cases) * 100, 1)
+            lat_sc = round((_latency_score(single_avg, 3500.0) + _latency_score(react_avg, 5000.0)) / 2.0, 1) if ok_live > 0 else 0.0
+            cost_sc = _cost_score(credit) if ok_live > 0 else 0.0
+            rubric = round(factual_pct * 0.30 + schema_pct * 0.20 + lat_sc * 0.20 + cost_sc * 0.20 + tool_pct * 0.10, 1)
+            gate = ok_live == n_cases and factual_pct >= 80.0 and schema_pct >= 95.0 and max_ms <= 5000
 
             results["track_b"].append(
                 {
                     "model": model,
-                    "live_ok": f"{ok_live}/4",
-                    "factual_pct": round((ok_facts / 4) * 100, 1),
-                    "avg_ms": round(sum(latencies) / len(latencies), 1),
+                    "credit_per_call": credit,
+                    "cost_100_calls_c": credit * 100,
+                    "live_ok": f"{ok_live}/{n_cases}",
+                    "factual_pct": factual_pct,
+                    "schema_pct": schema_pct,
+                    "sla_5s_pct": sla_ok_pct,
+                    "single_shot_avg_ms": single_avg,
+                    "react_avg_ms": react_avg,
+                    "max_ms": max_ms,
+                    "avg_ms": avg_ms,
                     "avg_tokens": round(sum(tokens) / len(tokens), 1),
+                    "hard_gate_pass": gate,
+                    "rubric_score": rubric,
                 }
             )
     finally:

@@ -34,6 +34,11 @@ class OperatorCommandRequest(BaseModel):
     command: str = Field(min_length=1, max_length=32)
     target_fsm: str = Field(default="ALL", min_length=1, max_length=16)
     operator_note: str = Field(default="", max_length=256)
+    fail_code: Optional[str] = None
+    action_category: str = Field(default="", max_length=32)
+    root_cause: str = Field(default="", max_length=256)
+    sop_update_needed: bool = False
+    sop_draft: str = Field(default="", max_length=500)
 
 
 class RunIngestRow(BaseModel):
@@ -134,6 +139,29 @@ class AgentReportRequest(BaseModel):
     baseline_jig_ver: Optional[str] = None
     target_exp_tag: Optional[str] = None
     target_jig_ver: Optional[str] = None
+
+
+class HealthBriefRequest(BaseModel):
+    exp_tag: Optional[str] = None
+    recent_batches: int = Field(default=12, ge=2, le=30)
+
+
+class ResolutionCreateRequest(BaseModel):
+    run_id: str = Field(min_length=1, max_length=128)
+    fail_code: str
+    action_category: str = Field(default="OTHER", max_length=32)
+    root_cause: str = Field(default="", max_length=256)
+    operator_note: str = Field(default="", max_length=500)
+    sop_update_needed: bool = False
+    sop_draft: str = Field(default="", max_length=500)
+    recovery_ms: int = Field(default=0, ge=0)
+
+    @field_validator("fail_code")
+    @classmethod
+    def _check_res_fail(cls, v: str) -> str:
+        if v not in FAIL_CODES:
+            raise ValueError(f"Invalid fail_code: {v}")
+        return v
 
 
 def extract_ingest_rows(body: Dict[str, Any]) -> List[Any]:

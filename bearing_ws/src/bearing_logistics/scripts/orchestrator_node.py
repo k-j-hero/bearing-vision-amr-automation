@@ -10,7 +10,7 @@ import time
 from typing import Callable, Optional
 
 import rclpy
-from geometry_msgs.msg import PoseStamped
+from geometry_msgs.msg import PoseStamped, Twist
 from nav2_msgs.action import NavigateToPose
 from rclpy.action import ActionClient
 from rclpy.callback_groups import ReentrantCallbackGroup
@@ -170,13 +170,23 @@ class Ros2WorkcellAdapter(WorkcellAdapterBase):
 class Ros2BatchGateway:
     """ROS 2 Action gateway for BatchTransferFSM (/amr/precision_dock, /cell/handover_tray, Nav2)."""
 
-    def __init__(self, node: Node, cb_group: ReentrantCallbackGroup, cfg: dict, mode: str) -> None:
+    def __init__(
+        self,
+        node: Node,
+        cb_group: ReentrantCallbackGroup,
+        cfg: dict,
+        mode: str,
+        sim_nav_bypass: bool = False,
+    ) -> None:
         self._node = node
         self._cfg = cfg
         self._mode = mode
+        self._sim_nav_bypass = bool(sim_nav_bypass) and mode == "sim"
         self._dock_cli = ActionClient(node, PrecisionDock, "/amr/precision_dock", callback_group=cb_group)
         self._handover_cli = ActionClient(node, HandoverTray, "/cell/handover_tray", callback_group=cb_group)
         self._nav_cli = ActionClient(node, NavigateToPose, "/navigate_to_pose", callback_group=cb_group)
+        self._sim_nav_pub = node.create_publisher(Twist, "/cmd_vel_nav", 10) if self._sim_nav_bypass else None
+        self._sim_unload_pub = node.create_publisher(Bool, "/amr/unload_done", 10) if self._sim_nav_bypass else None
         self.last_retries_used: int = 0
 
     def precision_dock(self, station_id: str) -> DockResult:
@@ -242,6 +252,31 @@ class Ros2BatchGateway:
         if self._mode == "mock":
             time.sleep(0.2)
             return NavResult(True, 200, "NONE")
+        if self._sim_nav_bypass and self._sim_nav_pub is not None:
+            started = time.monotonic()
+            twist = Twist()
+            if waypoint_name == "drop_off":
+                # Drive TB3 back ~0.77m onto the yellow dropoff_pad (x ~ -0.97m), then signal tray unload
+                twist.linear.x = -0.14
+                for _ in range(55):
+                    self._sim_nav_pub.publish(twist)
+                    time.sleep(0.1)
+                self._sim_nav_pub.publish(Twist())
+                if self._sim_unload_pub is not None:
+                    unload_msg = Bool()
+                    unload_msg.data = True
+                    self._sim_unload_pub.publish(unload_msg)
+            elif waypoint_name == "handover_pre_dock":
+                # Drive TB3 forward ~0.50m back into docking bay facing ArUco ID=10 (x ~ -0.47m)
+                twist.linear.x = 0.14
+                for _ in range(36):
+                    self._sim_nav_pub.publish(twist)
+                    time.sleep(0.1)
+                self._sim_nav_pub.publish(Twist())
+            else:
+                time.sleep(0.4)
+            elapsed = max(0, int(round((time.monotonic() - started) * 1000.0)))
+            return NavResult(True, elapsed, "NONE")
 
         wps = self._cfg.get("amr_waypoints", {})
         coords = wps.get(waypoint_name, [0.0, 0.0, 0.0])
@@ -287,12 +322,18 @@ class OrchestratorNode(Node):
         self.declare_parameter("mode", "")
         self.declare_parameter("auto_start", False)
         self.declare_parameter("mock_step_delay_ms", 0)
+        self.declare_parameter("sim_workcell_mock", False)
+        self.declare_parameter("sim_nav_bypass", False)
 
         cfg_param = self.get_parameter("config_path").get_parameter_value().string_value
         self._cfg = load_config(cfg_param or None)
         mode_override = self.get_parameter("mode").get_parameter_value().string_value
         mode = mode_override or self._cfg["system"]["mode"]
         mock_step_delay_ms = max(0, int(self.get_parameter("mock_step_delay_ms").get_parameter_value().integer_value))
+        sim_workcell_mock = bool(self.get_parameter("sim_workcell_mock").get_parameter_value().bool_value)
+        sim_nav_bypass = bool(self.get_parameter("sim_nav_bypass").get_parameter_value().bool_value)
+        if mode == "real" and (sim_workcell_mock or sim_nav_bypass):
+            raise ValueError("sim_workcell_mock and sim_nav_bypass are forbidden in mode='real'")
 
         self._cb_group = ReentrantCallbackGroup()
 
@@ -326,9 +367,9 @@ class OrchestratorNode(Node):
 
         conveyor: ConveyorClientBase
         workcell: WorkcellAdapterBase
-        if mode == "mock":
-            conveyor = MockConveyorClient(step_delay_ms=max(20, mock_step_delay_ms))
-            workcell = MockWorkcellAdapter(step_delay_ms=mock_step_delay_ms)
+        if mode == "mock" or (mode == "sim" and sim_workcell_mock):
+            conveyor = MockConveyorClient(step_delay_ms=max(20, mock_step_delay_ms or 80))
+            workcell = MockWorkcellAdapter(step_delay_ms=mock_step_delay_ms or 120)
         else:
             net = self._cfg["network"]
             tmo = self._cfg["timeouts_ms"]
@@ -356,7 +397,13 @@ class OrchestratorNode(Node):
         wps_cfg = self._cfg.get("amr_waypoints", {})
         tmo_cfg = self._cfg.get("timeouts_ms", {})
         self._batches_done = 0
-        self._batch_gateway = Ros2BatchGateway(self, self._cb_group, self._cfg, mode)
+        self._batch_gateway = Ros2BatchGateway(
+            self,
+            self._cb_group,
+            self._cfg,
+            mode,
+            sim_nav_bypass=(mode == "sim" and sim_nav_bypass),
+        )
         self._batch_fsm = BatchTransferFSM(
             slot_manager=self._slots,
             corridor_mutex=self._corridor,

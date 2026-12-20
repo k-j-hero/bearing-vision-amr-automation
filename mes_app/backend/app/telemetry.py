@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from collections import deque
 from datetime import datetime, timezone
-from typing import Any, AsyncIterator, Dict, Optional, Set
+from typing import Any, AsyncIterator, Deque, Dict, List, Optional, Set
 
 
 def _iso_now() -> str:
@@ -31,6 +32,7 @@ class TelemetryHub:
         self._ot_stale_after_s = ot_stale_after_s
         self._queue_size = queue_size
         self._latest_snapshot: Optional[Dict[str, Any]] = None
+        self._recent_snapshots: Deque[Dict[str, Any]] = deque(maxlen=30)
         self._last_telemetry_mono: Optional[float] = None
         self._last_fail_seq: int = 0
         self._event_seq: int = 0
@@ -64,6 +66,7 @@ class TelemetryHub:
 
     def publish_snapshot(self, snapshot: Dict[str, Any]) -> None:
         self._latest_snapshot = dict(snapshot)
+        self._recent_snapshots.append(dict(snapshot))
         self._last_telemetry_mono = time.monotonic()
         self._event_seq += 1
         self._broadcast(_format_sse("state_snapshot", self._latest_snapshot, event_id=self._event_seq))
@@ -101,6 +104,11 @@ class TelemetryHub:
             "ot_last_telemetry_age_ms": self.last_telemetry_age_ms,
             "snapshot": self._latest_snapshot,
         }
+
+    def recent_snapshots(self, limit: int = 15) -> List[Dict[str, Any]]:
+        if limit <= 0:
+            return []
+        return list(self._recent_snapshots)[-limit:]
 
     async def stream(self, heartbeat_s: float = 15.0) -> AsyncIterator[str]:
         queue: asyncio.Queue[str] = asyncio.Queue(maxsize=self._queue_size)
