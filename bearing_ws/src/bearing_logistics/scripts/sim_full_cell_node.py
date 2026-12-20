@@ -35,7 +35,7 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import Image, JointState
-from std_msgs.msg import Bool
+from std_msgs.msg import Bool, String
 from trajectory_msgs.msg import JointTrajectoryPoint
 
 from bearing_interfaces.action import PickPlace
@@ -190,6 +190,8 @@ class SimFullCellNode(Node):
         self._cb_group = ReentrantCallbackGroup()
         self._state_lock = threading.Lock()
         self._estop_active = False
+        self._injected_fault: Optional[str] = None
+        self._timeout_hold = False
 
         # Live robot states
         self._tb3_pose: Tuple[float, float, float] = (-0.58, 0.41, 0.02)
@@ -240,6 +242,7 @@ class SimFullCellNode(Node):
         self.create_subscription(JointState, "/dobot/joint_states", self._on_dobot_js, 10, callback_group=self._cb_group)
         self.create_subscription(Bool, "/dobot/suction_active", self._on_dobot_suction, 10, callback_group=self._cb_group)
         self.create_subscription(Bool, "/amr/unload_done", self._on_amr_unload, 10, callback_group=self._cb_group)
+        self.create_subscription(String, "/sim/inject_fault", self._on_inject_fault, 10, callback_group=self._cb_group)
         self.create_subscription(JointState, "/so101/joint_states", self._on_so101_js, 10, callback_group=self._cb_group)
         self.create_subscription(
             Image, "/d435i/color/image_raw", self._on_d435i_image, sensor_qos, callback_group=self._cb_group
@@ -286,9 +289,45 @@ class SimFullCellNode(Node):
 
         asyncio.run(_main())
 
+    def _on_inject_fault(self, msg: String) -> None:
+        code = (msg.data or "").strip().upper()
+        if code in ("", "NONE", "CLEAR"):
+            with self._state_lock:
+                self._injected_fault = None
+                self._timeout_hold = False
+            self.get_logger().info("[FAULT_INJECT] Cleared injected fault")
+            return
+        with self._state_lock:
+            self._injected_fault = code
+            if code == "COM_TIMEOUT":
+                self._timeout_hold = True
+        self.get_logger().warn(f"[FAULT_INJECT] Armed next fault: {code}")
+        if code == "DOCK_TOL_EXCEED":
+            # Physically move Waffle Pi off-axis out of ArUco ID=10 FOV so precision_dock fails legitimately
+            self._set_pose("waffle_pi", -0.58, 0.72, 0.01, 0.55)
+            self.get_logger().warn("[FAULT_INJECT] Moved waffle_pi off-axis (-0.58, 0.72, +31.5deg) for real DOCK_TOL_EXCEED")
+
     def _run_conveyor_feed(self) -> None:
         started = time.monotonic()
         with self._state_lock:
+            hold_timeout = self._timeout_hold
+            if hold_timeout:
+                self._timeout_hold = False
+                if self._injected_fault == "COM_TIMEOUT":
+                    self._injected_fault = None
+        if hold_timeout:
+            self.get_logger().warn("[FAULT_INJECT] Holding Modbus reg[1]=MOVING past conveyor_step timeout -> COM_TIMEOUT")
+            time.sleep(9.5)
+            self._regs.set_status(2)
+            return
+        with self._state_lock:
+            # Clear any leftover bearing abandoned at PICK_ZONE/FEED after a prior fault (prevents visual overlap)
+            for old in self._bearings:
+                if old.location in ("FEED", "PICK_ZONE"):
+                    old.location = "HIDDEN"
+                    old.pocket_idx = -1
+                    old.world_xyz = (0.0, 0.0, -1.0)
+                    self._set_pose(old.name, 0.0, 0.0, -1.0, 0.0)
             part_type, verdict = FEED_SEQUENCE[self._feed_cursor % len(FEED_SEQUENCE)]
             self._feed_cursor += 1
             b = self._bearings[self._next_bearing_idx % len(self._bearings)]
@@ -545,8 +584,22 @@ class SimFullCellNode(Node):
         del request
         started = time.monotonic()
         with self._state_lock:
+            fault = self._injected_fault if self._injected_fault in ("VIS_GLARE_FAIL", "CAL_MARKER_MISS") else None
+            if fault is not None:
+                self._injected_fault = None
             b = self._active_feed_bearing
             rgb = None if self._latest_d435i_rgb is None else self._latest_d435i_rgb.copy()
+        if fault is not None:
+            response.part_type = "UNKNOWN" if fault == "CAL_MARKER_MISS" else (b.part_type if b else "608ZZ")
+            response.verdict = "NG"
+            response.glare_pixel_ratio = 0.31 if fault == "VIS_GLARE_FAIL" else 0.0
+            response.pick_x_m = PICK_ZONE[0]
+            response.pick_y_m = PICK_ZONE[1]
+            response.pick_z_m = PICK_ZONE[2] + 0.00345
+            response.step_ms = int((time.monotonic() - started) * 1000) + 120
+            response.fail_code = fault
+            self.get_logger().warn(f"[FAULT_INJECT] /cell/inspect injected {fault} (glare={response.glare_pixel_ratio:.2f})")
+            return response
 
         glare = 0.0
         if rgb is not None:
@@ -690,6 +743,25 @@ class SimFullCellNode(Node):
             q_place_app = so101_ik.solve(place_x, place_y, place_z + 0.045, SO101_HOLD_RAD)
             q_place = so101_ik.solve(place_x, place_y, place_z + 0.004, SO101_HOLD_RAD)
             q_place_open = list(q_place[:-1]) + [SO101_OPEN_RAD]
+
+            with self._state_lock:
+                grasp_fault = self._injected_fault == "JIG_GRASP_FAIL"
+                if grasp_fault:
+                    self._injected_fault = None
+            if grasp_fault:
+                _pub("APPROACH", 0.20)
+                self._send_so101(q_pick_app, 0.50)
+                _pub("GRASP", 0.35)
+                self._send_so101(q_pick, 0.35)
+                # Simulate failed grasp -> safely retract to park and abort with JIG_GRASP_FAIL
+                self._send_so101(SO101_PARK_RAD, 0.55)
+                self.get_logger().warn("[FAULT_INJECT] SO-101 aborted grasp -> returning park with JIG_GRASP_FAIL")
+                res.success = False
+                res.place_err_mm = 0.0
+                res.step_ms = int((time.monotonic() - started) * 1000)
+                res.fail_code = "JIG_GRASP_FAIL"
+                goal_handle.abort()
+                return res
 
             _pub("APPROACH", 0.15)
             if not self._send_so101(q_pick_app, 0.55):

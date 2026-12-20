@@ -201,7 +201,7 @@ class PrecisionDockNode(Node):
             settle_ms=settle_ms,
             timeout_s=float(self._tmo_cfg.get("docking_action", 30000)) / 1000.0,
             target_dx_m=self._target_dx_m,
-            align_timeout_s=7.0 if self._mode != "mock" else 0.5,
+            align_timeout_s=14.0 if self._mode != "mock" else 0.5,
         )
         self._active_ctrl = ctrl
         if self._mode == "mock":
