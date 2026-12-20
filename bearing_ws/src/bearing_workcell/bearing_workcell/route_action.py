@@ -1,7 +1,5 @@
 """Part A stateless PickPlace endpoint for the isolated, team-pitch Gazebo fixture."""
 import argparse
-from itertools import pairwise
-from math import ceil, sqrt
 from pathlib import Path
 import re
 from threading import Event
@@ -12,10 +10,9 @@ import numpy as np
 import rclpy
 import yaml
 from rclpy.callback_groups import ReentrantCallbackGroup
-from rclpy.duration import Duration
-from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
-from .arm import SO101, joint_limits, motion_limits, trajectory
+from .arm import joint_limits, motion_limits
+from .route_motion import RouteArm
 from .evidence import dump
 from .geometry import NG_PLATE_HEIGHT_M
 from .hil import spinning
@@ -23,9 +20,9 @@ from .hil_plan import JetsonPlanner
 from .hil_action import JetsonActions, PARTS, part_height, routed_goal, stopped_belt_goal
 from .kinematics import solve
 from .pick_action import ENDPOINT, PickFailure, PickServer
-from .settings import ARM, BENCH, CFG, OFFSETS, SHARE, local_only, timeout
+from .settings import BENCH, CFG, OFFSETS, SHARE, local_only, timeout
 from .tray import T, TrayProfile
-from .trial import TABLE, Trial, check_fit
+from .trial import TABLE, Trial, check_fit, check_target_xy
 
 PIECE = re.compile(r'ut_(' + '|'.join(PARTS) + r')_([0-9]+)$')
 
@@ -41,10 +38,14 @@ def destination(goal):
     return origin + [dx, dy, T['floor_m'] + part_height(goal.part_type)/2]
 
 
+def part_radius(spec):
+    return BENCH['bearings']['608ZZ' if spec == 'DUMMY_608' else spec][1]/2
+
+
 def check_reject(centre, spec, *, releasing=False):
     """Check the whole footprint and vertical support in table coordinates."""
     zone = OFFSETS['ng_zone']
-    radius = BENCH['bearings']['608ZZ' if spec == 'DUMMY_608' else spec][1]/2
+    radius = part_radius(spec)
     height = zone[2] + NG_PLATE_HEIGHT_M + part_height(spec)/2
     if releasing:
         height += BENCH['handoff']['drop_clearance_m']
@@ -89,119 +90,6 @@ def compact_park():
     return park_pose('compact')
 
 
-def _profile(delta, speeds, acceleration):
-    """Time to peak speed and time at peak for a synchronized joint group."""
-    distance = np.abs(delta)
-    active = distance > 0
-    minimum = BENCH['poll_ms']/1000
-    if not active.any():
-        return minimum/2, 0.
-    rate = min(np.asarray(speeds)[active] / distance[active])
-    accel = acceleration / max(distance)
-    peak = min(rate, sqrt(accel))
-    ramp = peak / accel
-    cruise = max(0., 1/peak - ramp)
-    stretch = max(1., minimum/(2*ramp + cruise))
-    return ramp*stretch, cruise*stretch
-
-
-def _sample(t, ramp, cruise):
-    """Normalized displacement and velocity of a bounded rest-to-rest motion."""
-    peak = 1/(ramp+cruise)
-    if t <= 0:
-        return 0., 0.
-    if t < ramp:
-        return .5*peak*t*t/ramp, peak*t/ramp
-    if t < ramp+cruise:
-        return peak*(t-ramp/2), peak
-    left = max(0., 2*ramp+cruise-t)
-    return 1-.5*peak*left*left/ramp, peak*left/ramp
-
-
-def _knots_ns(groups):
-    return sorted({round((delay+t)*1e9) for _, delay, ramp, cruise in groups
-                   for t in (0., ramp, ramp+cruise, 2*ramp+cruise)})
-
-
-def _command(start, groups):
-    # Sample at every change of acceleration, including a delayed start. Cubic
-    # Hermite interpolation reproduces the quadratic motion between knots.
-    stamps = _knots_ns(groups)
-    if any(b-a < 1_000_000 for a, b in pairwise(stamps)):
-        # Near-coincident knots amplify position roundoff by 1/dt². Replan
-        # only these profiles on the fixture's 1 ms grid. Rounding both
-        # ramp and cruise up cannot increase peak speed or acceleration.
-        # The turn can grow by <3 ticks, so reserve one extra for its first third.
-        groups = [(delta, (ceil(delay*1000)+1)/1000 if delay else 0.,
-                   ceil(ramp*1000)/1000, ceil(cruise*1000)/1000)
-                  for delta, delay, ramp, cruise in groups]
-        stamps = _knots_ns(groups)
-    command = JointTrajectory(joint_names=list(ARM))
-    for ns in stamps:
-        q = np.array(start, dtype=float)
-        dq = np.zeros_like(q)
-        for delta, delay, ramp, cruise in groups:
-            fraction, rate = _sample(ns/1e9-delay, ramp, cruise)
-            q += delta*fraction
-            dq += delta*rate
-        command.points.append(JointTrajectoryPoint(
-            positions=q.tolist(), velocities=dq.tolist(),
-            time_from_start=Duration(nanoseconds=ns).to_msg()))
-    return command, stamps[-1]/1e9
-
-
-class RouteArm(SO101):
-    """Synchronized rest-to-rest segments for the stopped-belt fixture only."""
-
-    def planned_move(self, target):
-        speeds, acceleration = motion_limits(self.position, target, self.limits)
-        delta = np.asarray(target) - self.position
-        if not delta.any():
-            minimum = BENCH['poll_ms']/1000
-            return trajectory(target, minimum), minimum
-        return _command(self.position, [(delta, 0., *_profile(delta, speeds, acceleration))])
-
-    def planned_transfer(self, target):
-        """Sweep the lifted part past the conveyor guides before lowering it."""
-        speeds, acceleration = motion_limits(self.position, target, self.limits)
-        delta = np.asarray(target) - self.position
-        if abs(delta[-1]) > BENCH['joint_tolerance_rad']:
-            raise ValueError('Keep the gripper closed during transfer')
-        turn = np.zeros_like(delta)
-        # Rotate the base and counter-rotate the wrist together to preserve yaw.
-        turn[[0, 4]] = delta[[0, 4]]
-        reach = delta - turn
-        a, b = _profile(turn, speeds, acceleration)
-        c, d = _profile(reach, speeds, acceleration)
-        sweep = 2*a+b
-        # Keep full lift for at least the first third of the sweep. When the
-        # reach is long, allow it to finish after the turn instead of speeding up.
-        delay = max(sweep/3, sweep-(2*c+d))
-        return _command(self.position, [(turn, 0., a, b), (reach, delay, c, d)])
-
-    def planned_descent(self, middle, target):
-        """Two cubic segments through the vertical IK midpoint, without a stop."""
-        speeds, accel = motion_limits(self.position, target, self.limits)
-        motion_limits(self.position, middle, self.limits)
-        start = np.asarray(self.position)
-        delta = np.asarray(target)-start
-        offset = np.asarray(middle)-start-delta/2
-        if max(abs(start[-1]-q[-1]) for q in (middle, target)) > BENCH['joint_tolerance_rad']:
-            raise ValueError('Keep the gripper closed during descent')
-        # Per half, u in [0,1]. First half q=q0+d*u²/2+e*(3u²-2u³);
-        # reverse the second half. Bound speed and acceleration analytically.
-        half = max(BENCH['poll_ms']/2000, max((abs(delta)+1.5*abs(offset))/speeds),
-                   sqrt(max(abs(delta)+6*abs(offset))/accel))
-        half_ns = int(np.ceil(half*1e9))
-        velocity = delta/(half_ns*1e-9)
-        command = JointTrajectory(joint_names=list(ARM))
-        for i, q in enumerate((start, middle, target)):
-            command.points.append(JointTrajectoryPoint(
-                positions=list(map(float, q)), velocities=velocity.tolist() if i == 1 else [0.]*len(ARM),
-                time_from_start=Duration(nanoseconds=i*half_ns).to_msg()))
-        return command, 2*half_ns*1e-9
-
-
 class RouteServer(PickServer):
     accepts = staticmethod(routed_goal)
 
@@ -213,8 +101,8 @@ class RouteTrial(Trial):
     arm_adapter = RouteArm
     guided_descent = True
 
-    def __init__(self, node, *, native=False):
-        super().__init__(node, native=native)
+    def __init__(self, node, *, native=False, belt=False):
+        super().__init__(node, native=native, belt=belt)
         self.calls[GetModelList] = node.create_client(GetModelList, '/get_model_list',
                                                        callback_group=ReentrantCallbackGroup())
 
@@ -292,6 +180,7 @@ class RouteTrial(Trial):
         dst = destination(goal)
         pieces = self.call(GetModelList, GetModelList.Request()).model_names
         candidates = []
+        other_specs = []
         in_tray = goal.target_slot != 'NG_ZONE'
         rejects = {}
         for body in pieces:
@@ -300,7 +189,8 @@ class RouteTrial(Trial):
                 if body.startswith('ut_'):
                     raise PickFailure('JIG_GRASP_FAIL', 'Unexpected test part in workspace')
                 continue
-            centre = self.pos(body) - [0, 0, TABLE]
+            world = self.pos(body)
+            centre = world - [0, 0, TABLE]
             if not np.isfinite(centre).all():
                 raise PickFailure('JIG_GRASP_FAIL', 'Invalid part position')
             if np.linalg.norm(centre-src) <= BENCH['pick_tolerance_m']:
@@ -315,10 +205,24 @@ class RouteTrial(Trial):
             elif (np.linalg.norm(centre[:2]-dst[:2]) <=
                   BENCH['bearings']['608ZZ'][1] + BENCH['handoff']['part_tolerance_m']):
                 raise PickFailure('JIG_GRASP_FAIL', 'Destination occupied')
+            elif match[1] != goal.part_type:
+                other_specs.append((body, match[1], world))
         if len(candidates) != 1 or candidates[0][1] != goal.part_type:
             raise PickFailure('JIG_GRASP_FAIL', 'Expected one matching part at the stop')
         if in_tray:
-            self.verify_grid(goal.target_slot)
+            # The master selects the slot. Check only its current footprint so
+            # a cleared tray can accept a different type on the very next goal.
+            origin, rotation = self.verify_grid(goal.target_slot)
+            for body, spec, world in other_specs:
+                x, y, _ = rotation.T @ (world - origin)
+                # Check the disk against the tray rectangle, including an
+                # overhanging part whose centre has crossed an edge or corner.
+                dx = max(0., abs(x) - T['width_m']/2)
+                dy = max(0., abs(y) - T['depth_m']/2)
+                if np.hypot(dx, dy) <= part_radius(spec) + np.finfo(float).eps:
+                    raise PickFailure('JIG_GRASP_FAIL',
+                                      f'{goal.target_slot} contains {spec} ({body}), '
+                                      f'cannot mix with requested {goal.part_type}')
             pocket = dst - OFFSETS[goal.target_slot.lower()+'_origin']
         else:
             dst = reject_target(dst, rejects.values())
@@ -327,6 +231,10 @@ class RouteTrial(Trial):
 
         def fit(world, releasing=True):
             origin, rotation = self.verify_grid(goal.target_slot)
+            if releasing:
+                # The fixed fixture uses a taught table target. A rotated tray
+                # displaces each pocket differently, independent of bearing play.
+                check_target_xy(origin + rotation @ pocket, dst)
             delta = rotation.T @ (world - origin) - pocket
             check_fit(self.record, goal.part_type, goal.pocket_idx, delta, releasing=releasing)
             return delta

@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 import numpy as np
 
 from .geometry import shape, vec
-from .settings import BENCH, OFFSETS
+from .settings import BELT_FRAME, BENCH, OFFSETS
 
 
 def mount_pose():
@@ -34,7 +34,11 @@ def add_belt_camera(link):
     plugin = sensor.find('plugin')
     plugin.set('name', 'belt_rgb')
     plugin.find('ros/namespace').text = '/belt_inspection'
-    plugin.find('frame_name').text = 'belt_camera_optical_frame'
+    # Humble's compressed transport names its format parameter after the sensor.
+    fmt = plugin.find("ros/parameter[@name='.color.image_raw.format']")
+    if fmt is not None:
+        fmt.set('name', '.belt_color.image_raw.format')
+    plugin.find('frame_name').text = BELT_FRAME
     ET.SubElement(plugin, 'camera_name').text = 'belt_color'
     link.append(sensor)
     x, y, z = position
@@ -47,4 +51,4 @@ def add_belt_camera(link):
     forward = np.array([cos(yaw) * cos(pitch), sin(yaw) * cos(pitch), -sin(pitch)])
     left = np.array([-sin(yaw), cos(yaw), 0])
     center = position - forward * .013 - left * .029
-    shape(link, 'belt_camera_body', tuple(center), (.025, .090, .025), '0.67 0.70 0.76', rpy=rotation)
+    shape(link, 'belt_camera_body', tuple(center), (.025, .090, .025), '0.04 0.67 0.88', rpy=rotation)

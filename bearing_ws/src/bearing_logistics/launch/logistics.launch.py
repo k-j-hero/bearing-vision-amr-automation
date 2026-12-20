@@ -60,7 +60,7 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument("camera_calibration_yaml", default_value=""),
             DeclareLaunchArgument("dock_marker_id", default_value="10"),
             DeclareLaunchArgument("dock_marker_size_m", default_value="0.06"),
-            DeclareLaunchArgument("dock_target_dx_m", default_value="0.30"),
+            DeclareLaunchArgument("dock_target_dx_m", default_value="0.16"),
             DeclareLaunchArgument("dobot_teach_config_path", default_value=""),
             Node(
                 package="bearing_logistics",

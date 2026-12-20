@@ -3,11 +3,28 @@ import argparse
 import csv
 import json
 from pathlib import Path
+from math import isfinite
 
-from audit_mixed_hil import audit, check_retention, retention_evidence
 from audit_trial import check
 from bearing_workcell.settings import CFG
 from controller_log import COLUMNS, KEYS, SCOPE, check_counts, idle_abort, timestamp
+
+
+def check_completions(events, rows):
+    """B added all three destination fields together. A trial uses one schema throughout."""
+    fields = {'target_slot', 'pocket_idx', 'place_err_mm'}
+    ends = [e['meta'] for e in events if e['event'] in ('CYCLE_COMPLETE', 'TRAY_FULL')]
+    goals = [e['meta'] for e in events if e['event'] == 'PICK_PLACE_START']
+    check(len(ends) == len(goals) == len(rows), 'Missing completion or pick evidence')
+    if not any(fields.intersection(meta) for meta in ends):
+        return  # Complete legacy recording.
+    for meta, goal, row in zip(ends, goals, rows, strict=True):
+        error = meta.get('place_err_mm')
+        check(fields <= meta.keys() and meta['target_slot'] == goal.get('target_slot')
+              and type(meta['pocket_idx']) is int and meta['pocket_idx'] == goal.get('pocket_idx')
+              and type(error) in (int, float) and isfinite(error) and error >= 0
+              and format(error, '.3f') == row['place_err_mm'],
+              'Incomplete or inconsistent controller completion metadata')
 
 
 def compare_cycle(cycle, row, events):
@@ -37,6 +54,9 @@ def compare_cycle(cycle, row, events):
           and move['state'] == 'PLACE_'+expected, 'Controller destination mismatch')
     end = events[5]
     check(end['step_ms'] == action['step_ms'], 'Controller action timing mismatch')
+    if 'place_err_mm' in end['meta']:
+        check(end['meta']['place_err_mm'] == action['place_err_mm'],
+              'Controller completion disagrees with pick result')
     if last:
         check(end['meta']['count'] == CFG['system']['tray_capacity'] and end['meta']['slot'] == cycle['slot'],
               'Incorrect tray-full event')
@@ -56,7 +76,7 @@ def check_boundary(snapshot, cycles, pause):
           and counts['batches_done'] == 0, 'Expected two stationary full trays and no logistics')
 
 
-def check_sequence(events, cycles, rows, *, fixed):
+def check_sequence(events, cycles, rows, *, fixed, resume_target):
     """Consume every command at its issue point, including the final wait before PAUSE."""
     cursor = 0
 
@@ -77,7 +97,8 @@ def check_sequence(events, cycles, rows, *, fixed):
     for i, (cycle, row) in enumerate(zip(cycles, rows, strict=True)):
         if i == 0 or cycles[i-1]['batch'] != cycle['batch']:
             take('WORK_ORDER_APPLIED', 'IDLE', target_part_type=cycle['target'], tray_capacity=capacity)
-        take('OPERATOR_RESUME' if i else 'OPERATOR_START', 'IDLE', target_fsm='ALL', note='dev_test Gazebo')
+        take('OPERATOR_RESUME' if i else 'OPERATOR_START', 'IDLE',
+             target_fsm=resume_target if i else 'ALL', note='dev_test Gazebo')
         transitions = events[cursor:cursor+4]
         cursor += 4
         if i < len(cycles)-1:
@@ -98,6 +119,8 @@ def check_sequence(events, cycles, rows, *, fixed):
 
 
 def central(trial, data, *, live=False):
+    from audit_mixed_hil import check_retention, retention_evidence
+
     cycles = data['cycles']
     check(data.get('team_controller') is True and len(cycles) == 18, 'Incomplete controller trial')
     with (trial/'central/runs.csv').open(newline='') as stream:
@@ -125,6 +148,7 @@ def central(trial, data, *, live=False):
                   and timestamp(end) >= timestamp(snapshot), 'Missing or invalid idle shutdown')
         check_boundary(snapshot, cycles, events[-1])
     check(all(e['fail_code'] == 'NONE' for e in events+rows), 'Unexpected controller fault')
+    check_completions(events, rows)
     check(all(r['recovery_ms'] == r['handover_wait_ms'] == '0' and r['dock_pos_err_mm'] == r['dock_yaw_err_deg'] == ''
               for r in rows), 'Unexpected recovery or docking data')
     orders = [e for e in events if e['event'] == 'WORK_ORDER_APPLIED']
@@ -133,7 +157,12 @@ def central(trial, data, *, live=False):
         order = orders[c['batch']]
         check(order['run_id'] == c['run_id'] and order['meta']['target_part_type'] == c['target'],
               'Wrong work order')
-    check_sequence(events, cycles, rows, fixed=fixed)
+    # Pre-PR #5 recordings used RESUME ALL. Only replay their original scope offline.
+    if 'resume_target' in data:
+        check(fixed and data['resume_target'] == 'CYCLE', 'Invalid resume target')
+    else:
+        check(not live, 'Missing live resume target')
+    check_sequence(events, cycles, rows, fixed=fixed, resume_target=data.get('resume_target', 'ALL'))
     good = [f"ut_{c['part']}_{c['serial']}" for c in cycles if c['slot'] != 'NG_ZONE']
     evidence = retention_evidence(data)
     check_retention(data['final_retention_mm'], good, 'final', seated=data.get('final_seated_delta_mm'),
@@ -147,6 +176,8 @@ def central(trial, data, *, live=False):
 
 
 if __name__ == '__main__':
+    from audit_mixed_hil import audit
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('trial', type=Path)
     parser.add_argument('board', type=Path)

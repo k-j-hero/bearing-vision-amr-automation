@@ -13,7 +13,7 @@ from .geometry import NG_PLATE_HEIGHT_M, add_bearing, conveyor, shape, tag, vec
 
 
 def world(compressed, directory, part, suction=True, loaded=False, closeup=False, trial_count=0,
-          belt_camera=False, route_fixture=False, route_feed=False):
+          belt_camera=False, route_fixture=False, route_feed=False, random_entry=False):
     if route_fixture and (suction or trial_count or loaded):
         raise ValueError('The route fixture requires empty team trays (tray:=reference)')
     if trial_count and not suction:
@@ -59,7 +59,7 @@ def world(compressed, directory, part, suction=True, loaded=False, closeup=False
     if suction:
         save_tray(mesh)
     shape(link, 'table', (0.06, 0.05, table/2), (0.60, 0.80, table), '0.34 0.43 0.48')
-    conveyor(root, link)
+    conveyor(root, link, gate_open=random_entry and route_feed)
     add_overhead(link)
     if belt_camera:
         add_belt_camera(link)

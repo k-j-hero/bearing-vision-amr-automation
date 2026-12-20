@@ -1,0 +1,24 @@
+--- HOST / ARCH / KERNEL ---
+Linux ssafy 5.15.148-tegra #1 SMP PREEMPT Mon Jun 16 08:24:48 PDT 2025 aarch64 aarch64 aarch64 GNU/Linux
+--- JETPACK / L4T ---
+# R36 (release), REVISION: 4.4, GCID: 41062509, BOARD: generic, EABI: aarch64, DATE: Mon Jun 16 16:07:13 UTC 2025
+# KERNEL_VARIANT: oot
+TARGET_USERSPACE_LIB_DIR=nvidia
+TARGET_USERSPACE_LIB_DIR_PATH=usr/lib/aarch64-linux-gnu/nvidia
+--- PYTHON / ROS ---
+Python 3.10.12
+humble
+--- TORCH / CUDA ---
+torch=2.5.0a0+872d972e41.nv24.08 cuda=True Orin
+--- MODELS ---
+total 11M
+-rw-rw-r-- 1 ssafy ssafy  163 Dec 12  2026 SHA256SUMS
+-rw-rw-r-- 1 ssafy ssafy 5.2M Dec 12  2026 sim-mark-v1.pt
+-rw-rw-r-- 1 ssafy ssafy 5.4M Dec 12  2026 yolo11n-coco.pt
+--- DISK ---
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/mmcblk0p1   58G   25G   31G  45% /
+--- USB NET ---
+l4tbr0           UP             192.168.55.1/24 fe80::3cc7:e7ff:fe79:f387/64 fe80::1/128 
+usb0             UP             fe80::fcb6:4cff:fe4e:6ad1/64 
+usb1             UP             fe80::fcb6:4cff:fe4e:6ad3/64

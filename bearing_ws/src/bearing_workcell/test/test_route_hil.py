@@ -158,3 +158,51 @@ def test_result_before_release_feedback_is_correlated_and_bounded(monkeypatch, d
     node.destroy_subscription.assert_called_once_with(node.create_subscription.return_value)
     handle.cancel_goal_async.assert_not_called()
     client.destroy.assert_called_once()
+
+
+def test_random_feed_admission_is_bounded_and_sim_only(monkeypatch):
+    from bearing_workcell import settings
+    request = make_goal()
+    x, y, z = request.pick_x_m, request.pick_y_m, request.pick_z_m
+    request.pick_x_m, request.pick_y_m = x + .015, y - .008
+    monkeypatch.delenv('BEARING_SIM_RANDOM_ENTRY', raising=False)
+    assert not hil_action.stopped_belt_goal(request)
+    monkeypatch.setenv('BEARING_SIM_RANDOM_ENTRY', '1')
+    monkeypatch.setitem(settings.CFG['system'], 'mode', 'sim')
+    assert hil_action.stopped_belt_goal(request)
+    request.pick_z_m = z + .0031
+    assert not hil_action.stopped_belt_goal(request)
+    request.pick_z_m = z
+    request.pick_x_m, request.pick_y_m = x + .0175, y - .010
+    assert not hil_action.stopped_belt_goal(request)
+    request.pick_x_m = float('nan')
+    assert not hil_action.stopped_belt_goal(request)
+    request.pick_x_m, request.pick_y_m = x + .015, y - .008
+    monkeypatch.setitem(settings.CFG['system'], 'mode', 'real')
+    assert not hil_action.stopped_belt_goal(request)
+
+
+def test_open_feed_gate_preserves_collision_and_clears_side_wall():
+    import xml.etree.ElementTree as ET
+    from math import pi
+    from bearing_workcell.geometry import conveyor
+
+    def blade(opened):
+        root = ET.fromstring('<sdf><world/></sdf>')
+        link = ET.Element('link')
+        conveyor(root, link, gate_open=opened)
+        gate = link.find("collision[@name='gate']")
+        wall = link.find("collision[@name='chute1']")
+        pos = list(map(float, gate.findtext('pose').split()))
+        size = list(map(float, gate.findtext('geometry/box/size').split()))
+        wall_top = float(wall.findtext('pose').split()[2]) + float(wall.findtext('geometry/box/size').split()[2])/2
+        return pos, size, wall_top
+
+    default, original, _ = blade(False)
+    opened, blade_size, top = blade(True)
+    assert original == blade_size and default[-1] == pytest.approx(pi/4)
+    assert opened[-1] == pytest.approx(pi/2)
+    assert opened[2] - blade_size[2]/2 > top
+    stop_y = OFFSETS['conveyor_pick_zone'][1]
+    reach = BENCH['spawn_half_range_m'][1] + BENCH['pick_tolerance_m'] + BENCH['bearings']['608ZZ'][1]/2
+    assert opened[1] - blade_size[0]/2 > stop_y + reach

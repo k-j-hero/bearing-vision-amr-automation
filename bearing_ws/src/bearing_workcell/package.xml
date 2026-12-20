@@ -2,12 +2,13 @@
 <package format="3">
   <name>bearing_workcell</name>
   <version>0.1.0</version>
-  <description>Part A conveyor, camera and SO-101 simulation adapters.</description>
+  <description>Part A workcell adapters and field diagnostics.</description>
   <maintainer email="team@bearing-automation.local">Nakyung Lim</maintainer>
   <license>MIT</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
   <buildtool_depend>ament_cmake_python</buildtool_depend>
   <exec_depend>bearing_interfaces</exec_depend>
+  <exec_depend>bearing_workcell_interfaces</exec_depend>
   <exec_depend>ament_index_python</exec_depend>
   <exec_depend>launch</exec_depend>
   <exec_depend>action_msgs</exec_depend>

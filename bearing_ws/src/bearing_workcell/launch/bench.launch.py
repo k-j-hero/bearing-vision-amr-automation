@@ -41,6 +41,9 @@ def setup(context):
     count = int(LaunchConfiguration('trial_picks').perform(context))
     route_fixture = LaunchConfiguration('route_fixture').perform(context) == 'true'
     route_feed = LaunchConfiguration('route_feed').perform(context) == 'true'
+    spawn_seed = int(LaunchConfiguration('spawn_seed').perform(context))
+    if not -1 <= spawn_seed < 2**63 or (spawn_seed != -1 and not route_feed):
+        raise ValueError('Use spawn_seed:=-1 to disable or a nonnegative seed with route_feed:=true')
     if route_feed and not (route_fixture and native):
         raise ValueError('Mixed conveyor requires route_fixture and native_inspection')
     if route_fixture and (mode != 'sim' or count or not hil):
@@ -51,7 +54,7 @@ def setup(context):
         raise ValueError('Handoff trial needs sim, 608ZZ, hil:=true and tray:=team')
     cell = Node(package='bearing_workcell', executable='cell', output='screen',
                 parameters=[{'use_sim_time': mode == 'sim', 'mode': mode, 'compressed': hil, 'part': part,
-                             'trial_picks': count, 'route_feed': route_feed}],
+                             'trial_picks': count, 'route_feed': route_feed, 'spawn_seed': spawn_seed}],
                 on_exit=Shutdown(reason='Part A cell stopped'))
     if mode == 'mock':
         return [cell]
@@ -62,7 +65,8 @@ def setup(context):
     loaded = LaunchConfiguration('loaded').perform(context) == 'true'
     closeup = LaunchConfiguration('closeup').perform(context) == 'true'
     scene.write_text(world(hil and not native, Path(temp.name), part, use_mesh, loaded, closeup,
-                           count, belt_camera=belt, route_fixture=route_fixture, route_feed=route_feed))
+                           count, belt_camera=belt, route_fixture=route_fixture, route_feed=route_feed,
+                           random_entry=spawn_seed >= 0))
     path = Path(temp.name) / 'so101.urdf'
     path.write_text(robot(gazebo=True))
     sdf = path.with_suffix(".sdf")
@@ -98,6 +102,8 @@ def generate_launch_description():
                               description='Auto publishes world to worktable only for the standalone bench.'),
         DeclareLaunchArgument('route_fixture', default_value='false', choices=['true','false']),
         DeclareLaunchArgument('route_feed', default_value='false', choices=['true','false']),
+        DeclareLaunchArgument('spawn_seed', default_value='-1',
+                              description='Random belt entry for route_feed. -1 fixes the nominal entry.'),
         DeclareLaunchArgument('trial_picks', default_value='0', choices=['0', '1', '6']),
         DeclareLaunchArgument('mode', default_value=CFG['system']['mode'], choices=['sim', 'mock']),
         DeclareLaunchArgument('tray', default_value='team', choices=['team', 'reference', 'suction'],

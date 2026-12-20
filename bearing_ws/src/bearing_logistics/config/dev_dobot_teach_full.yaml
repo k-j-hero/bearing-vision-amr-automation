@@ -1,0 +1,9 @@
+# Full-process Gazebo Classic 11 Dobot Magician teach coordinates (world_abs_mm).
+# Calibrated to exact rendered suction_cup.dae lip (-69.1mm below wrist vs -55.0mm IK => +14.1mm offset)
+# and exact Waffle Pi top-plate center (x_local=-64mm behind base_footprint, target_dx=100mm from wall x=-20mm).
+coord_frame: "world_abs_mm"
+table_height_abs_mm: 180.0
+slots_mm:
+  SLOT_A: [195.0, -70.0, 212.0]   # world (45, 95, lip=198mm flush on tray_v2 pad)
+  SLOT_B: [195.0, 70.0, 212.0]    # world (45, 235, lip=198mm flush on tray_v2 pad)
+tb3_dock_mm: [-110.0, 245.0, 232.0]  # world (-260, 410, lip=218mm flush on tray_v2 pad atop deck)

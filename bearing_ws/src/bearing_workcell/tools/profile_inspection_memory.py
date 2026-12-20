@@ -36,6 +36,7 @@ class Replay(Camera):
     """Use production Camera.decode without creating a subscription."""
     def __init__(self, folder):
         self.native_png = False
+        self.belt = False  # This replay is restricted to the original 720p stream.
         self.timeout = timeout('camera_frame')
         self.size = resolution(False)
         files = sorted(folder.glob('*.png'))

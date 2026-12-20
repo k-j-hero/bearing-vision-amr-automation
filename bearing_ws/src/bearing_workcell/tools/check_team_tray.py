@@ -99,7 +99,7 @@ def check_motion():
     """Replay the fixed-fixture transfer with a payload envelope and the new Z."""
     from check_route_transfer import interpolate, path
     from bearing_workcell.arm import joint_limits
-    from bearing_workcell.route_action import RouteArm
+    from bearing_workcell.route_motion import RouteArm
     arm = RouteArm.__new__(RouteArm)
     arm.limits = joint_limits()
     h = BENCH['handoff']

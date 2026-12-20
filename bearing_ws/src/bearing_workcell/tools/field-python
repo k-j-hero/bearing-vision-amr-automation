@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Laptop Plan B. Keep ROS numpy/OpenCV first and append the existing ML environment.
+set -eo pipefail
+root="$(cd -- "$(dirname -- "$0")/../../../.." && pwd -P)"
+cd "$root"
+if [[ -f .vscode/part-a.bash && -z "${CYCLONEDDS_URI:-}" ]]; then
+    source .vscode/part-a.bash
+    export PYTHONPATH="$root/bearing_ws/src/bearing_workcell:$PYTHONPATH:$VIRTUAL_ENV/lib/python3.10/site-packages:$root/.vscode/part-a-training:$(python3 -m site --user-site || true)"
+else
+    if [[ -z "${ROS_DISTRO:-}" ]]; then source /opt/ros/humble/setup.bash; fi
+    if ! ros2 pkg prefix bearing_workcell >/dev/null 2>&1; then
+        source "$root/bearing_ws/install/local_setup.bash"
+    fi
+fi
+export YOLO_OFFLINE=true YOLO_AUTOINSTALL=false YOLO_CONFIG_DIR="$root/logs/dev/ultra"
+exec python3 "$@"

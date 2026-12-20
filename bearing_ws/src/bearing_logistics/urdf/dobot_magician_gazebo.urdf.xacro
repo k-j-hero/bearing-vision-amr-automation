@@ -2,12 +2,14 @@
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="dobot_magician_sim">
   <xacro:arg name="controllers_yaml" default="$(find bearing_logistics)/config/dobot_controllers.yaml"/>
   <xacro:arg name="include_tb3_pad" default="true"/>
+  <xacro:arg name="include_bench" default="true"/>
 
   <link name="world"/>
 
   <!-- L-Cutout Worktable in worktable_marker_frame (world (0,0,0) = ArUco ref marker) -->
   <!-- Cutout keeps x < -0.020, y > +0.240 clear down to floor for Waffle Pi (tb3_dock=[-0.180, +0.410]) -->
   <link name="dobot_bench_link">
+    <xacro:if value="$(arg include_bench)">
     <!-- Right main slab: x in [-0.020..+0.340], y in [-0.080..+0.360], z in [0..0.180] -->
     <visual>
       <origin xyz="0.160 0.140 0.090" rpy="0 0 0"/>
@@ -59,6 +61,7 @@
         <geometry><box size="0.140 0.136 0.200"/></geometry>
         <material name="tb3_amber"><color rgba="0.85 0.58 0.12 1.0"/></material>
       </visual>
+    </xacro:if>
     </xacro:if>
     <inertial>
       <origin xyz="0.05 0.12 0.09" rpy="0 0 0"/>

@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import shutil
 from tempfile import NamedTemporaryFile
-from threading import BoundedSemaphore, Lock
+from threading import BoundedSemaphore, Event, Lock
 
 
 def dev_path(path, *, root=None, system=None):
@@ -35,6 +35,10 @@ def new_run(root, kind):
     folder.mkdir(parents=True, mode=0o700, exist_ok=False)
     for src in (INTERFACES/'config/config.yaml', SHARE/'config/bench.yaml'):
         shutil.copyfile(src, folder/src.name)
+    if kind == 'field':
+        # field_host activates the reviewed, measured copy in process memory only.
+        import yaml
+        (folder/'config.yaml').write_text(yaml.safe_dump(CFG, sort_keys=False))
     if (SHARE/'config/hardware.yaml').is_file():
         shutil.copyfile(SHARE/'config/hardware.yaml', folder/'hardware.yaml')
     return folder
@@ -117,6 +121,20 @@ def read_records(folder, kind, *, digest=None):
     return rows
 
 
+class InspectionTrace(dict):
+    """A pending response shared only with the bounded diagnostic workers."""
+    def __init__(self, **fields):
+        super().__init__(fields)
+        self.ready = Event()
+
+    def snapshot(self):
+        # Wait on the consumer thread only. Never block the service on disk or JPEG.
+        from .settings import timeout
+        if not self.ready.wait(timeout('inspect_service')) or 'result' not in self:
+            raise TimeoutError('Missing final inspection response')
+        return self.copy()
+
+
 class Evidence:
     """At most four captures waiting for disk. Dropped evidence never delays control."""
     def __init__(self, root, error):
@@ -130,9 +148,10 @@ class Evidence:
         if not self.slots.acquire(blocking=False):
             self.error('Evidence queue full, skipped sample')
             return
-        def write():
+        def write(record):
             try:
                 import cv2
+                details = record.snapshot() if isinstance(record, InspectionTrace) else record.copy()
                 if shutil.disk_usage(self.root).free < 256*1024**2:
                     raise OSError('Low disk space')
                 if type(details['received_ns']) is not int or details['received_ns'] < 0:
@@ -144,7 +163,7 @@ class Evidence:
                     frame, info = alternate
                     payload = bytes(frame.data)
                     (directory/'alternate.png').write_bytes(payload)
-                    other = details['alternate']
+                    other = details['alternate'] = details['alternate'].copy()
                     other.update(camera=metadata(info), sha256=sha256(payload).hexdigest(),
                                  source_file='alternate.png')
                     crop = other.pop('roi', None)
@@ -164,7 +183,11 @@ class Evidence:
                 self.error(f'Evidence lost: {exc}')
             finally:
                 self.slots.release()
-        self.pool.submit(write)
+        try:
+            self.pool.submit(write, details)
+        except RuntimeError as exc:
+            self.slots.release()
+            self.error(f'Evidence lost: {exc}')
 
     def close(self):
         self.pool.shutdown()

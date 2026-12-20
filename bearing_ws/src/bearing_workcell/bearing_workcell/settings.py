@@ -1,4 +1,5 @@
 """Read the installed contract and local fixture dimensions separately."""
+from math import hypot, isfinite
 from pathlib import Path
 import os
 import xml.etree.ElementTree as ET
@@ -18,8 +19,13 @@ UNIT = NET['conveyor_modbus_unit_id']
 PORT = NET['conveyor_modbus_port']
 LOCAL = 'localhost'
 ARM = ('shoulder_pan', 'shoulder_lift', 'elbow_flex', 'wrist_flex', 'wrist_roll', 'gripper')
+BELT_FRAME = 'belt_camera_optical_frame'
 TRAJECTORY = '/so101/joint_trajectory_controller/joint_trajectory'
 STATES = '/so101/joint_states'
+
+
+def is_belt_frame(info):
+    return getattr(getattr(info, 'header', None), 'frame_id', None) == BELT_FRAME
 
 
 def local_only():
@@ -50,3 +56,22 @@ def bearing_position(fraction, part='608ZZ'):
     travel = BENCH['belt_length_m'] - 2 * BENCH['belt_end_margin_m']
     return (x, y - (1 - fraction) * travel,
             OFFSETS['table_height_abs'] + z + BENCH['bearings'][part][2] / 2)
+
+
+def sim_entry_window():
+    """Half-widths of the opt-in simulated loose feed, never a field tolerance."""
+    if (os.getenv('BEARING_SIM_RANDOM_ENTRY') != '1' or
+            CFG['system']['mode'] not in ('sim', 'mock')):
+        return 0., 0.
+    x, y = BENCH['spawn_half_range_m']
+    if not (0 <= x <= .015 and 0 <= y <= .008):
+        raise ValueError('Invalid simulated entry envelope')
+    return x, y
+
+
+def entry_error_m(dx, dy, dz=0.):
+    """Distance to the entry rectangle. Z and part-to-gripper checks remain tight."""
+    if not all(isfinite(v) for v in (dx, dy, dz)):
+        return float('inf')
+    x, y = sim_entry_window()
+    return hypot(max(0., abs(dx)-x), max(0., abs(dy)-y), dz)
