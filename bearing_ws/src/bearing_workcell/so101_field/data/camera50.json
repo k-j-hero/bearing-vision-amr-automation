@@ -1,0 +1,42 @@
+{
+  "offline_only": true,
+  "robot_targets_valid": false,
+  "marker_id": 0,
+  "marker_side_mm": 50,
+  "drawing_side_px": 105.10623168945312,
+  "drawing_100mm_px": 210.0,
+  "seat_z_mm_assumption": 11,
+  "pick_surface_mm": 60,
+  "part_height_mm": 7,
+  "source_estimated_xy_mm": [
+    200.81544732956206,
+    -33.55257903089108
+  ],
+  "camera": "scan12, fixed 1280x720; not independently surveyed",
+  "focal_px": 1064.2487420531713,
+  "radial_k1": -0.5389134237416677,
+  "optical_pose_rvec_tvec_mm": [
+    2.735990479152417,
+    0.00817475588622367,
+    -0.04902758502765023,
+    -20.379615618542825,
+    70.49323260377807,
+    575.4914958400446
+  ],
+  "tray_centers_xy_yaw_mm_rad": [
+    [
+      43.938934031981205,
+      96.0802073256601,
+      -0.004647281493673357
+    ],
+    [
+      45.490661736306684,
+      234.884866843425,
+      -0.013008861425591347
+    ]
+  ],
+  "max_heldout_mm": 0.23833696974520932,
+  "occluded": [
+    "B3"
+  ]
+}

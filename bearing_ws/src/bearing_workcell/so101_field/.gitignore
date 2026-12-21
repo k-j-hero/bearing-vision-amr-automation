@@ -1,0 +1,9 @@
+# Unreviewed site data and local port lock
+/cell/
+/.port.lock
+/so101-check-*.json
+/session-*.jsonl
+/*.review.json
+/permit.json
+/empty.png
+/full.png

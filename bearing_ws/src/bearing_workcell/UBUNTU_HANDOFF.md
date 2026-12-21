@@ -1,5 +1,20 @@
 # 임나경 · Ubuntu 22.04 파트 A 인수인계
 
+## 2026-12-22 · SO-101 단독 적재 이어가기
+
+먼저 [A1~B6 실험 안내](so101_field/README.md)와 [시작 장애 및 현장 잔여 항목](so101_field/CHECK_FIRST.md)을 확인한다. 원격 브랜치는 `feat/a-v3-field-validation`이다. 기존 작업 폴더에서 변경 사항을 보존하고 현재 브랜치가 맞는지 확인한 후, 저장소 루트에서 다음 순서로 모의 시험을 진행한다.
+
+```bash
+git status -sb
+git pull --ff-only origin feat/a-v3-field-validation
+cd bearing_ws/src/bearing_workcell/so101_field
+bash selftest.sh
+python3 demo.py
+python3 so101.py review
+```
+
+장치가 연결된 노트북에서는 별도 LeRobot 환경에서 `python3 jetson.py`로 남아 있는 설정을 찾고 `bash diagnose.sh cell`로 상태를 확인한다. `python3 start.py cell`은 모터 목표를 보내지 않는다. 자동 실행은 실물 검증까지 보류한다. 기존 현장 양식과 별개인 실험용 폴더이며 실측을 마친 cell 폴더는 배포되지 않는다. **팀 배포의 permit.json 검사와 중앙 제어는 변경하지 않았다.**
+
 ## 2026-12-21 현장 시험 인계
 
 집에서 팀 저장소의 `feat/a-v3-field-validation`을 받아 이 절과 [공통 실험 기록](../../../docs/logs/EXPERIMENT_WORKLOG.md)의 12월 21일 항목을 확인한다. 아래 Git 명령은 로컬에 같은 브랜치가 있는 경우 원격 변경을 빠른 전진 방식으로 받는다. 새 복제본에서는 `git switch --track origin/feat/a-v3-field-validation`으로 브랜치를 만든다.

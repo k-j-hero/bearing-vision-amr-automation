@@ -1,0 +1,28 @@
+{
+  "pocket": "A1",
+  "origin": "A1-center.json",
+  "radius_px": null,
+  "max_delta_tick": null,
+  "samples": [
+    [
+      null,
+      null,
+      "A1-xplus.json"
+    ],
+    [
+      null,
+      null,
+      "A1-xminus.json"
+    ],
+    [
+      null,
+      null,
+      "A1-yplus.json"
+    ],
+    [
+      null,
+      null,
+      "A1-yminus.json"
+    ]
+  ]
+}

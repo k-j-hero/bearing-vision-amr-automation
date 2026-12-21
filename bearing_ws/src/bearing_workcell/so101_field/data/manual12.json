@@ -1,0 +1,277 @@
+{
+  "date": "2026-12-21",
+  "mode": "manual_readback_only",
+  "robot_targets_valid": false,
+  "mapping": "A near marker, B far. Each 1-3 bottom row, 4-6 top row from left to right. Software index = label number minus one.",
+  "camera_assumptions_mm": {
+    "marker": 50,
+    "seat": 11
+  },
+  "diagnostic_model": "project FK, tick zero 2048 and signs +1 assumed; planar rigid fit on 11 other points; not physical placement error",
+  "observations": [
+    {
+      "pocket": "A1",
+      "software_index": 0,
+      "KST": "17:04:00.620",
+      "position_ticks": {
+        "shoulder_pan": 1753,
+        "shoulder_lift": 2244,
+        "elbow_flex": 2025,
+        "wrist_flex": 2796,
+        "wrist_roll": 1722,
+        "gripper": 2189
+      },
+      "frames": 4,
+      "stationary_samples": 7,
+      "span_s": 1.023,
+      "top_reference_xy_mm": [
+        8.71,
+        69.14
+      ],
+      "source_image": "A1/check.jpg",
+      "held_out_model_difference_mm": 6.965
+    },
+    {
+      "pocket": "A2",
+      "software_index": 1,
+      "KST": "17:04:30.394",
+      "position_ticks": {
+        "shoulder_pan": 1693,
+        "shoulder_lift": 2208,
+        "elbow_flex": 2103,
+        "wrist_flex": 2845,
+        "wrist_roll": 1721,
+        "gripper": 2189
+      },
+      "frames": 3,
+      "stationary_samples": 7,
+      "span_s": 1.019,
+      "top_reference_xy_mm": [
+        43.71,
+        69.03
+      ],
+      "source_image": "A2/check.jpg",
+      "held_out_model_difference_mm": 11.688
+    },
+    {
+      "pocket": "A3",
+      "software_index": 2,
+      "KST": "17:04:59.003",
+      "position_ticks": {
+        "shoulder_pan": 1626,
+        "shoulder_lift": 2026,
+        "elbow_flex": 2325,
+        "wrist_flex": 2781,
+        "wrist_roll": 1720,
+        "gripper": 2189
+      },
+      "frames": 3,
+      "stationary_samples": 7,
+      "span_s": 1.023,
+      "top_reference_xy_mm": [
+        78.71,
+        68.93
+      ],
+      "source_image": "A3/check.jpg",
+      "held_out_model_difference_mm": 14.168
+    },
+    {
+      "pocket": "A4",
+      "software_index": 3,
+      "KST": "17:05:32.786",
+      "position_ticks": {
+        "shoulder_pan": 1893,
+        "shoulder_lift": 2135,
+        "elbow_flex": 2192,
+        "wrist_flex": 2715,
+        "wrist_roll": 1881,
+        "gripper": 2189
+      },
+      "frames": 2,
+      "stationary_samples": 7,
+      "span_s": 1.013,
+      "top_reference_xy_mm": [
+        8.88,
+        123.14
+      ],
+      "source_image": "A4/check.jpg",
+      "held_out_model_difference_mm": 8.594
+    },
+    {
+      "pocket": "A5",
+      "software_index": 4,
+      "KST": "17:06:00.288",
+      "position_ticks": {
+        "shoulder_pan": 1866,
+        "shoulder_lift": 2120,
+        "elbow_flex": 2242,
+        "wrist_flex": 2814,
+        "wrist_roll": 1882,
+        "gripper": 2190
+      },
+      "frames": 4,
+      "stationary_samples": 7,
+      "span_s": 1.025,
+      "top_reference_xy_mm": [
+        43.88,
+        123.03
+      ],
+      "source_image": "A5/check.jpg",
+      "held_out_model_difference_mm": 5.944
+    },
+    {
+      "pocket": "A6",
+      "software_index": 5,
+      "KST": "17:06:19.900",
+      "position_ticks": {
+        "shoulder_pan": 1819,
+        "shoulder_lift": 1930,
+        "elbow_flex": 2438,
+        "wrist_flex": 2804,
+        "wrist_roll": 1878,
+        "gripper": 2190
+      },
+      "frames": 2,
+      "stationary_samples": 7,
+      "span_s": 1.012,
+      "top_reference_xy_mm": [
+        78.88,
+        122.93
+      ],
+      "source_image": "A6/check.jpg",
+      "held_out_model_difference_mm": 8.388
+    },
+    {
+      "pocket": "B1",
+      "software_index": 0,
+      "KST": "17:06:44.142",
+      "position_ticks": {
+        "shoulder_pan": 2160,
+        "shoulder_lift": 2076,
+        "elbow_flex": 2281,
+        "wrist_flex": 2669,
+        "wrist_roll": 2165,
+        "gripper": 2188
+      },
+      "frames": 3,
+      "stationary_samples": 7,
+      "span_s": 1.028,
+      "top_reference_xy_mm": [
+        9.96,
+        208.2
+      ],
+      "source_image": "B1/check.jpg",
+      "held_out_model_difference_mm": 1.65
+    },
+    {
+      "pocket": "B2",
+      "software_index": 1,
+      "KST": "17:07:09.219",
+      "position_ticks": {
+        "shoulder_pan": 2190,
+        "shoulder_lift": 2067,
+        "elbow_flex": 2281,
+        "wrist_flex": 2809,
+        "wrist_roll": 2169,
+        "gripper": 2188
+      },
+      "frames": 3,
+      "stationary_samples": 7,
+      "span_s": 1.025,
+      "top_reference_xy_mm": [
+        44.96,
+        207.64
+      ],
+      "source_image": "B2/check.jpg",
+      "held_out_model_difference_mm": 5.61
+    },
+    {
+      "pocket": "B3",
+      "software_index": 2,
+      "KST": "17:07:30.192",
+      "position_ticks": {
+        "shoulder_pan": 2218,
+        "shoulder_lift": 1822,
+        "elbow_flex": 2536,
+        "wrist_flex": 2747,
+        "wrist_roll": 2223,
+        "gripper": 2188
+      },
+      "frames": 3,
+      "stationary_samples": 7,
+      "span_s": 1.025,
+      "top_reference_xy_mm": [
+        79.95,
+        207.09
+      ],
+      "source_image": "B3/check.jpg",
+      "held_out_model_difference_mm": 7.783
+    },
+    {
+      "pocket": "B4",
+      "software_index": 3,
+      "KST": "17:07:56.359",
+      "position_ticks": {
+        "shoulder_pan": 2333,
+        "shoulder_lift": 2109,
+        "elbow_flex": 2232,
+        "wrist_flex": 2639,
+        "wrist_roll": 2312,
+        "gripper": 2188
+      },
+      "frames": 2,
+      "stationary_samples": 7,
+      "span_s": 1.019,
+      "top_reference_xy_mm": [
+        10.82,
+        262.19
+      ],
+      "source_image": "B4/check.jpg",
+      "held_out_model_difference_mm": 13.317
+    },
+    {
+      "pocket": "B5",
+      "software_index": 4,
+      "KST": "17:08:12.418",
+      "position_ticks": {
+        "shoulder_pan": 2376,
+        "shoulder_lift": 2113,
+        "elbow_flex": 2231,
+        "wrist_flex": 2766,
+        "wrist_roll": 2399,
+        "gripper": 2188
+      },
+      "frames": 3,
+      "stationary_samples": 7,
+      "span_s": 1.02,
+      "top_reference_xy_mm": [
+        45.81,
+        261.64
+      ],
+      "source_image": "B5/check.jpg",
+      "held_out_model_difference_mm": 12.47
+    },
+    {
+      "pocket": "B6",
+      "software_index": 5,
+      "KST": "17:08:33.662",
+      "position_ticks": {
+        "shoulder_pan": 2450,
+        "shoulder_lift": 2011,
+        "elbow_flex": 2369,
+        "wrist_flex": 2778,
+        "wrist_roll": 2493,
+        "gripper": 2188
+      },
+      "frames": 2,
+      "stationary_samples": 7,
+      "span_s": 1.017,
+      "top_reference_xy_mm": [
+        80.81,
+        261.08
+      ],
+      "source_image": "B6/check.jpg",
+      "held_out_model_difference_mm": 15.604
+    }
+  ]
+}
