@@ -75,8 +75,24 @@ def test_profile(config, measured):
     assert not motor.enabled and not motor.high
 
 
+def test_frequency_ceiling(config, measured):
+    assert config['conveyor']['max_step_freq_hz'] == 500
+    profile = field.Profile.load(config, dict(measured, cruise_hz=500))
+    assert min(profile.periods()) == pytest.approx(1 / 500)
+    assert field.Profile.load(config, measured).cruise == measured['cruise_hz']
+    with pytest.raises(ValueError):
+        field.Profile.load(config, dict(measured, cruise_hz=500, min_phase_us=1001))
+
+
+@pytest.mark.parametrize('cap,cruise', [(350, 351), (500, 501), (501, 501)])
+def test_reject_frequency_over_limit(config, measured, cap, cruise):
+    config['conveyor']['max_step_freq_hz'] = cap
+    with pytest.raises(ValueError):
+        field.Profile.load(config, dict(measured, cruise_hz=cruise))
+
+
 @pytest.mark.parametrize('key,value', [
-    ('confirmed_step_pulses', 0), ('confirmed_step_pulses', 900), ('cruise_hz', 351),
+    ('confirmed_step_pulses', 0), ('confirmed_step_pulses', 900),
     ('start_hz', None), ('start_hz', False), ('start_hz', float('nan')),
     ('ramp_pulses', 401), ('settle_ms', 5000), ('min_phase_us', 1800),
     ('setup_ms', -1), ('setup_ms', float('inf'))])

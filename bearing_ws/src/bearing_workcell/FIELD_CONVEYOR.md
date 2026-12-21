@@ -68,7 +68,7 @@ settle_ms: null
 | chip, offsets | 실제 GPIO 칩 장치 경로와 해당 칩의 고유 라인 오프셋. 물리 핀 번호와의 대응을 확인한다. |
 | active_levels | 각 신호가 활성일 때의 전기 레벨 0 또는 1. direction은 공급 방향이다. fault와 estop은 외부 드라이버 이상과 정지 상태를 나타내는 별도 입력이다. |
 | confirmed_step_pulses | 한 번 공급에 사용한 총 펄스 수. `--config`로 지정한 현장 설정과 다르면 기동을 차단한다. |
-| start_hz, cruise_hz, ramp_pulses | 시작 주파수, 운전 주파수, 양 끝 각각의 가감속 구간 펄스 수. 팀 주파수 상한은 350 Hz다. |
+| start_hz, cruise_hz, ramp_pulses | 시작 주파수, 운전 주파수, 양 끝 각각의 가감속 구간 펄스 수. 코드상 상한은 500 Hz다. 현장 설정의 상한이 더 낮으면 그 값을 적용한다. 실제 운전 주파수는 별도로 지정하며 500 Hz 실물 운전은 미검증이다. |
 | min_phase_us | 드라이버가 요구하는 최소 활성·비활성 유지 시간 중 더 긴 값이다. |
 | setup_ms, settle_ms | 출력 허용 후 첫 펄스까지의 대기, 출력 해제 후 정지 안정화 대기다. |
 

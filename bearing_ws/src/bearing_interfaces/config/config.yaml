@@ -83,7 +83,7 @@ docking:
 conveyor:
   mode: "static"                   # "static" (정지형 확정; constant는 Future Work)
   step_pulses: 800                 # 정지형 1회 공급 스텝 수 (실물 튜닝값)
-  max_step_freq_hz: 350            # RP5 libgpiod 탈조 방지 보수적 주파수 상한
+  max_step_freq_hz: 500            # 코드상 주파수 상한. 실물 운전 주파수는 현장 cruise_hz로 별도 지정
   max_empty_steps: 3               # NO_PART 연속 발생 시 IDLE 대기 전환 기준
 
 vision:

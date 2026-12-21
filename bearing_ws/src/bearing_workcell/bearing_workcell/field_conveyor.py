@@ -53,7 +53,7 @@ class Profile:
         start = positive('start_hz', field['start_hz'])
         cruise = positive('cruise_hz', field['cruise_hz'])
         ramp = positive('ramp_pulses', field['ramp_pulses'], integer=True)
-        if (not start <= cruise <= cap <= 350 or 2*ramp >= count or
+        if (not start <= cruise <= cap <= 500 or 2*ramp >= count or
                 count >= deadline*cruise or io > 1 or deadline > 5):
             raise ValueError('Outside the field conveyor timing envelope')
         minimum = positive('min_phase_us', field['min_phase_us']) / 1e6
