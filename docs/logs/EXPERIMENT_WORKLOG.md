@@ -1106,3 +1106,9 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
 - **20261221-NET01 · 실물 Jetson 전용망 단절 재발** · Ubuntu_setting. 노트북 전용 AP 서비스는 active, 17시 53분 27초 Jetson 재연결 시도 직후 AP 로그 deauthenticated due to local deauth request. 기존 SSH 소켓은 사라졌고 새 SSH 연결은 Connection timed out, 마지막 종료 요청은 No route to host로 Jetson에 전달되지 않았다. 전용망 ping 0/2, 두 카메라 HTTP 204, USB 네트워크 인터페이스 미인식. AP 연결 이력만으로 Jetson 전원 상태나 원인을 판단할 수 없다. 원격 종료 불가, 현장 전원 상태 확인 필요.
 - **20261221-ARM02 · 빈 집게 A1 시험 중단** · 읽기 전용 시작 상태 조회가 전용망 단절로 실패했다. 이후 사용자 지시에 따라 A1 작업을 중단하고 종료를 시도했다. 소암 이동·토크 설정 명령 없음. 현장 제어 설정 변경 없음.
 - **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261221/so101/empty-a1/ 아래 network.log, shutdown.log, read-jetson-wifi.err.
+
+## 2026-12-21 18시 02분 KST · 파트 A · 다른 노트북 검토용 백업
+
+- **20261221-HANDOFF01 · 복원용 백업** · Ubuntu_setting 및 파트 A 저장소와 별도 a-logistics-view 작업 트리. 검토본 첫 생성에서 공통 저장소의 현장 양식 경로가 없어 tar가 실패했다. Ubuntu_setting 당일 결과 폴더에 실제 양식이 있음을 확인하고 압축 입력을 정정했다. 가져온 SO-101 모델의 기존 공백은 원본 URDF SHA-256 대조 후 보존했다.
+- **재검증** · 203 MiB 검토본에서 Git 번들 복제, 별도 작업 트리 패치 apply --check, 압축 목록 및 SHA-256 검사를 통과했다. 단일 파일 Drive 업로드는 100 MiB 제한으로 HTTP 413을 받았다. 3개로 분할해 비공개 사용자 폴더에 올렸고 분할 파일 3개와 복원 안내·체크섬 총 5개의 로컬 값과 Drive SHA-256이 일치했다. 과거 원본을 포함한 34 GiB 전체본은 노트북에 보관했고 압축 목록 250,071개 및 SHA-256 생성 확인. 용량이 큰 전체본과 별도로 당일 현장 원본을 검토본에서 조회할 수 있다.
+- **증빙** · 현장 노트북 ~/Downloads/bearing-backup-20261221/의 REVIEW.sha256, WORKSPACE.sha256, review.inventory, workspace.inventory, recovery/README.md.
