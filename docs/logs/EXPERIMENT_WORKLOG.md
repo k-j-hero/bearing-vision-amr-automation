@@ -1100,3 +1100,9 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
 - **20261221-HANDOFF01** · Ubuntu 22.04 노트북, feat/a-v3-field-validation. Ubuntu_setting은 Git 저장소가 아니어서 공통 로그가 있는 원본 저장소에서 변경을 대조했다. 컨베이어 코드상 500 Hz 상한과 기존 호환성 경계 조건을 확인했다. 팀 실물 명세는 350 Hz이며 실물 적용 검수는 남아 있다. SO-101의 팀 배포 허가 접점과 단독 LeRobot 경로의 차이, 새 손목 범위 및 A1 경로 미검증 사항을 인계 문서에 반영했다.
 - **오프라인 재시험** · ROS 2 Humble 및 프로젝트 Python 3.10에서 pytest 플러그인 자동 로드를 끄고 작업 셀 1,836건 통과, 6건 건너뜀. CycloneDDS 로컬 전용 시험에 필요한 미들웨어 파일을 이 환경에서 찾지 못했다. PyTorch 모의 피킹 단위 시험 3건 통과. MES 시험의 표준 venv는 ensurepip 부재로 실패해 uv 가상환경에서 다시 실행, 단위 시험 2건 통과 및 PostgreSQL/Redis 시험 3건 건너뜀. 실물 접속·구동 및 GPU 재학습 없음.
 - **증빙** · bearing_ws/src/bearing_workcell/UBUNTU_HANDOFF.md, test/test_field_conveyor.py, mes/test_agent.py, pick_lab/test_learning.py.
+
+## 2026-12-21 17시 55분~17시 57분 KST · 파트 A · Jetson 접속 단절과 종료 요청
+
+- **20261221-NET01 · 실물 Jetson 전용망 단절 재발** · Ubuntu_setting. 노트북 전용 AP 서비스는 active, 17시 53분 27초 Jetson 재연결 시도 직후 AP 로그 deauthenticated due to local deauth request. 기존 SSH 소켓은 사라졌고 새 SSH 연결은 Connection timed out, 마지막 종료 요청은 No route to host로 Jetson에 전달되지 않았다. 전용망 ping 0/2, 두 카메라 HTTP 204, USB 네트워크 인터페이스 미인식. AP 연결 이력만으로 Jetson 전원 상태나 원인을 판단할 수 없다. 원격 종료 불가, 현장 전원 상태 확인 필요.
+- **20261221-ARM02 · 빈 집게 A1 시험 중단** · 읽기 전용 시작 상태 조회가 전용망 단절로 실패했다. 이후 사용자 지시에 따라 A1 작업을 중단하고 종료를 시도했다. 소암 이동·토크 설정 명령 없음. 현장 제어 설정 변경 없음.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261221/so101/empty-a1/ 아래 network.log, shutdown.log, read-jetson-wifi.err.
