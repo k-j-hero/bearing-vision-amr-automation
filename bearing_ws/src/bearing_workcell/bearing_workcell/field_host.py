@@ -17,7 +17,7 @@ from .field_permit import PermitLine
 from .settings import ARM, CFG, INTERFACES, SHARE, timeout
 from .tray_profile import SUCTION_V2, TEAM_PRINT
 
-FILES = ('survey', 'axes', 'routes', 'tray', 'weights', 'evaluation')
+FILES = ('survey', 'axes', 'routes', 'tray', 'weights', 'evaluation', 'belt')
 CONFIG = INTERFACES / 'config/config.yaml'
 
 
@@ -60,9 +60,11 @@ def write_new(path, data):
 
 def templates(folder, tray_profile=SUCTION_V2):
     from .field_arm import Axis
+    from .field_belt import template as belt_template
     from .field_calibration import template
     folder.mkdir(parents=True, exist_ok=False)
     write_new(folder/'measurements.json', template(tray_profile=tray_profile))
+    write_new(folder/'belt.json', belt_template())
     write_new(folder/'axes.json', {name: {f.name: None for f in fields(Axis)} for name in ARM})
     write_new(folder/'permit.json', {f.name: None for f in fields(PermitLine)})
     write_new(folder/'wiring.json', dict(
@@ -75,7 +77,9 @@ def templates(folder, tray_profile=SUCTION_V2):
 
 
 def prepare(args, config):
+    from .field_belt import check_belt
     from .field_vision import digest
+    check_belt(json.loads(args.belt.read_text()), json.loads(args.survey.read_text()))
     line = json.loads(args.permit.read_text())
     PermitLine(**line)
     if not isfinite(args.place_uncertainty_m) or args.place_uncertainty_m <= 0:
@@ -86,6 +90,9 @@ def prepare(args, config):
     for key in FILES:
         path = getattr(args, key).resolve(strict=True)
         report[key] = dict(path=os.path.relpath(path, args.out.resolve().parent), sha256=digest(path))
+    route_data = json.loads(args.routes.read_text())
+    if not isinstance(route_data, dict) or route_data.get('belt_sha256') != report['belt']['sha256']:
+        raise ValueError('Recheck taught routes with the current belt.json')
     write_new(args.out, report)
     print('Review required. Candidate only:', args.out)
 
@@ -148,6 +155,9 @@ def main(argv=None):
     blank = commands.add_parser('template')
     blank.add_argument('folder', type=Path)
     blank.add_argument('--tray-profile', choices=(SUCTION_V2, TEAM_PRINT), default=SUCTION_V2)
+    belt = commands.add_parser('check-belt', help='Review the measured conveyor without motion')
+    for key in ('config', 'survey', 'belt'):
+        belt.add_argument('--'+key, required=True, type=Path)
     build = commands.add_parser('prepare')
     for key in (*FILES, 'permit', 'out'):
         build.add_argument('--'+key, required=True, type=Path)
@@ -166,6 +176,11 @@ def main(argv=None):
             return 0
         config = yaml.safe_load(args.config.read_text())
         activate(config)
+        if args.command == 'check-belt':
+            from .field_belt import check_belt
+            result = check_belt(json.loads(args.belt.read_text()), json.loads(args.survey.read_text()))
+            print(json.dumps(dict(motion_enabled=False, belt=result), allow_nan=False))
+            return 0
         if args.command == 'prepare':
             prepare(args, config)
             return 0
@@ -175,7 +190,8 @@ def main(argv=None):
         if args.command == 'check':
             survey, routes, axes, _, _ = load_manifest(args.manifest, args.approved_sha256)
             print(json.dumps(dict(validation='passed', motion_enabled=False, axes=len(axes),
-                                  routes=len(routes), xy_error_mm=survey['print_fit']['xy_error_mm'])))
+                                  routes=len(routes), xy_error_mm=survey['print_fit']['xy_error_mm'],
+                                  belt=survey['belt_check'])))
         else:
             serve(args.manifest, args.approved_sha256, line)
         return 0

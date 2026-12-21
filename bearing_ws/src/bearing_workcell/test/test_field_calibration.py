@@ -78,6 +78,28 @@ def test_detect_real_marker_and_teach_without_mutation():
         assert result['checks'][name]['max_mm'] < 1.5
 
 
+def test_printed_mat_axes_preserve_world_coordinates_and_live_checks():
+    from bearing_workcell.field_vision import checked_pose
+    bgr, info, measured, _ = scene()
+    original = fc.calibrate(bgr, info, measured)
+    # Same synthetic installation, with the printed pattern turned one quarter.
+    bgr[153:243, 352:442] = np.rot90(bgr[153:243, 352:442], -1).copy()
+    with pytest.raises(CalibrationError):
+        fc.calibrate(bgr, info, measured)
+    for axes in (None, 'automatic'):
+        with pytest.raises(CalibrationError, match='marker_axes'):
+            fc.calibrate(bgr, info, dict(measured, marker_axes=axes))
+    survey = fc.calibrate(bgr, info, dict(measured, marker_axes='x_right_y_up'))
+    assert survey['marker']['marker_axes'] == 'x_right_y_up'
+    survey['serial'] = 'TEST'
+    pose = checked_pose(bgr, info, 'TEST', survey)
+    assert pose.origin == pytest.approx(original['workspace_offsets_m']['camera_d435i'], abs=.0001)
+    assert survey['checks']['belt']['max_mm'] < 1.5
+    survey['marker']['marker_axes'] = 'x_down_y_right'
+    with pytest.raises(CalibrationError):
+        checked_pose(bgr, info, 'TEST', survey)
+
+
 def test_suction_template_and_measured_grid(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     root = Path('logs/dev/survey')

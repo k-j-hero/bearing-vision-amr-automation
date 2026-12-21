@@ -1,6 +1,6 @@
 # 장비 인수와 실물 자동 운전 준비
 
-2026-12-19 · 파트 A · 시험 모드 `real/dev_test` · 공식 실험 전
+2026-12-21 · 파트 A · 시험 모드 `real/dev_test` · 공식 실험 전
 
 **팀 저장소에서는 1~2절의 파트 A 양식 작성과 파일 검사까지 진행한다.** `integration/` 스크립트와 3절의 기동 조건을 갖춘 중앙 제어기·두봇 노드는 별도 현장 배포본에만 해당한다. 팀 저장소의 파트 B 노드에 3절을 적용하지 않는다.
 
@@ -21,34 +21,38 @@ ros2 interface show bearing_workcell_interfaces/srv/VerifyPlace
 ```bash
 site=logs/dev/site
 python3 -m bearing_workcell.field_host template "$site" --tray-profile suction_tray_v2
+python3 -m bearing_workcell.field_routes template --with-insertion --out "$site/taught.json"
 python3 bearing_ws/src/bearing_workcell/tools/field_tray.py --folder "$site/tray" --tray-profile suction_tray_v2
 cp -n "$site/tray/measurements-template.json" "$site/tray-measurements.json"
 ```
 
-**별도 현장 배포본**에서는 `bash integration/init_site.sh`로 통합 양식을 만든다. 더미 포함 시험은 처음부터 `--require-dummy`를 추가한다. 출력된 `SITE=logs/dev/site-…/measure` 경로를 2절의 설치 자료 폴더로 사용한다.
+더미 포함 시험은 `field_routes`의 `template`, `prepare`, `check`에 각각 `--require-dummy`를 추가한다. **별도 현장 배포본**에서는 `bash integration/init_site.sh`로 통합 양식을 만들고 출력된 `SITE=logs/dev/site-…/measure`를 사용한다. 구버전은 V3 양식과 검사 지원 여부를 먼저 확인한다.
 
 | 준비 대상 | 현장 입력과 검증 |
 |---|---|
 | 환경 | 생성한 `config.yaml` 사본에서만 `real/dev_test`, `logs/dev`, 6구, 정지형 공급, 전용 IP, 직렬 포트, 실제 지도상의 AMR 목적지와 하역 방식을 확인한다. 작업자가 내리는 경우 `amr_waypoints.dropoff_mode`를 `manual`로 설정한다. 공동 설정 파일과 제한값을 유지한다. |
 | 정지·허가 | `permit.json`에는 Jetson이 **읽는** 독립 구동 허가 접점의 GPIO 장치 경로, 회선 번호와 허가 레벨을 넣는다. 전원 차단·단선 상태의 차단 동작과 입력 전압을 확인한다. 이 접점은 이번 실행기에 추가한 현장 조건이다. 핀 번호를 추정하지 않는다. 컨베이어 RPi의 `wiring.json`은 별도다. [모터와 접점](FIELD_CONVEYOR.md) |
-| 카메라·작업대 | [D435i](FIELD_CAMERA.md)와 [보정](FIELD_CALIBRATION.md)의 `out`에 `site` 폴더를 사용한다. 준비된 `measurements.json`을 채우고 `capture → fit → apply`를 거쳐 `candidate.json`과 `measured.yaml`을 확보한다. 이후 모든 장비와 검사에 같은 실측 설정을 쓴다. |
+| 카메라·작업대 | [보정](FIELD_CALIBRATION.md)에서 `out="$site"`, `site_config="$site/config.yaml"`로 지정한다. `measurements.json`의 마커 축과 벨트 상면을 확인하고 `capture → fit → apply`로 `candidate.json`과 `measured.yaml`을 만든다. 이후 모든 장비와 검사에 같은 실측 설정을 쓴다. |
+| V3 컨베이어 | [벨트 실측표](FIELD_CONVEYOR.md)의 `belt.json`에 평탄부·양 끝과 측면 거리·프레임 높이·최대 외경·정지 중심 좌표 3회 이상을 mm로 적는다. 시험한 펄스 수를 `measured.yaml`, `wiring.json`, `belt.json`에서 대조한다. |
 | SO-101·트레이 | [축 프로필](FIELD_ARM.md)의 ID·극성·영점·허용 변위와 속도·가속도 상한을 `axes.json`에 넣는다. [트레이 검사](FIELD_TRAY.md)용 `tray-measurements.json`과 `lot-max-od-mm.json`에 12포켓과 3규격 최대 외경을 mm로 입력한다. `taught.json`에 [허가 경로 39개 또는 52개](FIELD_ROUTES.md)를 티칭한다. 위치는 m, 관절각은 rad다. |
 | 비전 | [촬영·학습·평가](FIELD_VISION.md)에서 개체와 촬영 회차를 분리한다. 실측 외경 불확실성과 카메라 보정 자료를 고정하고 `score --require-pass`로 평가한 모델과 시험표를 사용한다. 합성 연습 모델은 사용하지 않는다. |
 | 두봇·TB3 (별도 현장 배포본) | `dobot-teach.yaml`에는 두봇 베이스 기준 X·Y와 바닥 기준 절대 Z를 mm로 넣는다. 상판 높이, 양 슬롯과 데크 좌표, 실제 흡착판·집게, 마커 크기·위치, 도킹·하역·복귀를 대조한다. 티칭 검토자가 `reviewer`와 `status=commissioned`를 기록한다. |
 
 ## 2. 장비를 열지 않는 검사
 
-변수에는 방금 측정한 파일과 검토한 값을 넣는다. 기존 경로와 출력 폴더를 덮어쓰지 않는다. 설치 장소가 바뀌면 해당 단계부터 다시 측정한다.
+명령을 한 단계씩 실행하고 오류가 나면 해당 단계를 먼저 해결한다. 변수에는 방금 측정한 파일과 검토한 값을 넣는다. 기존 경로와 출력 폴더를 덮어쓰지 않는다. 설치 장소가 바뀌면 해당 단계부터 다시 측정한다.
 
 ```bash
 pkg=bearing_ws/src/bearing_workcell
 read -r -p '설치 자료 폴더 > ' site
 cfg="$site/measured.yaml"
 survey="$site/candidate.json"
+python3 -m bearing_workcell.field_conveyor --config "$cfg" --wiring "$site/wiring.json"
+python3 -m bearing_workcell.field_host check-belt --config "$cfg" --survey "$survey" --belt "$site/belt.json"
 python3 "$pkg/tools/field_tray.py" --folder "$site/tray" --tray-profile suction_tray_v2 --config "$cfg" \
   --measurements "$site/tray-measurements.json" --max-od "$site/lot-max-od-mm.json"
 tray="$site/tray/preflight-measured.json"
-common=(--config "$cfg" --axes "$site/axes.json" --survey "$survey" --tray "$tray")
+common=(--config "$cfg" --axes "$site/axes.json" --survey "$survey" --tray "$tray" --belt "$site/belt.json")
 python3 -m bearing_workcell.field_routes prepare "${common[@]}" \
   --taught "$site/taught.json" --out "$site/routes.json"
 python3 -m bearing_workcell.field_routes check "${common[@]}" --routes "$site/routes.json"
@@ -59,6 +63,8 @@ python3 -m bearing_workcell.field_host prepare "${common[@]}" --routes "$site/ro
   --weights "$weights" --evaluation "$evaluation" --permit "$site/permit.json" \
   --place-uncertainty-m "$error_m" --out "$site/deployment.json"
 ```
+
+`field_routes prepare/check`와 `field_host prepare`에 같은 `--belt` 파일을 쓴다. `field_host check`는 설치 기록에서 해당 파일을 다시 읽는다. 벨트 실측값이 바뀌면 경로와 설치 기록을 새로 만들어 재검토한다.
 
 `deployment.json`은 `candidate_only`로 생성된다. 실측 원본, 파일 경로와 해시, 최저 여유, 실제 배선 및 각 장비의 독립 시험 결과를 검토한다. 승인자가 검토자 이름을 `reviewer`에 기입하고 상태를 `commissioned`로 바꾼 최종본의 SHA-256을 별도로 보관한다. 해시 대조는 변경 감지 수단이다. 승인자의 신원을 인증하지 않는다. 컨베이어 배선과 두봇 티칭 파일은 별도로 대조한다.
 

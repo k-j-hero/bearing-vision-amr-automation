@@ -13,7 +13,8 @@ from std_msgs.msg import Bool, String
 
 from .field_arm import FieldArm, load_axes
 from .field_camera import D435i
-from .field_host import config_digest
+from .field_belt import check_belt
+from .field_host import FILES, config_digest
 from .field_permit import PermitLine
 from .field_twin import joint_stream
 from .field_review import FieldLog
@@ -228,7 +229,7 @@ def load_manifest(path, approved_sha256):
     from .field_routes import route_map, validate_routes
     doc = read_approval(path, approved_sha256)
     files = {}
-    for key in ('survey', 'weights', 'evaluation', 'axes', 'routes', 'tray'):
+    for key in FILES:
         entry = doc[key]
         filename = Path(path).parent/entry['path']
         if digest(filename) != entry['sha256']:
@@ -251,8 +252,9 @@ def load_manifest(path, approved_sha256):
             or any(OFFSETS[k] != v for k, v in survey['workspace_offsets_m'].items())):
         raise ValueError('Team offsets and surveyed installation do not match')
     survey['print_fit'] = check_print(json.loads(files['tray'].read_text()), survey)
+    survey['belt_check'] = check_belt(json.loads(files['belt'].read_text()), survey)
     route_data = json.loads(files['routes'].read_text())
-    if any(route_data[k+'_sha256'] != doc[k]['sha256'] for k in ('axes', 'survey', 'tray')):
+    if any(route_data[k+'_sha256'] != doc[k]['sha256'] for k in ('axes', 'survey', 'tray', 'belt')):
         raise ValueError('Route is not bound to this installation')
     routes = route_map(route_data['routes'])
     axes = load_axes(files['axes'])

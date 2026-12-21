@@ -16,7 +16,13 @@ from bearing_workcell.arm import SO101
 from bearing_workcell.hil_action import BoardFixture
 from bearing_workcell.hil_plan import SeatVerifier
 from bearing_workcell.pick_action import PickFailure, PickServer, failure_code, test_goal as make_goal
+from bearing_workcell.settings import BENCH, OFFSETS
 from bearing_workcell.trial import Trial
+
+
+def _pick_top():
+    x, y, z = OFFSETS['conveyor_pick_zone']
+    return [x, y, z+BENCH['bearings']['608ZZ'][2]]
 
 
 @pytest.fixture
@@ -213,7 +219,7 @@ def test_remote_controller_sends_actuator_timeout_and_records_actual_terminal_re
         return Mock(returncode=0, poll=lambda: 0, communicate=lambda timeout: (json.dumps(result), None))
     monkeypatch.setattr(hil_action.subprocess, 'Popen', start_client)
     with pytest.raises(PickFailure) as error:
-        actions.pick(0, [.195, -.01, .067])
+        actions.pick(0, _pick_top())
     assert error.value.code == 'COM_TIMEOUT'
     assert events[1] == ('abort', dict(fail_code='COM_TIMEOUT', reason='controller timed out'))
     terminal, = [row for kind, row in recorded if kind == 'PickPlace']
@@ -237,7 +243,7 @@ def test_no_ros_result_is_recorded_as_a_transport_failure(monkeypatch):
         return Mock(returncode=0, poll=lambda: 0, communicate=lambda timeout: (json.dumps(reply), None))
     monkeypatch.setattr(hil_action.subprocess, 'Popen', start_client)
     with pytest.raises(TimeoutError):
-        actions.pick(0, [.195, -.01, .067])
+        actions.pick(0, _pick_top())
     phases = [phase for phase, row in recorded]
     assert phases == ['JetsonActionGoal', 'PickTransportFailure']
     assert recorded[-1][1]['fail_code'] == 'COM_TIMEOUT'

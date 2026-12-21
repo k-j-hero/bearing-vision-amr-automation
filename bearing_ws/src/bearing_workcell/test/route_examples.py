@@ -1,14 +1,15 @@
 """Synthetic pose fixture for tests only. No device, servo driver or training data."""
 from functools import lru_cache
-from math import tau
+from itertools import product
+from math import ceil, dist, floor
 from pathlib import Path
 
 import yaml
 
-from bearing_workcell.field_arm import Axis
+from bearing_workcell.field_arm import Axis, _TICK
 from bearing_workcell.field_cycle import INSERT_STAGES, Route, STAGES
 from bearing_workcell.hil_action import PARTS, part_height
-from bearing_workcell.kinematics import solve
+from bearing_workcell.kinematics import _frames, forward, solve
 from bearing_workcell.settings import ARM, BENCH, OFFSETS, SHARE
 from bearing_workcell.team_tray import SEAT, TOP, pockets
 from bearing_workcell.tray_policy import HOLD_MS, MAX_XY_ERROR_MM
@@ -16,9 +17,24 @@ from bearing_workcell.tray_policy import HOLD_MS, MAX_XY_ERROR_MM
 
 @lru_cache(maxsize=128)
 def _pose(x, y, z):
-    # Reproduce a discrete stationary reading, including its URDF rounding.
-    tick = tau/4096
-    return tuple(round(angle/tick)*tick for angle in solve(x, y, z)[:-1])
+    # Rounding each joint independently can compound the TCP error. Check
+    # the two bracketing encoder ticks per joint (at most 32 combinations).
+    angles = solve(x, y, z)[:-1]
+    target, _ = forward(angles)
+    options = []
+    for angle, low, high in zip(angles, *_frames()[1], strict=True):
+        tick = angle/_TICK
+        options.append([i*_TICK for i in range(floor(tick), ceil(tick)+1)
+                        if low <= i*_TICK <= high])
+
+    def error(q):
+        point, frame = forward(q)
+        # Same 0.1 m/rad orientation weighting as joints_for_tcp.
+        tilt = dist(frame[:, 2], (0, 0, 1))
+        jaw = dist(frame[:, 0], (1, 0, 0))
+        return dist(point, target)**2 + .1**2*(tilt**2 + jaw**2)
+
+    return min(product(*options), key=error)
 
 
 def example(include_dummy=False):

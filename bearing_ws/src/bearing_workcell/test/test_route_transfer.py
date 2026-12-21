@@ -18,7 +18,7 @@ def test_transfer_and_sweep_against_fixture(tool):
     before, after = result['before'], result['after']
     assert result['starts'] == 9 and before['cases'] == after['cases'] == 9*4*13
     assert before['nonpositive'] > 0 and before['min_vertical_gap_mm'] < 0
-    assert before['worst']['obstacle'] == 'test_cell/chute-1'
+    assert before['worst']['obstacle'] == 'test_cell/guard-1_2'
     assert after['nonpositive'] == 0 and result['passed']
     assert after['min_vertical_gap_mm'] > 1000*tool.BENCH['pick_tolerance_m']
 

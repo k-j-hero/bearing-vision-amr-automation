@@ -15,7 +15,7 @@ from bearing_workcell.calibration import marker_corners
 from bearing_workcell.fixture import world
 from bearing_workcell.kinematics import _rotation, forward
 from bearing_workcell.overhead import project
-from bearing_workcell.settings import ARM, BENCH, OFFSETS, SHARE, model, resolution
+from bearing_workcell.settings import ARM, BENCH, OFFSETS, SHARE, belt_travel_m, model, resolution
 from bearing_workcell.tray import T, TrayProfile
 
 
@@ -137,7 +137,7 @@ def evaluate(angles):
 def compare(candidate):
     x, y, z = OFFSETS['conveyor_pick_zone']
     length = BENCH['belt_length_m']
-    belt = (x, y-length/2+BENCH['belt_end_margin_m'], z)
+    belt = (x, y-belt_travel_m()/2, z)
     return dict(reference=evaluate(BENCH['park_rad']), candidate=evaluate(candidate),
                 full_belt_in_frame=frame_margin(belt, BENCH['belt_width_m'], length) >= 0,
                 scope='Nominal parked visuals and fixed targets only. No path, contact or physical camera test.',

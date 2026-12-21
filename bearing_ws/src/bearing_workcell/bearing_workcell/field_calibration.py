@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 import yaml
 
-from .calibration import Calibration, CalibrationError
+from .calibration import Calibration, CalibrationError, marker_corners
 from .evidence import dev_path, dump, metadata
 from .field_camera import FRAME_ID
 from .hardware import SERVO
@@ -41,7 +41,7 @@ def _in_view(points, info):
         raise CalibrationError('Projected field target outside the source image')
 
 
-def field_pose(bgr, info, *, marker_side_m, marker_surface_z_m):
+def field_pose(bgr, info, *, marker_side_m, marker_surface_z_m, marker_axes='x_down_y_right'):
     """Recover the pose for the measured black square and its height above the table."""
     side = _positive(marker_side_m, 'marker_side_m')
     height = _positive(marker_surface_z_m, 'marker_surface_z_m', zero=True)
@@ -49,7 +49,14 @@ def field_pose(bgr, info, *, marker_side_m, marker_surface_z_m):
             or (info.width, info.height) != resolution(False)
             or info.header.frame_id != FRAME_ID or not info.distortion_model):
         raise CalibrationError('Expected the native colour frame with optical calibration')
-    pose = Calibration.from_frame(bgr, info)
+    # Axes are relative to the upright decoded pattern, independent of camera roll.
+    if marker_axes == 'x_right_y_up':
+        # The printed placement mat maps (-X,-Y) to the marker's bottom left.
+        pose = Calibration.from_corners(np.roll(marker_corners(bgr), 1, axis=0), info)
+    elif marker_axes == 'x_down_y_right':
+        pose = Calibration.from_frame(bgr, info)
+    else:
+        raise CalibrationError('Confirm marker_axes against the mat: x_right_y_up or x_down_y_right')
     _in_view(pose.marker_pixels, info)
     # Rectify only for a glare check. Test the central half of the black
     # perimeter modules, excluding white marker bits and the paper margin.
@@ -148,6 +155,8 @@ def calibrate(bgr, info, measurements):
         raise CalibrationError(str(exc)) from exc
     uncertainty = _positive(m['measurement_uncertainty_m'], 'measurement_uncertainty_m', zero=True)
     marker = {key: m[key] for key in ('marker_side_m', 'marker_surface_z_m')}
+    if 'marker_axes' in m:  # Preserve the original interpretation of archived surveys.
+        marker['marker_axes'] = m['marker_axes']
     pose = field_pose(bgr, info, **marker)
     belt = _positive(m['conveyor_surface_z_m'], 'conveyor_surface_z_m')
     floor = _positive(m['tray_floor_m'], 'tray_floor_m')
@@ -205,7 +214,8 @@ def calibrate(bgr, info, measurements):
 
 def template(tray_profile=TEAM_PRINT):
     tray = profile_for(dict(tray_profile=tray_profile))
-    return dict(tray_profile=tray.name, marker_side_m=None, marker_surface_z_m=None, measurement_uncertainty_m=None,
+    return dict(tray_profile=tray.name, marker_side_m=None, marker_surface_z_m=None,
+                marker_axes=None, measurement_uncertainty_m=None,
                 conveyor_surface_z_m=None, tray_floor_m=None, pick_xy_m=[None]*2,
                 bearing_heights_m={name: None for name in (*BENCH['bearings'], 'DUMMY_608')},
                 camera_checks={name: [[None]*4 for _ in range(3)] for name in ('table', 'belt')},

@@ -96,14 +96,14 @@ def staged_part(names, index):
 
 def spawn_position(start, seed, index):
     """Offset the loose bearing only. A retry of the same serial gets the same pose."""
-    if seed == -1:
-        return start
-    dx, dy = BENCH['spawn_half_range_m']
+    dx, dy = (0., 0.) if seed == -1 else BENCH['spawn_half_range_m']
     radius = max(spec[1] for spec in BENCH['bearings'].values())/2
     clearance = radius + BENCH['pick_tolerance_m']
-    if not (0 <= dx <= BENCH['belt_width_m']/2-clearance and
-            0 <= dy <= BENCH['belt_end_margin_m']-clearance):
+    if not (0 <= dx < BENCH['belt_width_m']/2-clearance and
+            0 <= dy < BENCH['belt_end_margin_m']-clearance):
         raise RuntimeError('Invalid simulated belt entry range')
+    if seed == -1:
+        return start
     rng = Random(f'{seed}:{index}')
     x, y, z = start
     return x + rng.uniform(-dx, dx), y + rng.uniform(-dy, dy), z

@@ -22,7 +22,7 @@ import numpy as np
 from bearing_workcell.calibration import Calibration, CalibrationError
 from bearing_workcell.evidence import dev_path, dump
 from bearing_workcell.kinematics import forward, solve
-from bearing_workcell.settings import BENCH, CFG, OFFSETS, resolution
+from bearing_workcell.settings import BENCH, CFG, OFFSETS, belt_travel_m, resolution
 from bearing_workcell.tray import T, TrayProfile
 
 # docs/08 F-A07, F-A14. The fixture's physical radial clearance is stricter.
@@ -134,7 +134,7 @@ def evaluate(factor, axis, value, step_px=.25):
     tray_shift = shift('tray_mm')
     pick = belt + shift('stop_mm') + [0., 0., HEIGHT/2]
     # Two virtual survey points across the belt, upstream from the stop.
-    upstream = np.array([0., BENCH['belt_end_margin_m']-BENCH['belt_length_m']/2, 0.])
+    upstream = np.array([0., -belt_travel_m()/2, 0.])
     edges = np.array([[-1., 0., 0.], [1., 0., 0.]])*BENCH['belt_width_m']/2
     angle = np.linspace(0., 2*np.pi, 96, endpoint=False)
     ring = np.stack((OD/2*np.cos(angle), OD/2*np.sin(angle), np.zeros_like(angle)), axis=1)

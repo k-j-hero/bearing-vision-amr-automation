@@ -28,10 +28,14 @@ def bundle(tmp_path, monkeypatch):
         field_host.main(['template', 'site'])
         root = Path('site')
         config = yaml.safe_load((root/'config.yaml').read_text())
+        survey, routes, axes = example()
+        # Mirror the real calibration/apply step. The template retains team defaults.
+        config['workspace_offsets_m'].update(survey['workspace_offsets_m'])
+        config['vision'].update(survey['vision'])
         config['system']['mode'] = 'real'
         (root/'config.yaml').write_text(yaml.safe_dump(config))
-        survey, routes, axes = example()
-        survey.update(status='candidate_only', serial='SYNTHETIC-NONEXISTENT')
+        survey.update(status='candidate_only', serial='SYNTHETIC-NONEXISTENT',
+                      checks={'belt': {'max_mm': .1}})
         survey['vision']['bearing_height_m'] = config['vision']['bearing_height_m']
         tray = print_report(survey)
         del survey['print_fit']
@@ -41,7 +45,10 @@ def bundle(tmp_path, monkeypatch):
                           accuracy=.99, bearing_accuracy=.99, wrong_size_rate=.01, similar_confusion_rate=.01,
                           ng_missed_as_ok=0, empty_false_detections=0, ap50=dict.fromkeys(LABELS, .95),
                           val_ap50=dict.fromkeys(LABELS, .94))
-        data = dict(survey=survey, tray=tray, axes={k: asdict(a) for k, a in zip(ARM, axes)},
+        belt = dict(step_pulses=config['conveyor']['step_pulses'], flat_length_mm=225.5,
+                    usable_width_mm=99, entry_inset_mm=23, pick_to_exit_mm=24, min_side_mm=48,
+                    frame_top_mm=62, max_od_mm=22, stop_xy_mm=[[195, -10], [194.8, -9.7], [195, -10.4]])
+        data = dict(survey=survey, tray=tray, belt=belt, axes={k: asdict(a) for k, a in zip(ARM, axes)},
                     evaluation=evaluation, permit=dict(chip='/dev/gpiochip99999', offset=99999, active_level=1),
                     taught=[asdict(r) for r in routes.values()])
         for name, value in data.items():
@@ -49,8 +56,9 @@ def bundle(tmp_path, monkeypatch):
         Path('logs/dev').mkdir(parents=True)
         files = {k: 'site/'+k+'.json' for k in data}
         files.update(weights='site/weights.pt', routes='logs/dev/routes.json', config='site/config.yaml')
-        common = ['--config', files['config'], '--axes', files['axes'], '--tray', files['tray'],
-                  '--survey', files['survey']]
+        inputs = ['--config', files['config'], '--survey', files['survey'], '--belt', files['belt']]
+        assert field_host.main(['check-belt', *inputs]) == 0
+        common = [*inputs, '--axes', files['axes'], '--tray', files['tray']]
         assert field_routes.main(['prepare', *common, '--taught', files['taught'], '--out', files['routes']]) == 0
         assert field_routes.main(['check', *common, '--routes', files['routes']]) == 0
         candidate = root/'candidate.json'
@@ -83,6 +91,8 @@ def test_full_temp_review_and_invalidation(bundle, capsys):
     assert _check(candidate, files) == 0
     report = json.loads(capsys.readouterr().out)
     assert report['motion_enabled'] is False and report['axes'] == 6 and report['routes'] == 39
+    assert report['belt']['stop_bound_mm'] == pytest.approx(.51)
+    assert report['belt']['travel_mm'] == pytest.approx(178.5)
     _, routes, axes, weights, checksum = field_runtime.load_manifest(candidate, digest(candidate))
     assert len(axes) == 6 and len(routes) == 39 and digest(weights) == checksum
     for name in field_host.FILES:
@@ -96,7 +106,7 @@ def test_full_temp_review_and_invalidation(bundle, capsys):
         field_runtime.load_manifest(candidate, 'invalid')
 
 
-@pytest.mark.parametrize('fault', ['jaw', 'ng_missing', 'stale_tray', 'rehearsal', 'bad_evaluation'])
+@pytest.mark.parametrize('fault', ['jaw', 'ng_missing', 'stale_tray', 'stale_belt', 'rehearsal', 'bad_evaluation'])
 def test_rehashed_invalid_approval_is_rejected(bundle, capsys, fault):
     candidate, files = bundle
     doc = json.loads(candidate.read_text())
@@ -111,6 +121,8 @@ def test_rehashed_invalid_approval_is_rejected(bundle, capsys, fault):
         data['routes'] = [row for row in data['routes'] if row['slot'] != 'NG_ZONE']
     elif fault == 'stale_tray':
         data['tray_sha256'] = '0'*64
+    elif fault == 'stale_belt':
+        data['belt_sha256'] = '0'*64
     elif fault == 'rehearsal':
         data['source'] = 'rehearsal'
     elif fault == 'bad_evaluation':

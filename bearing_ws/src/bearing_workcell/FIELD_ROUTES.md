@@ -22,7 +22,7 @@ export PYTHONPATH="$PWD/$pkg:$PYTHONPATH"
 python -m pytest -q -p no:cacheprovider "$pkg/test/test_field_routes.py" "$pkg/test/test_field_bundle.py"
 ```
 
-[묶음 시험](test/test_field_bundle.py)은 임시 경로에서 현장 양식, 티칭 경로 준비, 설치 기록 검사를 실행한다. 미검토 기록, 6개 파일 중 하나의 변경, 해제 중 다른 관절 이동, 누락된 분리 경로, 다른 트레이와 잘못된 평가 결과를 차단하는지 확인한다. 가짜 가중치 파일은 해시 대조용이며 모델을 불러오지 않는다.
+[묶음 시험](test/test_field_bundle.py)은 임시 경로에서 현장 양식, 티칭 경로 준비, 설치 기록 검사를 실행한다. 미검토 기록, 벨트 실측표를 포함한 7개 파일 중 하나의 변경, 해제 중 다른 관절 이동, 누락된 분리 경로, 다른 트레이와 잘못된 평가 결과를 차단하는지 확인한다. 가짜 가중치 파일은 해시 대조용이며 모델을 불러오지 않는다.
 
 ### 모의 공정의 투입 편차 확인
 
@@ -32,7 +32,7 @@ python -m bearing_workcell.field_routes replay \
   logs/dev/trial-20261219T015240056820Z/local.json
 ```
 
-위 두 파일은 12월 19일 시험 노트북에만 있다. 다른 회차에는 해당 공정의 `local.json`을 지정한다. 현장 기준 좌표로 대조하려면 `replay` 뒤에 `--config "$site/config.yaml"`을 넣는다.
+위 두 파일은 V3 도입 전인 12월 19일 시험 노트북에만 있다. 다른 회차에는 해당 공정의 `local.json`을 지정한다. 현장 기준 좌표로 대조하려면 `replay` 뒤에 `--config "$site/measured.yaml"`을 넣는다.
 
 - `xy_mm`은 집기 목표와 컨베이어 기준 정지점의 수평 거리다. `xyz_mm`에는 규격별 두께를 반영한 높이 차이도 들어간다. 시뮬레이션의 무작위 투입 허용 범위는 적용하지 않는다.
 - 두 회차의 목표 36개는 기본 정지점에서 수평으로 3.139~15.776mm 떨어져 모두 현재 3mm 한계를 벗어났다. 영상으로 찾은 위치와 가상 물체 중심의 차이인 [평균 0.137mm](../../../docs/logs/EXPERIMENT_WORKLOG.md#L614)와는 측정 기준이 다르다.
@@ -40,12 +40,11 @@ python -m bearing_workcell.field_routes replay \
 
 ## 현장 자료 준비
 
-[카메라·작업대 실측](FIELD_CALIBRATION.md), [여섯 축 프로필](FIELD_ARM.md), [출력 트레이와 로트별 최대 외경](FIELD_TRAY.md)을 확인한다. 아래의 `site`는 사용자가 준비한 설치 자료 폴더다. 실제 경로에 맞춰 바꾼다. `config.yaml`에는 실측하여 검토한 팀 설정 사본을 넣는다. `--config`가 주어지면 현재 프로세스에서만 `real/dev_test` 사본을 사용한다. 생략하면 설치된 팀 설정의 좌표를 사용한다.
+[카메라·작업대 실측](FIELD_CALIBRATION.md), [벨트 정지점 검사](FIELD_CONVEYOR.md), [여섯 축 프로필](FIELD_ARM.md), [출력 트레이와 로트별 최대 외경](FIELD_TRAY.md)을 확인한다. 아래 `site`는 [현장 양식](FIELD_RUN.md)을 둔 폴더다. 실물 검사에는 `real/dev_test`로 보정한 `measured.yaml`과 같은 설치의 `belt.json`을 지정한다. 이미 `taught.json`이 있으면 양식 생성 명령은 생략한다.
 
 ```bash
 site=logs/dev/site
-work="$(mktemp -d logs/dev/route-check-XXXXXXXX)"
-python -m bearing_workcell.field_routes template --with-insertion --out "$work/taught.json"
+python3 -m bearing_workcell.field_routes template --with-insertion --out "$site/taught.json"
 ```
 
 빈 양식에 실제 티칭값을 채운다. 같은 경로의 시작과 종료는 공통 퇴피 자세이고 모든 경로가 그 자세에서 이어져야 한다.
@@ -57,14 +56,20 @@ python -m bearing_workcell.field_routes template --with-insertion --out "$work/t
 - `--with-insertion`을 고르면 적재 경로에 한해 `TRANSFER → INSERT → LOWER → RELEASE → WITHDRAW → RAISE` 순서를 쓴다. 새 두 자세는 실측 림보다 높고 기존 이송 높이보다 낮은 위치에서 별도로 티칭한다. 진입 시 집게를 닫고 후퇴 시 연 상태를 유지한다. NG 경로는 기본 10단계를 쓴다.
 
 ```bash
-inputs=(--config "$site/config.yaml" --axes "$site/axes.json" \
-        --survey "$site/survey.json" --tray "$site/preflight-measured.json")
-python -m bearing_workcell.field_routes prepare "${inputs[@]}" \
-    --taught "$work/taught.json" --out "$work/routes.json"
-python -m bearing_workcell.field_routes check "${inputs[@]}" --routes "$work/routes.json"
+inputs=(--config "$site/measured.yaml" --axes "$site/axes.json" --belt "$site/belt.json" \
+        --survey "$site/candidate.json" --tray "$site/tray/preflight-measured.json")
+python3 -m bearing_workcell.field_routes prepare "${inputs[@]}" \
+    --taught "$site/taught.json" --out "$site/routes.json"
+python3 -m bearing_workcell.field_routes check "${inputs[@]}" --routes "$site/routes.json"
 ```
 
-`prepare`는 모든 경로가 통과할 때만 새 경로 파일을 만든다. 기존 파일은 덮어쓰지 않는다. `check`는 축·보정·트레이 파일의 SHA-256과 경로를 다시 대조한다. 설치 자료가 바뀌면 변경된 기준으로 경로를 다시 확인한다. `routes.json`은 별도 현장 검토가 필요한 후보 파일이다.
+`prepare`는 모든 경로가 통과할 때만 새 경로 파일을 만든다. 기존 파일은 덮어쓰지 않는다. `check`는 축·보정·트레이·벨트 파일의 SHA-256과 경로를 다시 대조한다. 입력이 바뀌면 새 경로 후보를 만들고 설치 기록과 함께 재검토한다.
+
+### V3 집기 기준
+
+- 실측 벨트의 `max_od_mm`은 트레이 보고서의 로트별 최대 외경을 모두 포함해야 한다.
+- 정지 기준점에서 실측 두께로 구한 부품 상면 XYZ를 규격상 위치 및 티칭 위치와 비교한다. 각 3차원 거리에 `stop_bound_mm`을 더해도 규격상 위치까지는 3 mm 미만, 티칭 위치까지는 `pick_radius_m` 미만이어야 한다. 운전 중에는 정지 편차가 반영된 검사 좌표로 거리를 구하고 `uncertainty_mm`만 더한다.
+- `ABOVE`와 `LIFT`에서 예상 부품 바닥이 실측 프레임 최고점에 측정 불확실성을 더한 높이보다 높아야 한다. 이동 중 집게·팔과 프레임의 간섭은 현장에서 별도로 확인한다.
 
 ## 결과 해석과 남는 실측
 

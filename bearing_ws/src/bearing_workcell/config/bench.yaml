@@ -1,12 +1,19 @@
-# Local developer fixture only. Replace estimates after measuring the conveyor.
-belt_length_m: 0.260
-belt_width_m: 0.110
-body_length_m: 0.345
-body_width_m: 0.140
+# V3, outlet removed. Photo estimates for the local fixture only, in metres.
+belt_length_m: 0.260  # Visible extent, including the two curved ends.
+belt_width_m: 0.100
+roller_spacing_m: 0.226  # Flat length. Roller centres are 29 mm from the ends.
+belt_surface_z_m: 0.055  # Above the worktable. Field calibration supersedes this.
+body_length_m: 0.284
+body_width_m: 0.148
+frame_height_m: 0.062
+motor_mount_m: 0.010
+motor_exposed_m: 0.028  # Total width with the mount is 186 mm.
 pocket_pitch_m: 0.032
 ng_plate_m: [0.085, 0.080]  # Independent stopped-belt fixture. Origin is the shared NG centre.
 camera_hfov_rad: 1.204277184
 camera_rate_hz: 15
+# Cold start only. Live RGB age and silence still use the shared camera_frame limit.
+camera_startup_timeout_s: 5.0
 poll_ms: 50
 # Simulated reference acceleration, not a hardware calibration.
 joint_acc_rad_s2: 4.0
@@ -16,7 +23,7 @@ bearings:
   606ZZ: [0.006, 0.0170, 0.0059, 0.00689]
   607ZZ: [0.007, 0.0189, 0.0059, 0.00824]
   608ZZ: [0.008, 0.0219, 0.0069, 0.01290]
-belt_end_margin_m: 0.024
+belt_end_margin_m: 0.024  # Centre inset from each roller axis, within the flat span.
 pick_tolerance_m: 0.003
 # Optional simulated entry offsets in X/Y. The 3 mm transport limit applies
 # relative to the commanded offset plus the nominal travel, never measured XY.

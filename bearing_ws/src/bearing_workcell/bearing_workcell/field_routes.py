@@ -12,6 +12,7 @@ import yaml
 
 from .evidence import dump
 from .field_arm import ArmFault, Axis, _bounds, _TICK, load_axes
+from .field_belt import check_belt, check_pick_budget
 from .field_calibration import SLOTS, TEACH_LIMIT
 from .field_cycle import INSERT_STAGES, Route, STAGES
 from .hardware import SERVO
@@ -81,6 +82,11 @@ def _survey(survey):
     if survey['vision']['conveyor_surface_z_m'] != offsets['conveyor_pick_zone'][2]:
         raise ValueError('Survey conveyor and pick heights differ')
     fit = survey['print_fit']
+    if 'belt_check' in survey:
+        lot = fit['max_od_mm'].values()
+        if (not all(_number(od) and od > 0 for od in lot)
+                or survey['belt_check']['max_od_mm'] < max(lot)):
+            raise ValueError('Belt clearance does not cover the measured lot OD')
     if profile != profile_for(fit):
         raise ValueError('Survey and print fit use different tray profiles')
     check_xy_error_mm(fit['xy_error_mm'])
@@ -230,6 +236,9 @@ def _geometry(route, survey, stages, base, rotation, target, jaw_tolerance):
     if not _number(top) or top <= belt or not _number(route.pick_radius_m):
         raise ValueError('Invalid measured part height or pick radius')
     stop = (*OFFSETS['conveyor_pick_zone'][:2], top)
+    belt_check = survey.get('belt_check')
+    if belt_check:
+        check_pick_budget(route, stop, belt_check['stop_bound_mm'])
     if (_pick_error_mm(part, pick) > 1000*limit or dist(pick, stop) > route.pick_radius_m
             or _pick_error_mm(part, stop) > 1000*limit):
         raise ValueError('Taught pick outside the physical stopped-belt envelope')
@@ -260,6 +269,9 @@ def _geometry(route, survey, stages, base, rotation, target, jaw_tolerance):
         raise ValueError('Grasp FK outside the measured pick region')
     held = {stage: point+frame@offset for stage, (point, frame) in tcp.items()}
     for stage in ('ABOVE', 'LIFT'):
+        if (belt_check and held[stage][2]-height/2 <=
+                belt_check['frame_top_mm']/1000 + survey['measurement_uncertainty_m']):
+            raise ValueError(f'Payload does not clear the measured conveyor frame at {stage}')
         if held[stage][2]-height/2 <= top or dist(held[stage][:2], pick[:2]) >= TEACH_LIMIT:
             raise ValueError(f'Expected vertical pick clearance at {stage}')
     drop = held['LOWER']
@@ -429,6 +441,11 @@ def _review(args):
     tray, tray_sha = _read(args.tray)
     survey['print_fit'] = check_print(tray, survey)
     bindings = dict(axes_sha256=axis_sha, survey_sha256=survey_sha, tray_sha256=tray_sha)
+    if args.belt:
+        data, bindings['belt_sha256'] = _read(args.belt)
+        survey['belt_check'] = check_belt(data, survey)
+    elif CFG['system']['mode'] == 'real':
+        raise ValueError('Real route review requires measured --belt belt.json')
     if args.command == 'prepare':
         items, _ = _read(args.taught)
         routes = _teaching(items, axes)
@@ -458,6 +475,7 @@ def main(argv=None):
             sub.add_argument('--out', type=Path, required=True, help='New .json file in logs/dev')
         if name != 'template':
             sub.add_argument('--config', type=Path, help='Local real/dev_test team configuration')
+            sub.add_argument('--belt', type=Path, help='Measured V3 belt.json for real routes')
             for key in ('axes', 'survey', 'tray', 'routes' if name == 'check' else 'taught'):
                 sub.add_argument('--'+key, type=Path, required=True)
     trial = commands.add_parser('replay')

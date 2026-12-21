@@ -119,11 +119,13 @@ def test_inspection_integrity(tmp_path):
 
 
 def test_action_guard():
+    x, y, belt = OFFSETS['conveyor_pick_zone']
     g = PickPlace.Goal(part_type='608ZZ', verdict='OK', target_slot='SLOT_A', pocket_idx=0,
-                       pick_x_m=0.195, pick_y_m=-0.01, pick_z_m=0.0669, pick_mode='DETERMINISTIC')
+                       pick_x_m=x, pick_y_m=y, pick_z_m=belt+BENCH['bearings']['608ZZ'][2],
+                       pick_mode='DETERMINISTIC')
     assert supported(g)
     for attr, value in [('verdict','NG'), ('target_slot','SLOT_B'), ('pocket_idx',6),
-                        ('pick_x_m',float('nan')), ('pick_z_m',0.06), ('pick_mode','PAI_STATIC')]:
+                        ('pick_x_m',float('nan')), ('pick_z_m',belt), ('pick_mode','PAI_STATIC')]:
         old = getattr(g,attr)
         setattr(g,attr,value)
         assert not supported(g)

@@ -50,11 +50,12 @@ def rig(monkeypatch):
     t = SimpleNamespace(arm=MockArm(1), verdict='OK', stopped=Event(), release=Event(), entered=Event(),
                         captures=[], measurements=[], traces=[], feedback=[], feedback_done=Event(),
                         old_frame=False, placed=Placement(True, .1, 'NONE'), permit=True,
-                        order='initial', on_frame=lambda _: None)
+                        order='initial', on_frame=lambda _: None, stop_dx_m=0.)
     t.arm.clear_received = Event()
     x, y, z = OFFSETS['conveyor_pick_zone']
     top = z+part_height('608ZZ')
     survey = dict(workspace_offsets_m=OFFSETS, pick_top_z_m={'608ZZ': top},
+                  belt_check={'uncertainty_mm': .2},
                   od_uncertainty_mm=.05, pockets_m={'SLOT_A': [(0., 0., .0121)]},
                   vision={'conveyor_surface_z_m': z}, place_uncertainty_m=.00005,
                   print_fit=dict(xy_error_mm=.3, bore_mm={'SLOT_A/0': 23.},
@@ -83,7 +84,7 @@ def rig(monkeypatch):
             t.feedback_done.set()
 
     monkeypatch.setattr(api, 'inspect_field', lambda *a: Inspection(
-        part_type='608ZZ', verdict=t.verdict, pick_x_m=x, pick_y_m=y, pick_z_m=top))
+        part_type='608ZZ', verdict=t.verdict, pick_x_m=x+t.stop_dx_m, pick_y_m=y, pick_z_m=top))
     monkeypatch.setattr(api, 'measure_place', measure)
     camera = SimpleNamespace(check=lambda _: None, stop=t.stopped.set)
     ctx = Context()
@@ -144,6 +145,13 @@ def send(rig, request):
 def result(handle):
     assert handle.accepted
     return wait(handle.get_result_async(), monotonic()+timeout('pick_place_action'))
+
+
+def test_live_stop_within_radius_but_outside_uncertainty_budget_never_moves(rig):
+    rig.stop_dx_m = .0009  # Inside the 1 mm taught radius, but leaves less than 0.2 mm.
+    reply = result(send(rig, goal(rig)))
+    assert reply.status == GoalStatus.STATUS_ABORTED and not reply.result.success
+    assert not rig.arm.sent and rig.captures == [0]
 
 
 def test_order_clearance_and_one_time_inspection(rig):

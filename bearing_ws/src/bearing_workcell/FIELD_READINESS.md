@@ -1,6 +1,6 @@
 # 12월 21일 장비 인수 전 파트 A 점검
 
-> **12월 19일 현장 준비** · [실행기와 검토 절차](FIELD_RUN.md)에서 시작한다. 아래는 그 이전 시험 기록이다. 실물 구동 승인과 실측 검증은 남아 있다.
+> **12월 21일 V3 현장 준비** · [실행기와 검토 절차](FIELD_RUN.md)에서 시작한다. 아래 이전 시험 기록과 별도로 [벨트 정지점](FIELD_CONVEYOR.md)을 실측하고 검토한다.
 
 2026-12-18 · 임나경 · `feat/a-init` · `dev_test`
 
@@ -38,7 +38,7 @@ python -m bearing_workcell.field_check --host jetson
 - 실물 기동 전에는 `batch_active=false`, 비어 있는 통로, 두 슬롯의 상태와 `interrupted_slots`의 일치를 확인한다. 두봇 인계 중단 상태인 `HANDOVER_LOCKED`와 `RETURNING_LOCKED`는 현물 대조와 제어기 복구가 필요하다. `ON_AMR` 한 슬롯은 중앙 제어기의 `RESUME_RETURN` 복구를 위해 대기할 수 있다. 파트 A는 슬롯을 초기화하거나 복귀 명령을 보내지 않는다.
 - **팀 확인 필요**. 현재 B의 `cycle_fsm.py`는 비상정지와 해제 때만 `/cell/emergency_stop`을 발행한다. A는 미수신을 해제로 취급하지 않는다. 정상 기동 시 마스터가 확인한 초기 상태를 전달하는 절차를 합의한다. 임의 발행으로 우회하지 않는다.
 - 정지 후 세션 재개를 막는다. 팔 연결이 끊기면 실제 정지를 확인할 수 없다. 안전한 상승·홈 복귀 경로, 독립 정지 수단, 200ms 이내 팔 정지와 50ms 이내 벨트 정지는 현장 검증 사항이다.
-- 설치 기록은 `status=commissioned`, 검토자 `reviewer`, 실측 `place_uncertainty_m`과 `survey, axes, routes, evaluation, weights, tray` 각각의 `path, sha256`을 참조한다. 경로 파일은 `axes_sha256, survey_sha256, tray_sha256`과 [Route](bearing_workcell/field_cycle.py) 목록 `routes`로 구성한다. 좌표 후보만으로는 운전할 수 없다. 공용 설정에 반영할 값은 팀 검토 후 확정한다.
+- 설치 기록은 `status=commissioned`, 검토자 `reviewer`, 실측 `place_uncertainty_m`과 `survey, axes, routes, evaluation, weights, tray, belt` 각각의 `path, sha256`을 참조한다. 실물 경로 파일은 `axes_sha256, survey_sha256, tray_sha256, belt_sha256`과 [Route](bearing_workcell/field_cycle.py) 목록 `routes`로 구성한다. 좌표 후보만으로는 운전할 수 없다. 공용 설정에 반영할 값은 팀 검토 후 확정한다.
 
 ## 3. 트레이와 해제 위치
 

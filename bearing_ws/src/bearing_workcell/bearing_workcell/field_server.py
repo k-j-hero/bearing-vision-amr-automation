@@ -13,6 +13,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import Bool
 
 from .calibration import CalibrationError
+from .field_belt import check_pick_budget
 from .field_cycle import run_route
 from .field_place import measure_place
 from .field_vision import inspect_field
@@ -151,6 +152,7 @@ class FieldCell:
                     or dist(_xyz(answer), _xyz(goal)) > 1e-6):
                 raise ValueError('Goal does not match the current inspection')
             route = self.routes[goal.part_type, goal.target_slot, goal.pocket_idx]
+            check_pick_budget(route, _xyz(goal), self.survey['belt_check']['uncertainty_mm'])
 
             def request(g, end):
                 # Called only after the measured clear pose, never on release alone.

@@ -81,6 +81,39 @@ def camera(sdk, *, serial=None, timeout=.35):
     return D435i(4, 2, 15, timeout, serial=serial, sdk=sdk)
 
 
+def test_cold_start_does_not_extend_live_frame_timeout():
+    sdk = FakeSDK()
+    reader = D435i(4, 2, 15, .1, sdk=sdk, startup_timeout_s=1.)
+    sdk.next_time = monotonic() + .2
+    with reader:
+        assert reader.streaming()
+        sdk.frozen = True
+        with pytest.raises(CameraFault):
+            reader.capture()
+        assert reader.timeout == .1
+    assert sdk.starts == sdk.stops == 1
+
+
+def test_cold_start_is_bounded_even_without_a_first_frame():
+    sdk = FakeSDK()
+    sdk.frozen = True
+    with pytest.raises(CameraFault, match='request budget'):
+        with D435i(4, 2, 15, .5, sdk=sdk, startup_timeout_s=.1):
+            pytest.fail('no exposure')
+    assert sdk.starts == sdk.stops == 1
+
+
+@pytest.mark.parametrize('age_ms', [-500, 500])
+def test_cold_start_does_not_relax_rgb_age_check(age_ms):
+    sdk = FakeSDK()
+    sdk.delay_ms = age_ms
+    with pytest.raises(CameraFault, match=r'frame=1, domain=epoch, age_ms=') as error:
+        with D435i(4, 2, 15, .1, sdk=sdk, startup_timeout_s=1.):
+            pytest.fail('invalid timestamp')
+    assert ('age_ms=-' in str(error.value)) == (age_ms < 0)
+    assert sdk.starts == sdk.stops == 1
+
+
 def test_readiness_single_owner_rgb8_copy_and_distortion():
     sdk = FakeSDK()
     with camera(sdk) as reader:
@@ -225,6 +258,7 @@ def test_ros_pair_decodes_through_existing_camera_without_usb():
     sdk.pixels = np.zeros((sdk.intr.height, sdk.intr.width, 3), np.uint8)
     sdk.pixels[0, 0] = (9, 7, 3)
     with D435i.from_team_config(sdk=sdk) as reader:
+        assert reader.startup_timeout > reader.timeout
         frame = reader.capture()
         raw, info = frame.ros_pair()
         assert raw.header == info.header and raw.encoding == 'rgb8'

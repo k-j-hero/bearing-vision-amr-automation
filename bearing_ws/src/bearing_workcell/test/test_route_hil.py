@@ -15,7 +15,7 @@ from unique_identifier_msgs.msg import UUID as RosUUID
 from bearing_workcell import hil_action, pick_action
 from bearing_workcell.hil_action import BoardFixture, JetsonActions, PARTS, part_height, wire_goal
 from bearing_workcell.pick_action import PickFailure
-from bearing_workcell.settings import BENCH, OFFSETS
+from bearing_workcell.settings import BENCH, OFFSETS, VISION, bearing_position, belt_travel_m
 
 
 def make_goal(part='607ZZ', slot='SLOT_B', idx=2, verdict='OK'):
@@ -182,27 +182,63 @@ def test_random_feed_admission_is_bounded_and_sim_only(monkeypatch):
     assert not hil_action.stopped_belt_goal(request)
 
 
-def test_open_feed_gate_preserves_collision_and_clears_side_wall():
+@pytest.mark.parametrize('gate_open', [False, True])
+def test_v3_feed_geometry_without_detachable_outlet(gate_open):
     import xml.etree.ElementTree as ET
     from math import pi
     from bearing_workcell.geometry import conveyor
 
-    def blade(opened):
-        root = ET.fromstring('<sdf><world/></sdf>')
-        link = ET.Element('link')
-        conveyor(root, link, gate_open=opened)
-        gate = link.find("collision[@name='gate']")
-        wall = link.find("collision[@name='chute1']")
-        pos = list(map(float, gate.findtext('pose').split()))
-        size = list(map(float, gate.findtext('geometry/box/size').split()))
-        wall_top = float(wall.findtext('pose').split()[2]) + float(wall.findtext('geometry/box/size').split()[2])/2
-        return pos, size, wall_top
+    root = ET.fromstring('<sdf><world/></sdf>')
+    link = ET.Element('link')
+    conveyor(root, link, gate_open=gate_open)
+    assert not any(e.get('name').startswith(('chute', 'ramp', 'splitter', 'gate', 'pivot')) for e in link)
 
-    default, original, _ = blade(False)
-    opened, blade_size, top = blade(True)
-    assert original == blade_size and default[-1] == pytest.approx(pi/4)
-    assert opened[-1] == pytest.approx(pi/2)
-    assert opened[2] - blade_size[2]/2 > top
-    stop_y = OFFSETS['conveyor_pick_zone'][1]
+    def values(node, path):
+        return tuple(map(float, node.findtext(path).split()))
+
+    def box(name, kind='collision'):
+        node = link.find(f"{kind}[@name='{name}']")
+        return values(node, 'pose')[:3], values(node, 'geometry/box/size')
+
+    x, stop_y, surface = OFFSETS['conveyor_pick_zone']
+    table = OFFSETS['table_height_abs']
+    start_y = bearing_position(0)[1]
+    mid = (start_y + stop_y)/2
+    (hx, hy, hz), (width, length, base) = box('housing')
+    assert (hx, hy, hz-base/2, width, length) == pytest.approx((x, mid, table, .148, .284))
+    (bx, by, bz), (belt_width, span, thickness) = box('belt', 'visual')
+    assert (bx, by, belt_width, span) == pytest.approx((x, mid, .100, .226))
+    assert (bz+thickness/2-table, surface, VISION['conveyor_surface_z_m']) == pytest.approx((.055,)*3)
+    assert link.find("collision[@name='belt']") is None
+
+    for side in (-1, 1):
+        roller = link.find(f"visual[@name='roller{side}']")
+        rx, ry, rz, roll, pitch, yaw = values(roller, 'pose')
+        radius = float(roller.findtext('geometry/cylinder/radius'))
+        assert float(roller.findtext('geometry/cylinder/length')) == pytest.approx(belt_width)
+        assert (rx, ry, rz-table, roll, pitch, yaw) == pytest.approx((x, mid+side*span/2, .038, 0, pi/2, 0))
+        assert (rz+radius-table, span+2*radius) == pytest.approx((surface, .260))
+        for segment in (-1, 0, 1):
+            (gx, gy, gz), (gw, gl, gh) = box(f'guard{side}_{segment+1}')
+            assert (side*(gx-x)-gw/2, side*(gx-x)+gw/2) == pytest.approx((belt_width/2, width/2))
+            if segment:
+                assert (segment*(gy-mid)+gl/2, gz+gh/2-table) == pytest.approx((length/2, .062))
+            else:
+                assert gz+gh/2 < table+surface
+
+    edge = x+width/2
+    for name, depth in [('motor_mount', .010), ('motor', .028)]:
+        (mx, my, mz), (mw, _, _) = box(name)
+        assert (mx-mw/2, my, mz-table, mw) == pytest.approx((edge, mid+span/2, .038, depth))
+        edge = mx+mw/2
+    assert edge-(x-width/2) == pytest.approx(.186)
+
+    tread = root.find("world/model[@name='tread']")
+    tx, ty, tz = values(tread, 'pose')[:3]
+    tw, tl, th = values(tread, 'link/collision/geometry/box/size')
+    assert (tx, ty, tz+th/2, tw) == pytest.approx((x, start_y, table+surface, belt_width))
+    assert (belt_travel_m(), stop_y-start_y) == pytest.approx((.178, .178))
+    margins = start_y-(mid-span/2), mid+span/2-stop_y
+    assert (*margins, tl/2, BENCH['belt_end_margin_m']) == pytest.approx((.024,)*4)
     reach = BENCH['spawn_half_range_m'][1] + BENCH['pick_tolerance_m'] + BENCH['bearings']['608ZZ'][1]/2
-    assert opened[1] - blade_size[0]/2 > stop_y + reach
+    assert reach < min(margins)

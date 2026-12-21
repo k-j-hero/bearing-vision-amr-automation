@@ -27,18 +27,16 @@ def dev_path(path, *, root=None, system=None):
 
 
 def new_run(root, kind):
-    from .settings import INTERFACES, SHARE, CFG
+    import yaml
+    from .settings import SHARE, CFG
     if not kind.isidentifier():
         raise ValueError('Invalid diagnostic run name')
     name = kind+'-'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     folder = dev_path(Path(root)/CFG['system']['log_dir']/name, root=root)
     folder.mkdir(parents=True, mode=0o700, exist_ok=False)
-    for src in (INTERFACES/'config/config.yaml', SHARE/'config/bench.yaml'):
-        shutil.copyfile(src, folder/src.name)
-    if kind == 'field':
-        # field_host activates the reviewed, measured copy in process memory only.
-        import yaml
-        (folder/'config.yaml').write_text(yaml.safe_dump(CFG, sort_keys=False))
+    shutil.copyfile(SHARE/'config/bench.yaml', folder/'bench.yaml')
+    # Record the effective sim or surveyed site offsets, including belt height.
+    (folder/'config.yaml').write_text(yaml.safe_dump(CFG, sort_keys=False))
     if (SHARE/'config/hardware.yaml').is_file():
         shutil.copyfile(SHARE/'config/hardware.yaml', folder/'hardware.yaml')
     return folder

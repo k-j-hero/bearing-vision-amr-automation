@@ -1,6 +1,6 @@
 # 파트 A 개발 및 시뮬레이션 인수인계
 
-> **12월 19일 현장 준비** · [실행기와 검토 절차](FIELD_RUN.md)에서 시작한다. 아래는 그 이전 시험 기록이다. 실물 구동 승인과 실측 검증은 남아 있다.
+> **12월 21일 V3 현장 준비** · [장비별 양식과 무구동 검사](FIELD_RUN.md)에서 시작한다. [매트 축과 벨트 높이 보정](FIELD_CALIBRATION.md) → [벨트 실측표와 정지점 검사](FIELD_CONVEYOR.md) → [SO-101 경로 확인](FIELD_ROUTES.md) 순으로 진행한다. 아래 이전 시험 기록은 V3 실물 검증과 구분한다.
 
 2026-12-16 · 임나경 · `feat/a-init` · `dev_test` · Ubuntu 노트북과 Jetson Orin Nano
 
@@ -307,7 +307,7 @@ python bearing_ws/src/bearing_workcell/tools/audit_trial.py logs/dev/trial-20261
 | 모터 | [LeRobot 팔로워 기준](https://huggingface.co/docs/lerobot/en/so101) STS3215 1/345 6개. [C001 제조사 표](https://files.seeedstudio.com/products/Feetech/108090023_STS3215-C001_Datasheet.pdf#page=3) 7.4 V에서 무부하 60도당 0.192초를 가정. URDF 10 rad/s보다 낮은 약 5.45 rad/s에 팀 속도 비율 적용 | 7.4 V형인지 실물 라벨 확인. 다른 모델의 전압·속도로 간주하지 않는다. 실제 부하 속도와 가속도는 별도 계측 |
 | 두봇 매지션 | [제조사 사양](https://www.dobot-robots.com/products/education/magician.html) 4축, 반경 320 mm, 가반하중 500 g, 반복정밀도 ±0.2 mm, 컵 지름 20 mm. 축별 각도·속도는 [참조 설정](config/hardware.yaml)에 기록 | 파트 A는 컵 지름, 수평 도달, 첫 축 기준각과 하중만 선별한다. 파트 B의 4축 운동, 진공, 호스, 실제 가반하중, 충돌은 별도 검증 |
 | D435i | [제조사 자료](https://www.realsenseai.com/products/depth-camera-d435i/)와 팀의 RGB 시야각 약 69도 × 42도. 작업대 기준 위치 90, 135, 540 mm. 바닥 기준 720 mm | 광학 중심, 기울기, 실제 CameraInfo와 왜곡, 조명. 현재는 RGB 모의 영상이며 깊이·관성·실제 노출과 롤링 셔터 미구현 |
-| 컨베이어 | 벨트 260 × 110 mm, 본체 345 × 140 mm, 벨트 윗면 60 mm 가정 | 영상 추정 범위는 벨트 250~270 × 100~120 mm, 본체 330~360 × 130~150 mm. 전체 높이 추정 60~100 mm와 벨트 윗면 높이는 따로 실측 |
+| V3 컨베이어 | [배출구를 뺀 모의 형상](config/bench.yaml) 추정치. 본체 284 × 148 mm, 모터 포함 폭 186 mm, 벨트 260 × 100 mm, 상판 기준 벨트 윗면 55 mm·프레임 상단 62 mm | 평탄부 226 mm에서 양 끝 24 mm씩을 뺀 모의 이송량은 178 mm다. 실물은 보정한 `measured.yaml`과 실측한 `belt.json`으로 대조한다. |
 | 개방형 트레이 | 125 × 90 mm, 바닥 2.4 mm, 벽 높이 5.9 mm, 합계 8.3 mm. 내경 23 mm, 간격 32 × 32 mm, 집게 개방부 14 mm | 팀 본체 높이 18 mm와 손잡이를 재현하지 않은 적재용 시제품이다. 608ZZ의 한쪽 여유는 0.55 mm로 모의 시험 허용값 3 mm보다 작다 |
 
 트레이와 608ZZ 6개의 추정 합계는 129.4 g이다. 실제 출력물, 도구, 부착물은 저울로 따로 확인한다. 두봇 베이스 방향을 0도로 가정할 때 양 슬롯 반경은 각각 207.2 mm, 운반대는 246.8 mm다. 수평 범위가 맞더라도 높이·손목 자세와 접근 경로는 별도다.

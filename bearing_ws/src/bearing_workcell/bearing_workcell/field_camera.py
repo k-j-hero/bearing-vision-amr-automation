@@ -90,12 +90,19 @@ class D435i:
         if (VISION['camera_model'], VISION['image_encoding']) != ('realsense_d435i', 'rgb8'):
             raise ValueError('Expected the D435i RGB8 profile')
         return cls(*resolution(False), BENCH['camera_rate_hz'], timeout('camera_frame'),
-                   serial=serial, sdk=sdk)
+                   serial=serial, sdk=sdk, startup_timeout_s=BENCH['camera_startup_timeout_s'])
 
-    def __init__(self, width, height, fps, timeout_s, *, serial=None, sdk=None):
+    def __init__(self, width, height, fps, timeout_s, *, serial=None, sdk=None,
+                 startup_timeout_s=None):
+        if startup_timeout_s is None:
+            startup_timeout_s = timeout_s
         if (any(type(i) is not int or i <= 0 for i in (width, height, fps))
                 or not isfinite(timeout_s) or timeout_s <= 0):
             raise ValueError('Expected a positive profile and camera timeout')
+        if (type(startup_timeout_s) not in (int, float) or not isfinite(startup_timeout_s)
+                or startup_timeout_s <= 0):
+            raise ValueError('Expected a positive camera startup timeout')
+        self.startup_timeout = startup_timeout_s
         self.width, self.height, self.fps = width, height, fps
         self.timeout = timeout_s
         self.serial = serial
@@ -134,10 +141,13 @@ class D435i:
         with self._changed:
             if self._thread is not None or self._stop.is_set():
                 raise CameraFault('Use a new D435i session')
+            # Include USB enumeration and SDK startup in a separate, bounded wait.
+            end = monotonic() + self.startup_timeout
+            boundary = time_ns()
             self._thread = Thread(target=self._acquire, daemon=True, name='d435i-rgb')
             self._thread.start()
         try:
-            self.capture()  # Do not announce readiness until the first valid frame.
+            self._wait_frame(boundary, end)
         except BaseException:
             self.close()
             raise
@@ -188,7 +198,8 @@ class D435i:
         while not self._stop.is_set():
             frames = pipeline.poll_for_frames()
             now = monotonic()
-            if now - last >= self.timeout:
+            # Until the first valid frame, __enter__ owns the startup deadline.
+            if self._latest is not None and now - last >= self.timeout:
                 raise CameraFault('No fresh synchronized RGB frame')
             if not frames:
                 self._stop.wait(1 / (self.fps * 8))
@@ -210,7 +221,8 @@ class D435i:
                 raise CameraFault('Repeated or regressed RGB counter or timestamp')
             age = (time_ns() - stamp) / 1e9
             if not 0 <= age < self.timeout:
-                raise CameraFault('Stale or future RGB timestamp')
+                raise CameraFault(f'Stale or future RGB timestamp (frame={number}, '
+                                  f'domain={color.get_frame_timestamp_domain()}, age_ms={age*1000:.3f})')
             pixels = np.asanyarray(color.get_data())
             if pixels.dtype != np.uint8 or pixels.shape != (self.height, self.width, 3):
                 raise CameraFault('Invalid RGB buffer')
@@ -253,6 +265,9 @@ class D435i:
             if not isfinite(deadline):
                 raise ValueError('Expected finite camera deadline')
             end = min(deadline, end)
+        return self._wait_frame(boundary, end)
+
+    def _wait_frame(self, boundary, end):
         with self._changed:
             while True:
                 if self._thread is None or self._stop.is_set():

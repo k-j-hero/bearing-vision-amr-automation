@@ -14,6 +14,10 @@ CFG = yaml.safe_load((INTERFACES / 'config/config.yaml').read_text())
 BENCH = yaml.safe_load((SHARE / 'config/bench.yaml').read_text())
 OFFSETS = CFG['workspace_offsets_m']
 VISION = CFG['vision']
+# Override only the local simulated cell. field_host.activate() replaces both
+# dictionaries in place from a site survey before field modules are loaded.
+if CFG['system']['mode'] in ('sim', 'mock'):
+    OFFSETS['conveyor_pick_zone'][2] = VISION['conveyor_surface_z_m'] = BENCH['belt_surface_z_m']
 NET = CFG['network']
 UNIT = NET['conveyor_modbus_unit_id']
 PORT = NET['conveyor_modbus_port']
@@ -51,9 +55,17 @@ def model():
     return ET.parse(path).getroot()
 
 
+def belt_travel_m():
+    """Simulated feed between two inset points on the flat upper run."""
+    flat, margin = BENCH['roller_spacing_m'], BENCH['belt_end_margin_m']
+    if not 0 < 2*margin < flat < BENCH['belt_length_m'] <= BENCH['body_length_m']:
+        raise ValueError('Inconsistent flat run, end margin or conveyor length')
+    return flat - 2*margin
+
+
 def bearing_position(fraction, part='608ZZ'):
     x, y, z = OFFSETS['conveyor_pick_zone']
-    travel = BENCH['belt_length_m'] - 2 * BENCH['belt_end_margin_m']
+    travel = belt_travel_m()
     return (x, y - (1 - fraction) * travel,
             OFFSETS['table_height_abs'] + z + BENCH['bearings'][part][2] / 2)
 
