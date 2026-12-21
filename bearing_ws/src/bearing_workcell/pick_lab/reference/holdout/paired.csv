@@ -1,0 +1,13 @@
+reference,candidate,sku,trials,failed_to_success,success_to_failed,both_succeeded,both_failed,change_percentage_points
+kinematic_expert,bc,606ZZ,4,3,0,0,1,75.0
+kinematic_expert,bc,607ZZ,4,0,0,4,0,0.0
+kinematic_expert,bc,608ZZ,4,0,0,4,0,0.0
+kinematic_expert,bc,all,12,3,0,8,1,25.0
+kinematic_expert,bc_plus_ppo,606ZZ,4,3,0,0,1,75.0
+kinematic_expert,bc_plus_ppo,607ZZ,4,0,0,4,0,0.0
+kinematic_expert,bc_plus_ppo,608ZZ,4,0,0,4,0,0.0
+kinematic_expert,bc_plus_ppo,all,12,3,0,8,1,25.0
+bc,bc_plus_ppo,606ZZ,4,0,0,3,1,0.0
+bc,bc_plus_ppo,607ZZ,4,0,0,4,0,0.0
+bc,bc_plus_ppo,608ZZ,4,0,0,4,0,0.0
+bc,bc_plus_ppo,all,12,0,0,11,1,0.0

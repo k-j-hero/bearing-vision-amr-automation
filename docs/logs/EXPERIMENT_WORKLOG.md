@@ -817,3 +817,286 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
 - **20261221-CAM02 · 진단 보강, 발생 원인 미확인** · `Stale or future RGB timestamp`에 프레임 번호, 시각 기준, 경과 시간(ms)을 추가했다. 과거·미래 시각을 각각 주입해 시작 대기 중에도 거부함을 확인했다.
 - **결과 및 다음 점검** · 별도 복사본에서 5개 패키지 빌드 성공. 변경 전 파트 A 1,835건, 변경 후 1,839건 통과, 파트 B 물류는 두 번 모두 46건 통과. 젯슨의 두 카메라를 관제 프로세스가 사용 중이라 중단하거나 새 코드를 배포하지 않았다. 관제 종료 후 전원 재인가와 프로세스 재시작을 나누어 첫 프레임 수신 시간과 오류 재발 여부를 확인한다.
 - **증빙** · 현장 노트북 `logs/dev/pr-v3-jOBZtV/{verify,build.log,a.log,b.log}`, 저장소 `bearing_ws/src/bearing_workcell/test/test_field_camera.py`, DEC-068.
+
+## 2026-12-21 14시 28분~14시 30분 KST · 파트 A · 컨베이어 Pi 5와 현장 노트북 SSH 연결
+
+- **20261221-NET02 · 대화형 접속 확인** · 실물 Raspberry Pi 5 Model B Rev 1.0(aarch64, Python 3.11.2), 현장 점검본 `team-start-20261221`. 노트북 Wi-Fi에서 Pi가 응답했지만 기존 별칭으로 비대화형 SSH를 실행하면 `Permission denied (publickey,password)`가 발생했다. 대화형 인증 없이 로그인할 수 없었으며 세부 인증 설정은 미확인이다. 기존 호스트 키 검사를 유지하고 노트북 터미널에서 인증한 후 동일 세션으로 접속 양단을 확인했다. 원격 명령에서 한 차례 `LC_ALL: cannot change locale (en_US.UTF-8)` 경고가 있었고, 역방향 점검 시 해당 명령만 C 로캘로 실행해 경고 없이 완료했다.
+- **재시험** · 노트북(wlo1) → Pi(wlan0) ping 첫 3/3, 재시험 8/8(평균 238.549 ms, 최대 455.449 ms), Pi → 노트북 3/3(평균 66.783 ms). 첫 시험 최대 1200.553 ms로 편차가 컸고 원인은 미확인이다. 노트북과 Pi 양쪽에서 경로 확인, SSH 세션의 목적지와 진단용 `nodes.json`의 `belt` 일치 확인. 기존 `master` 유지, 점검 ZIP 16개 항목과 폴더 내용 일치 확인.
+- **남은 점검** · 14시 29분 Pi의 TCP 5020에 수신 대기 소켓이 없었다. 인증 자동화나 GPIO·구동 설정 변경 없이 관리용 SSH만 확인했다. 중앙 Pi와 모의 Modbus 읽기, 통신 지연 재측정, 실물 배선·정지 회로 및 벨트 구동은 별도 검증 대상이다.
+- **증빙** · 현장 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/belt-ssh.bash`, 같은 폴더의 `logs/belt-link/` 아래 `142841-link.log`, `142928-ssh.*`, `142954-ip.log`, `*-return.log` 및 `output/team-start-20261221/nodes.json`.
+
+## 2026-12-21 14시 31분 KST · 파트 A · 현장 배치 전체 공정 영상과 노트북 관제 검증
+
+- **20261221-SIM01 · 관제용 배치 수정** · Ubuntu_setting, Gazebo Classic, ROS 2 Humble, 12월 19일 통합본 `jetson-hil-20261219-1308`. 기존 768×432 구도의 단일 카메라와 작업대 위치가 실물과 달랐다. 첫 정적 장면은 터틀봇과 소암 동작을 보여주지 못했고 새 시점에서 기둥이 소암을 가렸다. 기존 전체 공정 월드에 실물 기준 상판, 트레이 두 개, 벨트와 두 카메라를 반영하고 관찰 각도와 기둥 투명도를 조정했다. 도메인 95와 루프백 전용 네트워크에서 모의 궤적만 재생한다.
+- **위치 검산** · ID 0 한 변 50 mm 가정. Dobot (−150, 167), 트레이 (45, 95)·(45, 235), 벨트 (190, −128), 베어링 (185, −140) mm. 1000013864·3866의 브래킷 네 구멍에 SO-101 모델 기준점 (248, 170, 12.4) mm, 회전 180°로 배치했다. 장착면 Z 10 mm 가정, 구멍 적합 RMS 0.42·0.39 mm. 11시 57분경 1000013858·3860의 데크 추정값 (−185.3, 432.3)·(−183.7, 427.1) mm를 근거로 도킹 시 데크 (−185, 430, 20), 차체 바닥 (−121, 430, −180) mm, 전방 +X로 표시한다. 14시경 사진에는 본체가 없고 도면 중심은 (−169, 422) mm로 추정했다. DEC-063 대비 데크 XY 차이는 (+75, +20) mm다. 촬영 당시 도킹 성공, 현재 실물 위치 및 접촉은 미확인이다.
+- **재현 및 영상 검증** · OpenCV 버전별 ArUco API 차이로 `generateImageMarker` 또는 `detectMarkers` 속성 오류가 발생해 지원되는 `drawMarker`와 `ArucoDetector` 경로를 추가했다. SciPy 1.8.0과 NumPy 1.26.4 호환 경고가 있어 시스템 Python과 ROS 설치 환경을 사용했다. 실물·가상 영상을 1280×720 기준으로 비교한 ID 0 중심 차이는 탑뷰 1.11 px, D435i 1.71 px, 네 모서리 RMS는 1.30·1.93 px다. 초기 베어링 위치 추정은 사진과 D435i 사이 약 9 mm 차이가 났다. 위 잔차는 실기 정확도를 보장하지 않는다. H.264 1280×720, 15 fps, 23.000초 345프레임 중 서로 다른 원본 시각 325개, 이미지 263개. 0.2·4.7·8.5·16.5·22.5초와 관제 화면에서 터틀봇 진입·정차·복귀 및 양팔 동작을 확인했다. 1.5 m 통로는 시연용이며 실기 티칭·이송 시험은 하지 않았다.
+- **20261221-MES03 · 로컬 화면 복구** · 세 영상 구성에서 `.tw-controls`가 숨겨지고 Vue 반응형 값 접근 오류로 영상 수신 중 대기 표시가 남았다. 작업 지시·운전·진단 패널 표시 및 스크립트의 `.value` 접근을 복구했다. 438 px 창에서 한글 버튼이 세로로 밀려 시점 선택을 다음 줄로 옮겼다. 브라우저에서 세 영상과 패널을 확인했다. 별도 포트의 로컬 패키지 시험에서 조회 200, POST 405, 교차 사이트 요청 403을 확인했다. 최종 HTML·JS·CSS와 6개 정지 영상의 서비스 응답이 배포 파일과 일치했다. 20261221-MES01의 현장 OT는 계속 미연결로 실기 제어는 불가하다.
+- **20261221-CAM05 · 세 영상 재시험** · 14시 23분 35초부터 12.03초 동안 각 153회 조회해 탑뷰·Gazebo는 전부 200, D435i는 204가 40회 및 200이 113회였다. 화면 재개 시 카메라 기동 대기로 추정하며 원인은 확정하지 않았다. 14시 25분 40초 재시험 12.01초 동안 각 151회 모두 200, 탑뷰·D435i·Gazebo의 서로 다른 파일 시각은 91·76·150개, 최대 파일 경과 시간은 473·771·80 ms였다. 센서부터 표시까지의 지연은 별도 측정이 필요하다. 카메라 단독 재시험 전 이 관제의 리더를 종료해야 한다.
+- **증빙** · DEC-069. 현장 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/dashboard/`의 `simulation/field-line.mp4`, `survey/README.md`, `viewer/local-view.patch`, `evidence/{bracket-check,dock-check,marker-check,capture,field-line-views,field-line-recheck,served-files,packaged-local-check}.log`.
+
+## 2026-12-21 14시 31분~14시 36분 KST · 파트 A · 컨베이어 시작·정지 무구동 점검
+
+- **20261221-BELT01 · 실물 시험 보류** · 현장 Raspberry Pi 5와 노트북, `feat/a-v3-field-validation`의 `90c899d`. 현장 담당자가 벨트 위 베어링 제거와 정지 수단 점검을 알렸다. 실제 드라이버 모델·단자와 신호 극성은 미확인이다. Pi 실습본 `conv.py` 4개는 모두 BCM DIR 17, STEP 27, EN 22, 버튼 23·24를 지정한다. 노트북과 동일한 실습본은 EN 0을 활성으로 쓴다. `gpiochip15`의 다섯 라인은 조회 시 미점유 상태였다. 이 결과로 실제 배선은 판별할 수 없다. 현장 양식의 FAULT·ESTOP 및 펄스 설정은 비어 있고, 실습 버튼은 두 독립 상태 입력으로 검증되지 않았다. 기본 Python에서 gpiod 확인, pymodbus·yaml 미검출, TCP 5020 수신 대기 없음.
+- **무구동 검증** · 노트북에서 가상 GPIO 및 루프백 기반 제어 시험 41건, 정지점·치수 검증 19건, 합계 60건이 9.65초에 통과했다. Pi에서 노트북과 체크섬이 같은 실습본을 격리 Python과 가짜 gpiod로 실행했다. 모의 정방향 105펄스 후 정지, 역방향 105펄스 후 정지, 정지 구간 추가 펄스 0개와 해제 처리를 확인했다. GPIO 출력·실물 명령·구동은 0건이다. 실제 방향·이동량·정지 시간·비상정지 성능은 미측정이다. 드라이버 결선 및 극성 확인 후 현장 담당자와 무부하 단독 시험이 남아 있다.
+- **20261221-CAM05 / 20261221-NET01 · 현장 영상 재수신 미해결** · 14시 26분 43초 이후 기존 탑뷰와 D435i 양쪽 이미지가 갱신되지 않았다. 리더에서 `Frame timeout` 반복, 관제 GET 204. 14시 34분과 36분 젯슨 전용망 ping 각 0/2, SSH 조회 제한 시간 초과, 이웃 상태 FAILED. 컨베이어 Pi는 별도 Wi-Fi의 SSH와 ping 정상이다. 젯슨 연결 단절 원인은 미확인이다. 전원 및 전용망 재접속 상태와 새 프레임 수신을 재점검한다. 이전 영상으로 현재 벨트 상태를 판정하지 않았다.
+- **증빙** · 현장 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/logs/belt-test-bUdZQi/`의 `pi-inspect.log`, `io-pins.log`, `pi-api.log`, `test-field.log`, `pi-mock.py`, `pi-mock.log`, `preview.log`.
+
+## 2026-12-21 14시 38분~14시 40분 KST · 파트 A · 컨베이어 실물 40펄스 단독 시험
+
+- **20261221-BELT01 · 정지 출력 확인, 이동 미확인** · 현장 담당자가 동일한 장비·배선에서 기존 실습 코드로 시작·정지한 이력, 빈 벨트 및 비상정지 대기를 확인했다. Pi 5의 `pinctrl-rp1`에서 실습본 `conv.py`의 DIR 17, STEP 27, EN 22(LOW 활성), 버튼 23·24 기준으로 제한된 단독 시험을 시행했다. 기존 연속 토글 구동은 사용하지 않았다. Pi 내부 루프에서 80 Hz 목표, 40펄스로 제한하고 각 방식별 모의 6건 통과 후 실행했다.
+- **실물 결과** · 첫 시험은 1번 버튼 입력으로 시작해 40펄스 535.33 ms, 두 번째는 10초 예고 후 14시 39분 50초 노트북에서 직접 요청해 40펄스 535.17 ms였다. 수치는 준비와 펄스 구간을 포함한 코드 실행 시간이다. 두 번 모두 출력 해제 직전과 종료 후 EN 1, STEP 0, DIR 0, GPIO 점유 해제 확인. 재시작 대기 없음. 직전 직접 시험 뒤 현장에서는 정지 상태만 확인했고 실제 이송은 확인하지 못했다. D435i HTTP 204 지속. 드라이버 수신·회전·이동량·정지 지연·실제 인터록은 미검증이다. 팀 Modbus 서버·전체 라인은 가동하지 않았다.
+- **증빙** · 현장 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/logs/belt-test-bUdZQi/`의 `short_jog.py`, `direct_once.py`, `test_short.log`, `test_direct.log`, `supervised-1.log`, `direct-run.log`, `post-jog.log`, `post-direct.log`.
+
+## 2026-12-21 14시 41분 KST · 파트 A · 컨베이어 저속 5초 단독 시험
+
+- **20261221-BELT01 · 5초 타이머 및 정지 출력 확인** · 앞선 40펄스 실물 시험과 동일한 Pi 5 및 실습 배선 기준이다. 처음 모의 시험에서 0.61초 실행 지연을 주입했을 때 짧은 시험의 0.60초 제한을 5초로 늘리면서 3펄스 후 중단 예상과 달리 300펄스까지 이어졌다. 전체 구동 제한과 별개로 반주기 목표를 25 ms 넘기면 중단하도록 단독 시험 코드에 추가했다. 같은 지연에서 3펄스 후 중단, 두 버튼과 연결 종료 입력, 출력 예외 등 모의 시험 7건 통과 후 실물 명령을 보냈다.
+- **실물 결과** · 노트북에서 10초 예고 후 14시 41분 47초 정방향 저속 명령 1회. Pi 내부 제한 5초, 목표 80 Hz, 상한 400펄스. 준비 구간 포함 5000.08 ms에 393펄스 발행 후 시간 제한으로 종료했다. 종료 직전 및 종료 후 EN 1, STEP 0, DIR 0 확인, GPIO 점유 해제, 자동 재시작 없음. 실물 정지 출력과 명령 횟수 기준이며 실제 모터 회전, 벨트 이동 거리, 기계적 정지 시간은 미계측이다. 현장 육안 대조가 남았다.
+- **증빙** · 현장 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/logs/belt-test-bUdZQi/`의 `five_seconds.py`, `test_five_initial.log`, `test_five.log`, `five-run.log`, `post-five.log`.
+
+### 2026-12-21 14시 42분 KST · 파트 A · 컨베이어 현장 관찰 보완
+
+- **20261221-BELT01 · 5초 시험 실물 이동 확인** · 현장 담당자가 14시 41분 Pi 5 단독 시험에서 벨트가 실제로 움직였고 속도가 느렸다고 확인했다. 저속 목표 80 Hz, 준비 시간 포함 5.00008초 동안 393펄스(평균 약 78.6펄스/초)였다. 벨트 선속도와 이송 거리, 기계적 정지 시간은 미측정이다. 추가 구동이나 속도 변경은 없었다. 다음 속도 비교 시 같은 조건에서 이동 거리를 측정한다.
+- **증빙** · 현장 육안 확인과 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/logs/belt-test-bUdZQi/{five-run,post-five}.log`. 로그는 출력 기록이며 이동 확인은 현장 관찰에 근거한다.
+
+## 2026-12-21 14시 44분 KST · 파트 A · 컨베이어 350 Hz 목표 5초 무부하 시험
+
+- **20261221-BELT01 · 1회 출력 및 자동 정지 확인** · 실물 Pi 5, 기존 실습 배선 기준 단독 진단본 `jog350.py`. 현장 담당자가 앞선 80 Hz 시험의 이동·정지, 빈 벨트 및 비상정지 대기를 확인했다. 팀 공용 설정과 800펄스 공급 프로파일은 변경하지 않았다.
+- **모의 시험과 조치** · 최초 가상 시계에서 1,749펄스, 5000.14 ms로 기대값과 불일치했다. 마지막 주기 경계의 반올림을 고려하고 대기 종료를 전체 시한으로 제한했다. 재시험 1,750펄스, 5000.00 ms. 버튼 누름, 연결 종료 입력, 출력 예외 및 지연을 포함한 7건 통과. Pi 무출력 실시간 모의 시험은 1,748펄스, 5000.02 ms였다.
+- **현장 결과** · 10초 예고 후 14시 44분 49초에 정방향 1회 요청. 준비 대기 30 ms를 제외한 Pi 구동 구간 5000.02 ms에 1,736펄스, 프로그램 발행 평균 347.2 Hz. 목표 대비 약 0.8% 낮았다. 이전 80 Hz 시험의 393펄스와 달리 준비 시간을 분리했다. 출력 호출 및 스케줄링 지연 영향으로 추정하며 추격 펄스는 보내지 않았다. 시한 도달로 EN 1, STEP 0, DIR 0 확인 후 점유를 해제하고 종료했다. 종료 후 두 차례 같은 레벨을 확인했다. 실제 전기 파형·벨트 선속도·탈조 및 기계적 정지 시간은 미계측이다. 이번 속도의 실제 이동 및 정지 상태는 현장 관찰과 대조가 필요하다.
+- **증빙** · 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/logs/belt-test-bUdZQi/`의 `jog350.py`, `test350-initial.log`, `test350.log`, `dry350.log`, `run350.log`, `post350.log`.
+
+## 2026-12-21 14시 46분 KST · 파트 A · 컨베이어 700 Hz 설정 제한 확인
+
+- **20261221-BELT01 · 상한 초과로 실물 미구동** · 350 Hz 시험 후 속도가 느리다는 현장 의견에 따라 2배인 700 Hz를 검토했다. 파트 A의 HW-01·F-A02와 공용 설정은 탈조 방지를 위해 350 Hz 이하로 제한한다. 실제 제어기의 `Profile.load`를 합성 배선 시험값으로 검사하면 350 Hz는 통과하고 351·700 Hz는 `Outside the field conveyor timing envelope`로 거부된다. 현장 하드웨어의 물리적 한계는 미확인이다.
+- **모의 검증** · Pi 5에서 실제 GPIO 모듈 없이 메모리로만 700 Hz 타이밍을 확인했다. 5000.02 ms에 가상 3,491펄스, 평균 698.2 Hz. 기존 실물 출력은 EN 1, STEP 0, DIR 0 유지. 실제 속도 증가는 없었으며 공용 설정도 유지했다. 상향 검토 전 모터와 드라이버 모델, 마이크로스텝·감속비와 정지 성능 자료가 필요하다.
+- **20261221-CAM05 · 수신 재확인** · 14시 45분 D435i 조회 200, 2.94초 동안 서로 다른 파일 시각 37개. 빈 벨트가 보였다. 350 Hz 구동 구간의 실시간 이동량은 측정하지 못했다. 탑뷰 및 재연결 원인은 미확인이다.
+- **증빙** · 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/logs/belt-test-bUdZQi/`의 `validate700.log`, `timing700.log`, `post350-camera.log`, `post350-000.jpg`.
+
+## 2026-12-21 14시 47분 KST · 파트 A · 젯슨 재부팅 후 무선 관제 복구
+
+- **20261221-NET01 · 전용망 재접속** · Ubuntu_setting 현장 노트북과 실물 Jetson Orin Nano. 두 카메라의 마지막 파일 갱신이 14시 26분 43초에 멈췄다. 서비스와 SSH 제어 프로세스는 살아 있었지만 두 리더가 `Frame timeout`을 반복했다. 전용 AP 접속 0대, ping 0/3, 새 SSH는 `No route to host`. 14시 37분 AP를 노트북 무선과 같은 채널 5로 재기동했으나 즉시 복구되지 않았다. 14시 40분 3초간 카메라 각각 38/38 HTTP 204, Gazebo 38/38 HTTP 200. 관제에 동시 단절 안내를 추가하고 실제 원격 응답 확인 후 카메라만 교체하는 reconnect 명령을 적용했다.
+- **젯슨 확인 및 조치** · USB 연결 후 ping 2/2, 사용자 터미널에서 로그인했다. 젯슨 부팅 로그에서 전용망 자동 연결 직후 `supplicant-disconnect`, `no-secrets`로 실패한 기록을 확인했다. 초기 끊김 원인은 미확인이다. SSH 일반 사용자의 수동 활성화는 `Not authorized to control networking`으로 실패했으며 이후 NetworkManager의 자동 재접속이 성공했다. 14시 44분 무선 ping 3/3, 관제 SSH 재인증 성공. 관리자 인증 후 전용망의 자동 연결 재시도 기본값 −1을 0(forever)으로 저장하고 조회했다. 우선순위 50, 10.42.55.2/24, never-default 유지. 재부팅 재시험은 미실시다.
+- **20261221-CLK01 · 시계 초기화 재발** · 노트북은 2026-12-21, 젯슨은 2025-02-20, RTC는 1970년이었다. 기존의 두 시스템 시각 차이 검사로 D435i 새 영상도 모두 제외됐다. SSH 복구 직후 12.06초간 152건 모두 HTTP 204였다. 미리보기에서만 노트북의 요청별 단조 시계 왕복 시간으로 1.25초 제한을 적용했다. 변경 직후 12.05초 동안 D435i 204 36건, 200 116건으로 회복했다. 젯슨 시계는 여전히 미보정이며 실기 판정·기록 전 별도 보정과 재확인이 필요하다.
+- **20261221-CAM05 · D435i 무선 수신 확인** · 탑뷰 Innomaker는 USB 분리 기록과 사용자 확인에 따라 미연결 상태로 두고 장치 대기로 전환했다. 14시 46분 USB SSH를 종료하고 양방향 경로가 jetsonap0 ↔ wlP1p1s0임을 확인했다. 12.04초 D435i 1280×720, Gazebo 각각 152/152 HTTP 200, 다른 파일 시각 75·151개. 탑뷰 152/152 HTTP 204. 탑뷰 대기 처리 후 5.03초 D435i 63/63 HTTP 200, 다른 파일 시각 59개. 관제에서 D435i를 메인으로 표시했다. 물리 케이블 제거 후 및 탑뷰 재장착 후 시험은 미실시다.
+- **증빙** · DEC-070·071. 현장 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/dashboard/`의 `dashboard.sh`, `reconnect-wifi.sh`, `viewer/{cameras,top}.py`, `evidence/{ap-reconnect,camera-link-check,after-reconnect,after-reboot-preview,wifi-d435-final,wifi-top-standby,check-after-reconnect}.log`.
+
+## 2026-12-21 14시 47분 KST · 파트 A · 베어링 적재 후 방향 정정으로 보류
+
+- **20261221-BELT01 · 방향 재확인 필요** · Pi 5와 D435i 실물. 1280×720 영상에서 베어링 한 개의 중심 추정값은 (231, 377) px로 화면 왼쪽에 있다. 현장 담당자가 직전 정방향이 처음 설명과 반대라고 정정했다. 화면 왼쪽에서 오른쪽으로 이송한다는 가정을 취소하고 시작 전에 보류했다. 적재 후 발행한 구동 명령과 펄스는 0건이다. GPIO 조회에서 EN 1, STEP 0, DIR 0을 확인했다. 수동 재개 요청 전 구동하지 않는다. 실제 이송 방향과 펄스당 이동량은 미확인이다. 화면 중앙은 임시 관찰 목표이며 보정된 집기 좌표가 아니다.
+- **증빙** · 현장 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/logs/belt-test-bUdZQi/loaded-Wa1qQK/`의 `d435.jpg`, `d435.headers`, `hold.log`.
+
+## 2026-12-21 14시 54분~14시 57분 KST · 파트 A · 적재 베어링 1개 가로 중심선 정지 확인
+
+- **20261221-BELT01 · 방향 확인 및 단독 이송 완료** · 현장 담당자 재개 요청과 적재·낙하 방지·비상정지 대기 확인 후 실물 Pi 5, D435i 1280×720, 기존 실습 제어 단독 시험. 14시 47분에 비해 베어링 위치가 달라져 새로 측정했다. 직전 무부하 DIR 0과 반대로 GPIO17 DIR 1, GPIO27 STEP, GPIO22 EN LOW 활성 조건에서 첫 80 Hz 32펄스 후 영상 x가 330.88 → 332.85 px로 증가했다. 160 Hz 480펄스 후 x=373.44 px로 화면 왼쪽에서 오른쪽 이송을 확인했다.
+- **속도와 정지** · 추가 속도 요청에 따라 목표 300 Hz에서 800펄스 3구간을 각각 시행해 x=444.00, 513.81, 585.41 px로 이동했다. 이 이동량으로 마지막 618펄스를 정해 화면 가로 중심선 x=640 px 부근에 정지했다. 이송 전후 베어링 외곽 타원 중심의 x 이동량을 Pi 구동 구간으로 나눈 값은 160 Hz에서 13.43 px/s, 300 Hz에서 26.19 px/s로 약 1.95배다. 총 6구간 3,530펄스, 구동 구간 합계 13.608초(구간별 시작 예고 및 관찰 대기 제외). 각 구간에 10초 시작 예고와 버튼 중단을 적용했다. 마지막 구간 뒤 1.20초간 새 영상 14개에서 중심 중앙값 (639.92, 380.89) px, x 범위 639.88~639.95 px. 14시 57분 54초 EN 1, STEP 0, DIR 1 및 GPIO 점유 해제 확인. 자동 재시작 없음.
+- **검증 한계** · 한 개의 이송을 여러 번 나눠 정지 위치를 보정했다. 기준은 화면 가로 중심선이며 y는 이송으로 조절하지 않았다. 영상 픽셀은 실측 mm가 아니다. 젯슨 시계 보정이나 카메라-로봇 좌표 정합은 이 시험에 사용하지 않았다. 추가 정밀 검증에는 실제 픽 좌표 보정과 같은 출발점에서 독립 반복 시험이 필요하다. 팀 공용 설정과 물류 제어기는 변경하지 않았다.
+- **증빙** · 현장 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/logs/belt-test-bUdZQi/loaded-Wa1qQK/`의 `a-before.jpg`, `f-after.jpg`, `summary.csv`, `result.txt`, `a.log`~`f.log`, 구간별 `*-track.csv`, `*-after.csv`, `end.log`, `observe.py`, `makecheck.py`.
+
+## 2026-12-21 14시 55분~14시 58분 KST · 파트 A · 교체 SO-101 팔로워 보정 파일 대조 준비
+
+- **20261221-ARM01 · 실물 식별 보류** · 현장 노트북 Ubuntu_setting과 Jetson 전용망 진단본 41cce58에서 `/dev/so101`, `ttyUSB*`, `ttyACM*`, `/dev/serial/by-id`가 양쪽 모두 `No such file or directory`였다. 연결·케이블·인식 중 원인은 미확인이다. Jetson 기본 Python에서 `ModuleNotFoundError: No module named 'serial'` 발생. 기존 인수본 `env.bash`를 불러오니 pyserial 3.5와 `field_arm --help` 확인. 기본 Python 변경이나 새 설치는 없었다. 기존 20261221-CLK01의 보드 날짜 오류(2025-02-20)가 지속되어 시간은 노트북 기준이다.
+- **대조 결과** · 첨부한 JSON 2개와 듀얼 슬롯 3MF는 앞서 다운로드한 각 파일과 바이트 단위로 일치했다. 두 보정 후보는 오프셋과 상·하한 18개 중 2개만 동일하다. STS 부호 변환과 단일 일치, 혼합·오류·중복 거부 등 오프라인 시험 5건 통과. 설치된 LeRobot 인코더를 사용한 모의 표본 2개는 각각 해당 후보에만 18/18 일치했다. 지그 설계 외곽 130 × 238 × 6 mm, 슬롯 중심 간격 140 mm로 현장 설정 사본의 중심 간격과 같다. 실물 배치와 포켓 높이는 미측정이다.
+- **다음 점검** · 팔 제어보드 USB 식별 후 장비 전원과 안전 상태, 6축 ID와 포트, 보드 시간 동기화를 확인하고 정지 상태의 읽기 표본을 비교한다. 실물 서보 접근이나 설정 기록·구동, LeRobot 캐시 및 현장 축 프로필 변경은 없었다.
+- **증빙** · 현장 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/so101/`의 `ports.log`, `jetson-environment.txt`, `SHA256SUMS`, `verified-inputs.log`, `compare.py`, `test_compare.py`, `offline-check.log`.
+
+## 2026-12-21 15시 00분 KST · 파트 A · 컨베이어 500 Hz 요청과 Pi 무출력 정지 시험
+
+- **20261221-BELT01 · 실물 상한 유지** · 노트북의 실물 제어 설정 검사 `Profile.load`에 같은 합성 시험 조건으로 350 Hz와 500 Hz를 넣었다. 350 Hz 통과, 500 Hz는 `Outside the field conveyor timing envelope`로 거부됐다. HW-01·F-A02의 탈조 방지 상한은 350 Hz다. 실습본의 1 ms씩 상승·하강 대기는 이론상 500 Hz이며 실제 허용 속도 근거는 미확인이다.
+- **검증 범위** · Raspberry Pi 5에서 메모리 객체만 사용한 5초 모의 시험 2,493펄스, 5000.02 ms, 평균 498.6 Hz. 별도 가상 버튼 시험은 100번째 펄스에 중단했다. 두 시험 모두 정지 후 0.2초 동안 추가 펄스 0건. 실물 핀 조회는 EN 1, STEP 0, DIR 1이었다. 실제 GPIO 출력 명령과 설정 변경은 없었다. 상향 전 모터·드라이버 정격 및 마이크로스텝 설정, 적재 시 탈조와 정지 성능 검토가 남아 있다.
+- **증빙** · 현장 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/logs/belt-test-bUdZQi/`의 `validate500.log`, `timing500.log`.
+
+## 2026-12-21 14시 59분~15시 00분 KST · 파트 A · 노트북 인터넷 Wi-Fi와 Jetson 전용망 동시 연결 재검증
+
+- **20261221-NET01 · 동시 통신 확인** · Ubuntu_setting 현장 노트북과 실물 Jetson Orin Nano. 노트북 인터넷이 끊겼다는 현장 보고 후 확인했다. 14시 48분 35초 wlo1 연결 소실, 47초 재연결 시 `4-Way Handshake failed`, 14시 50분 47초 `no-secrets` 실패 기록이 있다. 14시 54분 03초 wlo1 활성화, 09초 `CONNECTED_GLOBAL` 복구. 인증 실패는 확인했으나 최초 단절 원인과 Jetson 연결의 인과관계는 미확인이다.
+- **재시험** · 15시 00분 20~35초 wlo1의 SSAFY_EMB 기본 경로와 jetsonap0의 전용 경로를 동시에 확인했다. 인터넷 게이트웨이와 Jetson ping은 각각 15/15 성공, 외부 HTTPS 200과 Jetson SSH 및 D435i 미리보기 HTTP 200은 각각 3/3 성공했다. 이미 연결되어 있어 프로필이나 AP 설정을 변경하지 않았다. 장시간 안정성과 재부팅 후 자동 복구는 미검증이다. 재발 시 전용 AP를 유지하고 wlo1 연결·인증 이력을 먼저 확인한다.
+- **증빙** · 현장 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/logs/dual-wifi-C45KRS/`의 `events.log`, `check.log`.
+
+### 2026-12-21 15시 01분 KST · 파트 A · 컨베이어 속도 추가 확인
+
+- **20261221-BELT01 · 400 Hz 무출력 시험** · 동일한 합성 입력 조건에서 노트북 실물 설정 검사 `Profile.load`는 350 Hz를 허용하고 400 Hz는 상한 초과로 `Outside the field conveyor timing envelope`를 반환했다. Pi 5 메모리 모의 시험은 5000.02 ms에 1,997펄스(평균 399.4 Hz), 별도 가상 버튼 시험은 100번째 펄스에 정지했다. 두 경우 모두 정지 후 0.2초간 추가 펄스 0건. GPIO는 조회만 했으며 EN 1, STEP 0, DIR 1 확인. 상한 유지, 실물 이동·정지 성능 미검증.
+- **증빙** · 현장 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/logs/belt-test-bUdZQi/`의 `validate400.log`, `timing400.log`.
+
+### 2026-12-21 15시 03분 KST · 파트 A · 컨베이어 적재 시험 전 확인
+
+- **20261221-BELT01 · 400 Hz 적재 실물 기동 보류** · 현장 Pi 5는 EN 1, STEP 0, DIR 1이며 D435i에는 벨트 왼쪽에 베어링 한 개가 보였다. 프로젝트 HW-01·F-A02의 350 Hz 상한을 넘는 적재 기동·정지 검증 자료가 있는 것으로 전달받았지만, 실제 적용 장비와 허용 주파수·기동 및 정지 조건은 확인하지 못했다. 기존 실습 코드의 이론값이나 앞선 메모리 모의 시험만으로는 적재 조건이 검증되지 않는다. 구동 명령 0건, 설정 변경 없음. 적용 가능한 실물 시험 조건과 상한 변경 범위 검토가 남아 있다.
+- **증빙** · 현장 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/logs/belt-test-bUdZQi/check400-L36Ocq/`의 `live.jpg`, `live.headers`, `pins.log` 및 상위 폴더의 `validate400.log`.
+
+## 2026-12-21 15시 01분~15시 05분 KST · 파트 A · 부팅 시 노트북과 Jetson 전용 무선망 자동 연결
+
+- **20261221-NET01 · 설정 적용, 실제 재부팅 미검증** · Ubuntu 22.04 노트북에 전용 AP 부팅 서비스가 없었다. Jetson은 전용망 실패 시 다른 무선망에 약 145초간 접속을 시도하다 실패한 기록이 있었다. 노트북 셸의 sudo는 `no new privileges`, Jetson 일반 계정의 nmcli 변경은 `Insufficient privileges`로 거부됐다. 양쪽 관리자 인증은 별도 사용자 터미널에서 진행했다.
+- **조치** · 노트북 SSAFY_EMB 우선순위 0→60, 재시도 -1→0. 전용 AP 시스템 서비스 및 jetsonap0 관리 예외를 설치하고 multi-user.target 등록을 확인했다. Jetson 전용망 우선순위 50·재시도 0 유지, Jetson의 보조 SSAFY_EMB 자동 접속만 yes→no. 현재 수동 AP는 유지했다.
+- **검증** · 설치 파일 3개 대조 및 systemd-analyze verify 종료 코드 0. 별도 netplan 권한과 snapd의 RestartMode 경고가 있었다. 가상 명령으로 정상 부팅, 인터넷 대기, 5 GHz 채널 대체, 무선 비활성, 키 오류, 기존 AP 보호 6건 통과. 실물 양쪽 자동 연결 설정 재조회, Jetson ping 3/3, SSH, 인터넷 및 D435i HTTP 200 확인. 현재 부팅 서비스는 enabled/inactive다. 다음 실제 부팅 시 서비스 active, 양쪽 주소와 영상 세션을 별도로 확인한다.
+- **증빙** · 현장 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/wifi-boot/installed.log`, 같은 폴더의 test-boot.log 및 README.md.
+
+- **20261221-NET01 · DEC-072 기록 보완** · 2026-12-21 15시 06분 KST. 결정 기록 추가 시 셸이 백틱 안의 서비스명과 상대 경로를 명령으로 해석해 `command not found` 및 `No such file or directory`가 발생했다. 두 문자열이 빠진 것을 확인하고 인용된 입력으로 DECISION_LOG.md 끝에 정정 항목을 한 번 추가해 재확인했다. 설치된 서비스에는 영향이 없다.
+
+### 2026-12-21 15시 06분 KST · 파트 A · 컨베이어 적재 한 번 이송
+
+- **20261221-BELT01 · 적재 350 Hz 단일 구간 시험** · 현장 Pi 5, D435i 1280×720, 실습 배선 단독 시험. 현장 준비 확인 후 시작 위치에서 중앙까지 5초 안에 닿지 않음을 공유하고, 1회 이송만 진행했다. 가상 5건 검증 후 10초 예고, GPIO17 DIR 1, 160→350→160 Hz 목표로 양끝 24펄스씩 가감속을 적용했다. 800펄스 2371.22 ms, 중간 정지와 자동 재시작 없음. 기존 300 Hz 800펄스 3구간 평균은 2696.78 ms다.
+- **관찰** · 베어링 중심이 (253.82, 354.89)에서 (319.37, 355.71) px로 오른쪽 65.56 px 이동했다. 정지 후 1.07초간 14장 x 범위 0.042 px. EN 1, STEP 0과 점유 해제 확인. 중앙 x=640에는 미도달이다. 이전 이송과 출발 위치·가감속이 달라 영상 이동량으로 탈조 여부나 물리 거리를 판정할 수 없다. 공용 설정은 유지했다.
+- **증빙** · 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/logs/belt-test-bUdZQi/loaded-Wa1qQK/`의 `single_plan.py`, `single-check.log`, `single.log`, `single-pins.log`, `single-summary.txt`, `single-before.jpg`, `single-after.jpg`, `single-*.csv`.
+
+## 2026-12-21 15시 08분~15시 14분 KST · 파트 A · 베어링 한 번 이송과 정지 목표 변경
+
+- **20261221-BELT01 · 15초 제한 단독 이송** · 실물 Pi 5, D435i 1280×720. 재배치 완료 응답 후에도 영상에서 베어링이 x=319에 머물러 5초 이내 중앙 도착이 불가능했다. 현장 요청으로 이 위치에서 단독 시험의 최대 구동 시간만 15초로 조정했다. 공용 350 Hz 상한과 팀 Modbus 5초 완료 계약은 그대로다. 직전 시간별 위치를 직선 적합해 순항 29.73 px/s, 중앙까지 감속 제외 10.79초로 추정했다. 영상 신호 소실(0.55초), 단절, 지연, 버튼 중단 등을 포함한 모의 11건 통과 후 현장 준비 확인과 10초 예고를 거쳐 단 한 번 구동했다.
+- **결과** · 15시 12분 07초 시작, DIR 1, 최고 목표 350 Hz, 3,430펄스부터 감속, 중앙 부근에서 정지 요청. 3,703펄스, Pi 구동 12.2745초 후 목표 정지 신호로 종료했다. 실시간 영상 162개에서 x=340~595 구간 약 30.19 px/s, 618~639 구간 약 9.60 px/s였다. 시작 (318.83,355.94), 정지 요청 프레임 x=639.28, 정지 후 22장 2.35초 중앙값 (642.95,357.73) px, x 범위 0.057 px. 관찰한 이동량은 +324.12 px였다. 정지 요청 프레임과 최종 위치 차이 +3.67 px에는 영상과 통신 지연 등이 포함될 수 있어 기계적 정지 거리로 해석하지 않는다. EN 1, STEP 0 및 GPIO 점유 해제, 자동 재시작 없음.
+- **목표 정정·보류** · 현장 요구를 반영해 직전 정지점에서 같은 가로 이동량만큼 오른쪽인 x≈967을 다음 임시 목표로 계산했다. 15시 13분 39초 재조회에서 베어링은 x=221.22였다. 이때부터 목표까지 현재 속도에서 약 25~28초가 필요하다. 중앙 재배치 전 대기로 전환했다. 요청한 400 Hz는 프로젝트 상한 초과 및 적재 조건 미검증으로 실물 적용하지 않았다. 후속 구동 없음. 재배치·현장 준비와 실제 시작 좌표를 다시 확인해야 한다.
+- **증빙** · 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/logs/belt-test-bUdZQi/loaded-Wa1qQK/center15/`의 `transit.py`, `watch_target.py`, `tests.log`, `estimate.txt`, `once.log`, `motion.csv`, `metrics.txt`, `before.jpg`, `after.jpg`, `current.jpg`, `pins.log`.
+
+### 2026-12-21 15시 23분 KST · 파트 A · D435i 실물 정지점 확인
+
+- **20261221-BELT01 · 오른쪽 기준점 재측정** · 현장 노트북, D435i 1280×720, 컨베이어 Pi 5. 15시 20분에 x=218.14였던 베어링이 15시 22분 현장 지정 기준 위치로 바뀌어 영상 확인 중 `ValueError: shape or position` 발생. 원인 확인 · 임시 목표 x=967 점검용 검출 범위는 중심 x<1000으로 제한돼 있었고 실제 기준점은 이보다 오른쪽이었다.
+- **조치·결과** · 모터 출력 없이 우측 영역을 별도 측정. 2.088초간 25장 외곽 타원 중심 중앙값 (1059.62, 381.73) px, 축별 최대−최소 0.98, 1.25 px. 기존 추정점 x=967 대신 현장 지정 목표 x=1060으로 시험용 참고 파일에 기록. Pi EN 1, STEP 0. 500 Hz 적재 기동·정지 경험 및 현장 허용은 사용자 진술이며 이번 실물 구동·설정 변경 없음. 시작 위치와 허용 시간, 전체 경로 추적 및 감속·정지는 별도 확인 필요.
+- **증빙** · 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/logs/belt-test-bUdZQi/check500-sbV53j/`의 `position.csv`, `observe.py`, `live2.jpg`, `read_reference.py`, `reference.csv`, `reference.jpg`, `target_reference.json`, `stopped.log`.
+
+### 2026-12-21 15시 28분 KST · 파트 A · 우측 이송 전 검증
+
+- **20261221-BELT01 · 우측 이송 500 Hz 및 30초 사전 검사** · 현장 노트북과 D435i 1280×720, Pi 5 핀 읽기, feat/a-v3-field-validation 설정 검사. 20장 출발 중앙값 (250.56,376.55) px, 목표 x=1059.625까지 809.06 px. 단독 영상 확인용 사본에서 우측 검출 영역 확대 및 잘린 윤곽 거부 추가. 시작·목표 및 이전 경로 사진 8장을 인식했다. 중간~오른쪽 끝 실시간 이송은 미검증.
+- **확인** · 공용 제어기 Profile.load에 합성 시험값을 적용하면 350 Hz·5초만 통과하고 500 Hz·5초, 350 Hz·30초, 500 Hz·30초는 모두 Outside the field conveyor timing envelope. 통합 제어기는 속도와 완료 시간에 각각 상한이 있다. 실습 conv.py에는 목표점·시간 자동 정지 기능이 없다. 상한 해제와 모터 구동은 진행하지 않았다. 실물 500 Hz에서 목표 부근 정지 거리 미측정. 마지막 10장 중앙값 x=250.54, EN 1, STEP 0.
+- **검사 환경 및 결과** · 시스템 Python에서 pymodbus 누락으로 프로젝트 .venv(3.6.9)를 사용했다. 로컬 anyio 자동 로드 중 No module named '_pytest.scope'로 중단돼 플러그인 자동 로드를 끄고 재시험, 제어기 41건 통과. 별도 오프라인 영상 좌표의 30초 만료·목표·소실 등 판정 9건 통과. 실제 출력과 공용 설정 변경 없음.
+- **증빙** · 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/logs/belt-test-bUdZQi/check500-sbV53j/right30-2oyJpJ/`의 observe.py, optical.log, validation.log, review.py, review.log, regression.log, regression-retry.log, last.log, last-pins.log.
+
+### 2026-12-21 15시 51분 KST · 파트 A · 컨베이어 Pi 신규 SSH 시간 초과 및 기존 세션 종료
+
+- **20261221-BELT01** · Ubuntu_setting 현장 노트북에서 실물 Pi 5 상태 조회용 신규 SSH 연결이 4초 후 `port 22: Connection timed out`으로 실패했다. 원인 미확인. 노트북 `ss -Htnp` 조회에서 기존 Pi 연결 1건이 ESTAB으로 표시됐으나 응답 여부는 미확인이다. 사용자 요청으로 시험을 중단하고 기존 belt-ssh 제어 소켓에 `ssh -O exit` 실행. `Exit request sent.` 후 15시 51분 52초 Pi 연결 0건, 해당 SSH 프로세스 2개 종료, Jetson 연결 유지 확인. 재접속 및 구동 명령 없음. 다음 시험 전 통신과 핀 상태 재확인 필요.
+
+### 2026-12-21 15시 29분~15시 49분 KST · 파트 A · 컨베이어 우측 정지 준비와 실시간 영상 전송 실패
+
+- **20261221-BELT01 · 단독 시험 40초 변경 및 좌표 수신 실패** · 현장 노트북과 컨베이어 Pi 5, D435i 1280×720. 노트북 실습 원본 보존 후 단독 시험용 conv.py에 우측 x=1060 목표 감지와 30초 제한, 팀 350 Hz 상한 및 영상·통신·버튼 중단을 추가했다. 500 Hz 요청은 GPIO 열기 전에 거부됨. 속도 상향 보류 후 제한 시간을 40초로 변경했다. 공용 설정과 Pi 바탕화면의 실습본은 변경하지 않았다.
+- **조치·검증** · 기준 사진 중심 x=1059.70이 정수 목표 판정에서 누락돼 반 픽셀을 반영했다. 모의 x=1059.73에서 기존 단정 실패 후 반올림 기준으로 정정했다. 초기 좌표 수신 실패와 파이프 종료 시 BrokenPipeError 확인 후 수신 종료 처리와 오래된 패킷 검사를 추가했다. 노트북 및 Pi 임시 사본의 모의 출력 시험 5개 묶음 통과, 40초 제한은 모의 39.9979초에 EN 1, STEP 0. 노트북 D435i 20프레임 수신 후 입력 중단 모의 0.4204초에 정지 판정.
+- **실물 기동 보류** · Pi 왕복 10건 중 6건 유실, 4건 평균 5021.665 ms. 15시 48분 실시간 무출력 검사에서 Pi의 camera backlog, 노트북의 stale camera 확인. 후속 6초간 유효 영상 11장으로 요구한 12장 미충족. 지연의 근본 원인 미확인. 실물 출력은 EN 1, STEP 0 조회, 새 구동 없음. 다음 시험 전 좌표 전송 지연·유실, 양쪽 시각 동기화, 시작점과 현장 정지 준비 확인 필요.
+- **증빙** · 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/logs/belt-test-bUdZQi/autostop-T1q1kR/`의 conv.py.original, pixel-first.log, target-test.log, pi-check.log, local-camera2.log 및 right40/의 conv.py, pi40.log, stream.log, link2.log, live-camera.log, live-pi.log, final-position.csv.
+
+### 2026-12-21 15시 59분~16시 00분 KST · 파트 A · 컨베이어 Pi 5 정상 종료 요청 수락
+
+- **20261221-BELT01** · 현장 노트북에서 이전 SSH 세션 종료 후 비대화형 로그인은 `Permission denied (publickey,password)`로 실패했다. 별도 터미널에서 대화형 인증에 성공했다. 실물 Raspberry Pi 5 Model B Rev 1.0, EN 1 및 STEP 0 확인 후 `sudo systemctl --no-block poweroff` 실행. 16시 00분 22초 수락 표시와 SSH 종료 코드 0 확인. 16시 00분 39~43초 ping 응답 0/4, 연결된 TCP 세션 0건. 물리 전원 상태는 원격 확인 불가. 벨트 구동 명령 없음. 다음 시험은 Pi 기동 후 연결과 출력 상태부터 재확인한다.
+- **증빙** · 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/logs/belt-link/poweroff-SJ2Ndz/`의 status.log, verify.log.
+
+### 2026-12-21 16시 05분 KST · 파트 A · 노트북 무출력 검증
+
+- **20261221-BELT01 · 코드 상한 500 Hz 경계 검사** · feat/a-v3-field-validation 및 노트북 ~/Downloads/conv.py. 확인 중 공용 설정과 제어기, 실습본의 상한이 각각 350→500 Hz로 변경됐다. 이전 값을 전제로 한 편집은 원문 불일치로 적용되지 않았다. 최신 파일과 차이를 다시 확인해 동시 변경을 유지하고 주석, 안내와 경계 테스트를 정리했다.
+- **결과** · 프로젝트 가상환경 제어기 시험 44건, 단독 메모리 시험 6건 통과. 500 Hz 허용, 501 Hz 거부, 현장 상한 350 Hz일 때 351 Hz 거부, 500 Hz에서 최소 반주기 1001 µs 조건 거부를 확인했다. 단독 모의 시험의 시간 제한 판정 39.999초, 영상 소실 0.421초. 좌표는 모의 입력이다. Pi 접속·배포·GPIO 출력·실물 구동은 하지 않았다. 실물 500 Hz 검수와 전송 지연 해소 여부는 미확인이다.
+- **증빙** · DEC-073, bearing_ws/src/bearing_workcell/test/test_field_conveyor.py 및 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/logs/belt-test-bUdZQi/code500-FVSgNo/`의 field.log, standalone.log, test_conv.py.
+
+### 2026-12-21 16시 07분~16시 08분 KST · 파트 A · 컨베이어 Pi 파일 전송
+
+- **20261221-BELT01 · 500 Hz 수정본 Pi 별도 보관** · 현장 노트북과 192.168.110.141 Raspberry Pi 5 Model B Rev 1.0. 비대화형 SSH가 Permission denied (publickey,password)로 거부돼 별도 터미널에서 대화형 인증 후 접속했다. 기존 세션 종료 후 비대화형 인증 수단이 수락되지 않았으며 세부 원인은 미확인이다.
+- **전송·검증** · 노트북 conv.py 및 파트 A feat/a-v3-field-validation의 field_conveyor.py와 config.yaml을 Pi `~/conveyor_staging/20261221-500Hz/`에 SHA256SUMS와 함께 복사했다. 전송 전 구문과 설정값 확인, 전송 후 Pi 자체 검증 및 노트북 원본과 SHA-256 비교 3/3 일치. 4개 파일 권한 0600. 기존 실습본과 자동 실행 설정은 변경하지 않았다. 코드 실행, 서비스 시작, 모터 출력 명령은 없었다. 전후 GPIO22·27은 모두 none으로 조회돼 전기적 정지 상태를 단정하지 않는다. 실물 운전 검증은 미실시.
+- **증빙** · 현장 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/logs/belt-link/upload-ygfd56/`의 board.log, transfer.log, verify.log, payload/SHA256SUMS, remote.sha256.
+
+## 2026-12-21 16시 13분~16시 18분 KST · 파트 A · Jetson 전용 Wi-Fi 재부팅 1차 실물 시험
+
+- **20261221-NET01 · 자동 인증 확인, 최초 IP 통신은 AP 전환 후 복구** · Ubuntu_setting 노트북과 Jetson Orin Nano, DEC-072. 기존 관제 제어 소켓 없음, SSH 비대화형 인증은 `Permission denied (publickey,password)`로 거부돼 사용자 터미널에서 로그인했다. 첫 한글 터미널 호출은 C 로캘에서 `Invalid byte sequence in conversion input`로 실행되지 않아 C.UTF-8로 수정했다. 제어 노드·모터 포트·작업 실행이 없는지 확인 후 Jetson만 재부팅했다. 노트북 시각 16:14:57 SSH 명령 종료, 16:15:01 단절, 16:15:53 AP에 첫 접속. Jetson 부팅 ID 변경과 부팅 후 21.12초 NetworkManager 자동 접속 시도, 21.59초 활성화를 확인했다. **20261221-CLK01**의 Jetson 날짜 오류가 지속돼 구간 측정은 노트북 시각 기준이다.
+- **원인·조치** · 노트북 인터넷 채널 1, 수동 AP 채널 5 상태에서 Jetson 무선 인증이 확인됐으나 접속 시간이 반복 초기화되고 이웃 주소는 INCOMPLETE, ping 무응답이었다. 채널 차이 또는 수동 AP 상태 영향 추정이며 원인은 분리하지 못했다. 16:17:32 인증 후 수동 AP만 종료하고 DEC-072 부팅 서비스를 가동했다. 16:17:33 채널 1 AP 개방, 16:17:37 Jetson 자동 인증, 16:17:38 첫 ping 및 SSH 배너 응답. 수동으로 Jetson의 Wi-Fi 프로필을 활성화하지 않았다. 복구 직후 10/10 ping, 이후 SSH 로그인 및 역방향 ping 3/3 성공. 전환 전후 노트북 인터넷 기본 경로 194/194 유지. 노트북은 재부팅하지 않았다. 서비스 유지 상태에서 재시험한다.
+- **증빙** · 현장 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/logs/jetson-reboot-lMzfDN/`의 before.log, after.log, association.log, samples.tsv, transition.log, ap.log 및 summary.log.
+
+## 2026-12-21 16시 18분~16시 24분 KST · 파트 A · Jetson 재부팅 2차와 유무선 동시 연결 시험
+
+- **20261221-NET01 · 무선 자동 인증 이후 IP 통신 복구 실패 재현** · 실물 Ubuntu_setting 노트북과 Jetson Orin Nano, DEC-072. 노트북 전용 AP 서비스를 인터넷과 같은 채널 1로 유지하고 Jetson만 재부팅했다. 16시 18분 59초부터 약 59.6초 뒤 무선 인증이 관측됐지만 supplicant-timeout, 이웃 INCOMPLETE와 무응답이 반복됐다. 같은 채널에서도 재발해 원인은 미확인이다. 노트북 인터넷 기본 경로는 208/208회 유지됐다.
+- **조치 및 재시험** · 16시 20분 51초 노트북 AP를 재기동했다. Jetson에 별도 연결 명령 없이 16시 21분 06초 첫 응답 이후 SSH Broken pipe가 발생했고 초기 ping은 13/35회였다. 16시 21분 31초 재인증 뒤 별도 ping 15/15회, 역방향 3/3회, SSH 정상. 케이블 연결 후 USB망·전용 Wi-Fi 각각 5/5회, 노트북 인터넷 HTTPS 200, 전용망으로 관제 재접속과 탑뷰 HTTP 200을 확인했다. 완전 자동 복구와 노트북 재부팅은 미검증이다.
+- **20261221-CLK01** · 재부팅 후 Jetson 날짜가 2025-02-20이어서 노트북 KST 기준으로 기록했다. 시계 유지와 AP 재기동 없이 통신이 회복되는지 추가 확인이 필요하다.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261221/logs/ 아래 jetson-reboot-lMzfDN/summary.log, retest/{samples.tsv,after.log,result.log} 및 tray-top-e7jUlz/{ap-recovery.log,wired-and-wifi.log}.
+
+## 2026-12-21 16시 22분~16시 33분 KST · 파트 A · 탑뷰와 배치도 비교 및 SO-101 전원 연결 후 재검사
+
+- **20261221-TRAY01 · 고정 구도 영상 검증, 실물 안착 미검증** · 실물 Ubuntu_setting, Jetson Orin Nano, Innomaker 1280×720. 카메라 두 대가 같은 일련번호여서 두 영상을 대조해 이번 부팅에서 탑뷰가 video0임을 확인했다. 재부팅 시 재식별 필요. 사용자 확인 ID 0 마커 검은 변 50 mm, 도면상 A (45,95), B (45,235) mm, 설계 피치 35×54 mm, 마커 대비 안착면 높이는 11 mm 가정이다. 집게에 가린 B2를 제외하고 고정 검색 영역에서 11개를 추적했다.
+- **조치·결과** · 첫 34장의 중앙값에서 7개와 마커로 계산하고 4개는 검증에 사용했다. 최대 잔차는 핀홀 2.34 mm, 방사 왜곡 1항을 함께 추정하면 0.22 mm. 추가 30장에 모델을 고정해 적용한 최대 차이는 0.68 px, 국소 환산 약 0.45 mm였다. 높이 가정 +2 mm 시 A/B가 0.73/0.64 mm 변했다. 전원 연결 통보 후 20장 중앙값에서 마커·포켓은 초기보다 각각 평균 1.40/1.58 px 위로 이동했다. 원인 미확인. 재추정한 A (43.84,96.14), B (45.09,234.99) mm, 설계와 거리 1.63/0.09 mm, 중심 간격 138.86 mm, 검증 포켓 최대 잔차 0.35 mm. 렌즈·작업대 독립 실측이 없어 구동용 좌표에서 제외했다.
+- **20261221-ARM01 · 전원 연결 통보 뒤에도 USB 제어보드 미검출** · 16시 33분까지 Jetson lsusb에 카메라·허브·Bluetooth 외에 제어보드 없음. ttyUSB*, ttyACM*, so101과 serial/by-id가 No such file or directory. 노트북 ttyACM0은 NVIDIA L4T였다. 원인은 미확인으로 보드와 Jetson 사이 데이터 케이블·포트 점검을 요청했다. 팔 명령 및 보정값 변경 없음. 장치 식별 후 축과 보정 파일 대응, 집게 중심, 안착 높이, 팔과 작업대의 비공선 대응점 3개 이상 및 별도 검증점이 필요하다.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261221/logs/tray-top-e7jUlz/ 아래 validation.log, after-power.log, post-power-usb.log, tray-check.html, check.png, after-power.csv 및 촬영 원본 burst/, repeat/, powered/.
+
+## 2026-12-21 16시 33분~16시 37분 KST · 파트 A · 실물 SO-101 제어보드 인식 및 6축 설정 대조
+
+- **20261221-ARM01 · USB 미검출 해소** · Ubuntu_setting 노트북과 Jetson, 현장 진단본 41cce58. 제어보드 연결 통보 후 Jetson에서 1a86:55d3, cdc_acm, /dev/ttyACM0 확인. 종전 미검출의 정확한 원인은 미확인이다. 노트북의 동명 포트는 NVIDIA L4T다. /dev/so101 별칭은 없고 기본 Python은 ModuleNotFoundError: No module named 'serial'로 실패했다. 기존 Jetson env.bash의 pyserial 3.5와 장치 고유 경로를 사용해 포트 점유 여부 확인 후 1 Mbps에서 읽기 패킷만 허용했다.
+- **20261221-ARM02 · 후보와 서보 저장값 불일치** · 실물 ID 1~6, 모델 777 상태 검증에 성공했다. 16시 35분 35초와 44초 두 번의 판독이 동일했다. 모두 정지, 토크 꺼짐. ID 2는 하한 +9틱, ID 3은 상한 −12틱이었다. my_follower_arm(1).json, my_follower_armccc(1).json과 기존 노트북 캐시는 각각 손목 회전 상하한만 일치해 2/18이었다. 파일 출처 또는 재보정 이력은 미확인이다. 현 설정을 별도 JSON으로 보존하고 LeRobot으로 다시 읽어 18/18 일치 확인. 기존 캐시, axes.json, 토크·모터 설정은 그대로 두었다.
+- **20261221-TRAY01 · 보류** · 16시 36분 탑뷰에서 B2 가림이 지속됐다. ID와 실제 축의 대응, 영점·방향, 집게 중심, 실측 기준점과 설치 높이 검증이 필요하다. 구동 및 실제 안착 시험은 하지 않았다.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261221/ 아래 so101/{read_only.py,live1.json,live2.json,verify_snapshot.py,readback-test.log,so101_20261221_readback.json}, logs/tray-top-e7jUlz/{post-power-usb.log,board.jpg}.
+
+## 2026-12-21 16시 38분~16시 52분 KST · 파트 A · SO-101 탑뷰 수동 티칭 네 점과 B1 검증
+
+- **20261221-TRAY01 · 포켓 전수 검출, 팔 위치 보정 불통과** · Ubuntu_setting 실물, Jetson 41cce58 읽기 전용, feat/a-v3-field-validation 모델. 현장 담당자가 팔과 트레이 고정을 확인했다. 초기 두 묶음 32장에서 B2 가림 지속. 팔을 치운 뒤 16장에 ID 0(50 mm)과 12개 포켓을 모두 확인했다. 피치 35×54 mm, 마커 대비 안착면 11 mm 가정, 고정 검색 영역. 7개와 마커로 추정하고 나머지 5개 영상 잔차 최대 0.356 mm, 추가 5장과 포켓별 중앙값 차이 최대 0.269 px. 절대 실측 오차는 미확인이다.
+- **20261221-ARM02 · 정지 표본 선별** · 다시 제출된 3개 파일은 보관 사본과 동일했고 두 JSON은 미적용했다. 초기 2048틱 영점 가정 시 어깨 들기 −105.64°로 모델 하한 −100°를 벗어나며 베이스 회전축을 원점으로 가정해도 초기 집게 왼쪽 영상 경계가 약 45 px 어긋났다. 초기에 손에 가려진 두 표본은 최대 50틱·4틱 변화, A3 접근 중 표본은 8틱 변화 및 다음 표본에서 moving=true로 제외했다. 현장 담당자 수동 이동 후 A5·A1·A3·B1에서 영상 5장씩과 전후 6축 변화 0틱 확인. A1은 추가 촬영 결과도 같았다. A3은 베어링을 놓고 벌린 상태라고 확인했으며 A1·A5와 A3·B1의 집게 개도가 다르다.
+- **검증 범위** · 영점 2048틱, 회전 부호 +1과 bench.yaml 집게 중심을 가정한 진단이다. A 세 점으로 XY 회전과 평행이동을 맞춘 뒤 잔차 A5 7.17, A1 5.92, A3 5.81 mm. 별도 B1은 평행이동만 적용 시 13.51 mm, 회전 포함 10.49 mm로 2 mm 기준 초과. 설치된 kinematics.forward와 별도 최소제곱으로 0.001 mm 이내 재현했다. 축 영점·방향, 집게 중심, 높이와 수동 정렬 차이의 기여는 분리되지 않았다. 실제 안착 오차로 쓰지 않는다. 자동 구동·토크 변경·기존 설정 변경 없음. 동일 개도·높이에서 실측한 팔 기준점과 별도 검증점으로 재시험 필요.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261221/logs/arm-top-kFxuD3/ 아래 results.html, pockets-vision.csv, manual-observations.csv, static.log, all_ref.log, samples.json, fit_checks.log, crosscheck.log, 촬영 원본 clear/, later/, rest/, A1c/, A1d/, A3c/, B1/ 및 각 전후 JSON.
+
+## 2026-12-21 16시 53분~16시 56분 KST · 파트 A · 집기 전 탑뷰 전송 중단과 재연결
+
+- **20261221-NET01 · 전용망 통신 불안정 재발** · 실물 Jetson과 Ubuntu_setting. 기록 중 탑뷰 프레임 사이 약 16초 공백, 이어서 HTTP 204 연속 12회와 전용망 ping 0/5회. AP 서비스는 active, USB망은 2/2회 응답했다. 원인은 미확인이다. 관절 기록 219건은 모두 토크 꺼짐, 정지 상태였고 수동 시험 요청 철회 후 기록을 종료했다.
+- **복구** · 기존 SSH 세션이 응답한 뒤 dashboard.sh reconnect로 카메라 수신기만 재연결했다. 12초간 탑뷰 152/152회 HTTP 200, 고유 프레임 82장, D435는 116/152회 200 및 36회 204. 전용망 ping 5/5회로 돌아왔으나 최대 약 197 ms, 장시간 안정성과 시계 동기화는 미확인이다.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261221/logs/arm-top-kFxuD3/placement-test/ 아래 trial1/frames.tsv, trial1/read.jsonl, link-recheck.log, recovery.log.
+
+## 2026-12-21 16시 53분~16시 57분 KST · 파트 A · 608ZZ 집기 및 A5 자동 적재 사전검사
+
+- **20261221-TRAY01 · 실물 자동 구동 보류** · 실물 탑뷰, Ubuntu_setting, feat/a-v3-field-validation 오프라인 모델. 사용자 확인 두께 7 mm. 베어링 내경 중심은 초기 (990.75, 521.36) px에서 재연결 후 최종 5장 중앙값 약 (991.47, 508.07) px로 변했고 빈 A5는 약 (743.0, 279.5) px였다. 최초 픽셀을 집기 좌표로 쓰지 않았다. 소암으로 물체를 이동한 기록은 없다.
+- **20261221-ARM02 · 보정·경로 미확보** · A5의 앞선 모델 잔차 7.174 mm, 현장 XY 상한 0.3 mm. 현장 양식은 실측 완료 축 0/6, 608ZZ SLOT_A/5 pick_m 세 값 및 허가 입력이 null이었다. 갈색 판 높이 미확정으로 높이 가정을 0→10 mm로 바꾸면 집기 추정 XY가 약 4.16 mm 달라진다. 프로젝트 집기 허용 반경은 3 mm다. 설계 베이스와 7 mm 높이를 이용한 기구학 모의에서 판 높이 0/5/10/20 mm는 10단계 계산, 40/55/60 mm는 가정한 수직 접근 자세에서 Unreachable vertical TCP였다. 간섭·파지 유지·실제 안착을 검증하지 않았다. 자동 구동과 모터 설정 변경 없음. 실측한 집기면 높이와 축·집게 중심, 경로 및 정지 입력 검증 후 재시험이 필요하다.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261221/logs/arm-top-kFxuD3/placement-test/ 아래 finalCheck/03.jpg, state2-detection.log, source-sensitivity.json, status.log, verify_a5.py, a5-check.log.
+
+## 2026-12-21 16시 59분~17시 01분 KST · 파트 A · 60 mm 집기면 반영 및 전용망 재시험
+
+- **20261221-ARM02 · 고정 수직 접근 해 없음** · 사용자 확인 갈색 판 60 mm, 608ZZ 두께 7 mm. Jetson 탑뷰 16장 모두 검출, 내경 중심 중앙값 (991.48,508.17) px. 마커 면이 작업대와 동일하다고 가정한 영상 추정 XY (200.51,−33.78) mm. 설계 베이스와 feat/a-v3-field-validation에서 집기 중심 Z 63.5 mm는 기구학 계산 성공, 40 mm 상공 접근 Z 103.5 mm는 Unreachable vertical TCP 40.78 mm, 14.29도. 다른 초기값 10개를 이용한 경계 최소제곱도 해당 시험에서 9.86 mm, 4.78도 차이가 남았다. 모든 접근이 불가능하다는 의미는 아니다. 정지 판독은 토크 꺼짐, 손목 굽힘 3103/3117틱으로 상한까지 14틱이었다.
+- **20261221-NET01 · 통신 지연 재발** · 전용망 ping 0/3회, USB망 2/2회. 관제 재연결 후 6초간 두 카메라 모두 HTTP 204 76/76회, ping 1/4회에 1538 ms. 재검사 4초간 탑뷰 51/51회·고유 28장, D435 2/51회 200. USB SSH 비대화형 접속은 Permission denied (publickey,password)였으며 기존 전용망 세션을 유지했다. 지연 원인 미확인. 원격 제어 신뢰성 미확보.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261221/logs/arm-top-kFxuD3/placement-test/ 아래 result60.log, link60*.log, stationary60.json.
+
+## 2026-12-21 17시 01분~17시 10분 KST · 파트 A · A1~B6 실물 수동 티칭과 교차 검증
+
+- **20261221-TRAY01 · 새 번호 12곳 판독 완료** · 사용자 지정으로 A는 마커 쪽, B는 먼 쪽, 아래 줄 왼쪽부터 1~3, 위 줄 왼쪽부터 4~6. 소프트웨어 인덱스는 각 번호에서 1을 뺀 값이다. 이전 0~5 표본은 섞지 않았다. 실물 Ubuntu_setting, Jetson 41cce58의 읽기 전용 상태 요청과 탑뷰 수신. 현장 담당자가 직접 옮기고 각 위치를 확인했다. 지점별 1.01~1.03초 동안 연속 7회 6축 변화 0틱과 moving=false, 토크 꺼짐 확인. 집게 2188~2190틱. 노트북 수신 시각과 장치 경과시간으로 영상 대응, 하드웨어 동기화는 미확인. 가림으로 실제 파지 중심·해제 높이 확인 불가.
+- **20261221-ARM02 · 기존 모델 검증 실패** · 영점 2048틱과 부호 +1 가정, 매번 한 점을 제외하고 나머지 11곳으로 투영된 집게 중심과 트레이의 수평 회전·이동을 맞췄다. 제외점 12개 차이 1.65~15.60 mm, 중앙값 8.49 mm. 실제 적재 오차로 사용할 수 없다. 기록 종료 후 읽기 프로세스를 닫았다. 모터 명령·현장 설정 변경 없음.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261221/logs/arm-top-kFxuD3/placement-test/onebased/ 아래 observations.csv, index.csv, manual12.json, review.html, validation.log, 포켓별 check.json 및 check.jpg.
+
+## 2026-12-21 17시 10분~17시 13분 KST · 파트 A · 50 mm 설계 대조와 12포켓 검사
+
+- **20261221-TRAY01 · 탑뷰 실물 및 오프라인 모델** · Ubuntu_setting, feat/a-v3-field-validation. 설계도 100 mm 눈금 210 px, ID 0 검은 변 105.106 px로 50.05 mm 상당. 실물 인쇄 치수는 독립 실측하지 않았다. 50 mm와 착좌면 11 mm 가정으로 16장 보정. B3 가림으로 설계 추정, 제외 4점의 내부 검증 차이 최대 0.238 mm. 받침판 60 mm와 608ZZ 7 mm 적용 시 중심 XY 약 (200.82, −33.55) mm.
+- **20261221-ARM02 · 자동 적재 보류** · 12곳 상공 및 해제 자세만 각각 역기구학 계산 성공. 집기 접근 Z 103.5 mm에서 Unreachable vertical TCP 40.62 mm, 14.24도. 현장 양식 6축 영점과 방향 및 12개 경로 미입력, PermitLine 검증에서 Verify permit GPIO device, line offset and active level. 자동 이송 0회. 현장 파일은 변경하지 않았다.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261221/logs/arm-top-kFxuD3/placement-test/ 아래 plate_check.py, scan12/, onebased/plate-check.log, onebased/camera50.json, onebased/route-check.csv.
+
+## 2026-12-21 17시 15분~17시 26분 KST · 파트 A · 소암 제어 설정 대조와 모의 관절 입력
+
+- **20261221-ARM02 · 보정 종류와 장치 불일치** · 실물 Jetson 41cce58, Ubuntu_setting. 오늘 읽은 so101_20261221_readback.json과 ID·오프셋·범위 6/6 일치. 제공 JSON 두 종류 모두 homing_offset 일치 0/6, 3MF는 지그 모형. 노트북의 axes.json 14개에서 zero_tick과 sign 동시 입력 축 0개, permit.json 14개 입력 미완료, Jetson 홈에서 같은 이름 설정을 찾지 못했다. 17시 22분 57초 6축 토크 꺼짐. 어깨 들기 하한 여유 10틱, 팔꿈치 상한 여유 5틱, 집게 하한 여유 8틱. 실물 구동 미실시.
+- **조치·재시험** · 노트북 관절 연습 창에서 모형 6축 선택, 키 반복 차단, 마우스 역방향, 1·5·20틱, 잠금, 상하한 시험 통과. 탑뷰와 실물 단발 조회 확인. 높은 글꼴 배율에서 안내가 잘려 다음 실행용으로 글자 크기 조정 후 요청 크기 1007×898 확인. 현장 제어와 분리했다.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261221/ 아래 so101/joint-panel/{test.log,readback.log,attachments.log,layout.log,preview.png}, logs/arm-top-kFxuD3/placement-test/dual/{audit.log,remote-audit.log}.
+
+## 2026-12-21 17시 21분~17시 27분 KST · 파트 A · D435i 깊이와 A1 간섭 계산
+
+- **20261221-TRAY01 · 실물 영상 재검사** · Jetson RGB 미리보기와 별도로 D435i 깊이 정렬 11쌍을 받아 판 37506점에 평면을 맞췄다. 잔차 RMS 0.287 mm, 링 유효 깊이 97.32%, 돌출 높이 중앙값 6.71 mm. D435i에 마커가 일부만 보여 단독 ID 검출 불가. 처음 탑뷰 폴더에 컬러 영상을 섞어 ID 0 missing이 발생해 분리했다. 탑뷰 22장으로 12곳 확인. 50 mm 마커, 60 mm 판과 7 mm 두께 가정 시 베어링 (200.80, −33.39), A1 (8.83, 69.25) mm 추정. 두 카메라 간 외부 보정과 동기화 미검증.
+- **20261221-ARM02 · A1 모의 간섭 잔여 위험** · feat/a-v3-field-validation, 기본 모델 수직 40 mm 상공 계산 실패 40.47 mm, 14.18도. 판독 파일 상대 경로 수정 후 10 mm 상공 직선 경유 시 A1~A5만 표본별 역기구학 통과. A1만 별도로 21.9×7 mm 및 착좌면 11 mm 가정, 9구간 명목 기구학 5358표본, 틱 반올림 18012표본 비교. XY 예산 0.3 mm에서 틱 반영 시 포켓 반경 여유 0.123 mm이나 withdraw_opening 여유가 양수가 아니었다. 실제 파지, 초깃값부터의 이동, 전체 간섭, 하중 미검증. 구동 0회. 실물 검증 전 보정과 인출 여유 재검토 필요.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261221/logs/arm-top-kFxuD3/placement-test/dual/ 아래 pair.npz, rgb.jpg, top/, check.py, result2.log, pockets.csv, a1.py, a1.log.
+
+## 2026-12-21 17시 27분~17시 34분 KST · 파트 A · 팔 기준 자세 측정 중단과 노트북 직결 재보정 준비
+
+- **20261221-ARM02 · 실물 SO-101** · Ubuntu_setting, Jetson 41cce58 및 노트북 LeRobot 30da8e68. 기존 설정 보존 후 토크 꺼짐 상태에서 ㄱ자 기준 표본 3회 [2061,2057,2059,1988,1961,2038], 변화 0틱. 집게 영점 미측정. 다음 표본은 1번 −1틱, 팔꿈치 +584틱 등으로 바뀌었다. 사용자가 휴식 상태로 확인해 방향 측정에서 제외하고 중단했다. 부호 +1 가정의 교차 검증에서 기존 2048 기준 대비 첫 5축 후보 적용 시 A1 차이 6.965→2.184 mm, 12곳 중앙값 8.491→5.545 mm. 실물 오차 또는 확정 영점이 아니다.
+- **연결 변경과 조치** · 17시 31분 Jetson 관절 판독 실패, SSH와 탑뷰는 유지되나 /dev/ttyACM0 없음. 사용자가 노트북으로 옮긴 동일 보드를 노트북 /dev/ttyACM0에서 확인했다. 3회 변화 0틱·토크 꺼짐. 모의 창의 다음 실행용 단발 읽기에 동일 USB 보드 지원 추가. 요청한 명령의 ttyACM1은 현 시점 없음. 노트북 기존 캐시와 실물 판독 설정을 별도 보존하고 각각 원본과 대조했다. lerobot-calibrate --help 및 미연결 객체로 모델·ID와 캐시 경로 확인. 연결 시 configure 종료 때 토크 재활성화 코드가 있고 기존 설정 선택 시 이전 캐시가 기록되므로 동시 실행하지 않았다. 모터 설정 변경·실제 파지 없음. 사용자 현장 LeRobot 재보정 후 새 JSON과 실물, A1~B6 대응 재확인 필요.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261221/so101/recal-1727/ 아래 reference/, after_reference/, provisional.json, fit.log, connection.log, laptop.json, usb-baseline/, before-lerobot/, help.txt. ~/lerobot/src/lerobot/robots/so_follower/so_follower.py 및 motors/motors_bus.py.
+
+## 2026-12-21 17시 31분~17시 36분 KST · 파트 A · LeRobot 재보정 포트 재확인
+
+- **20261221-ARM02 · 재보정 연결 실패 재현 기록** · 실물 SO-101 노트북 직결, LeRobot 30da8e68. 사용자 터미널의 17시 31분 27초와 17시 34분 33초 실행 모두 /dev/ttyACM1 지정으로 FileNotFoundError [Errno 2] 및 ConnectionError. 17시 35분 59초 해당 포트가 없고 팔의 장치 고유 경로가 /dev/ttyACM0을 가리킴을 확인했다. 포트 읽기·쓰기 권한 확인, 점유 프로세스 검색 결과 없음.
+- **조치와 상태** · 장치 고유 경로를 넣은 명령 안내. 기존 캐시 JSON과 백업이 바이트 단위로 일치했다. 캘리브레이션 재실행 및 실물 구동 없이 점검 종료. 현장 보정 완료 후 저장된 JSON과 실제 모터 설정 대조가 남아 있다.
+- **증빙** · 채팅에 첨부된 터미널 출력과 현장 보정 자료 폴더 ~/Downloads/Ubuntu_setting/output/field-20261221/so101/recal-1727/before-lerobot/.
+
+## 2026-12-21 17시 39분~17시 42분 KST · 파트 A · LeRobot 재보정 검증 및 A1 구동 전 검사
+
+- **20261221-ARM02 · 재보정 실물 판독 완료** · Jetson 41cce58, 노트북 LeRobot 30da8e68. 새 캐시 17시 38분 57초, 동일 제어보드 Jetson /dev/ttyACM0. 고정 읽기 코드 3회에서 JSON의 ID·부호 복원 오프셋·최소 및 최대 범위 24/24 일치. 세 표본 정지, 토크 꺼짐, 축당 변화 0틱. 어깨 들기 하한 여유 16틱, 팔꿈치 상한 7틱, 손목 굽힘 상한 35틱. 새 손목 굽힘 상한 2835틱으로 이전 3117에서 감소.
+- **20261221-TRAY01 · 두 카메라와 A1 상태** · 같은 시각대의 탑뷰 및 D435i 컬러 수신 200. 베어링은 갈색 판 위에 있고 A1은 비어 있다. 이전 50 mm 마커 보정과 높이 가정으로 베어링 추정 XY (200.65, −33.32), A1 (8.77, 69.85) mm. 새 깊이 캡처 및 두 카메라 시각·외부 정합은 미검증.
+- **20261221-ARM02 · A1 실물 이송 보류** · 이전 정지 표본을 로컬 Feetech 코드의 오프셋 관계로 환산. A1 손목 상한 여유 23틱, A2는 상한 초과 26틱. 이전 A1 표본은 빈 집게 단일 자세다. 현재 베어링 위치에서 수직 집기 및 10 mm 상공은 두 가지 미확정 영점 가정에서도 각각 상한 175~235틱, 224~284틱 초과. 수직 40 mm 상공은 모델에서 해 실패 40.40 mm, 14.16도. 6축 제어 프로필과 구동 허가 입력이 검증에서 거부됐으며 A1 실제 집기점과 시작 자세는 미입력. 실물 구동·적재 0회, 설정 변경 없음. 구동 허가 확인과 새 가동 범위 내 접근·적재·후퇴 경로 검증이 필요하다.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261221/so101/post-recal-a1/ 아래 my_follower_arm.json, port.log, jetson-1.json~jetson-3.json, readback-summary.json, top.jpg, d435.jpg, a1_preflight.py, a1-preflight.log, taught-range-review.csv.
+
+## 2026-12-21 17시 43분~17시 44분 KST · 파트 A · 구동 허가 접점 식별과 A1 높이 검토
+
+- **20261221-ARM02 · 허가 접점 미식별** · 사용자는 물리 정지 버튼을 확인했다고 응답. Jetson 41cce58에서 gpiochip0 164라인과 gpiochip1 32라인 인식, 목록에 허가 또는 정지 접점으로 식별할 수 있는 라벨 없음. 기본 Python에서 gpiod 미검출, 실제 handoff 환경의 Python 3.10.12에서는 모듈 확인. 현장 permit.json 3개 필드가 null이며 확인 가능한 배포본의 접점 정보를 찾지 못했다. 버튼 상태의 GPIO 수신과 정지 동작은 확인하지 않았다. 라인 요청이나 모터 출력 없이 종료.
+- **A1 오프라인 추가 점검** · 60 mm 판 높이를 테이블 수준으로 낮추는 가정에서 같은 XY의 수직 집기점 손목 여유는 두 추정 영점에서 42/102틱이나, 10 mm 상공은 −3/57틱으로 판단이 갈렸다. A1 TCP Z 26 mm에서도 −44/16틱. 높이 하나를 바꿔 전체 경로를 승인할 근거는 없다. 실제 베어링·판을 옮기지 않았고 적재 0회. 다음 점검은 현장 배선에 대응하는 허가 입력 확인 및 실측 영점으로 경로를 재검증하는 것이다.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261221/so101/post-recal-a1/ 아래 permit-discovery.log 및 a1-height-screen.log. 현장 양식 logs/dev/suction_tray_v2/permit.json.
+
+## 2026-12-21 17시 49분~17시 50분 KST · 파트 A · Jetson 허가 입력 배선 식별 시도
+
+- **20261221-ARM02 · 원격에서 허가 접점 특정 불가** · 실물 Jetson Orin Nano Super 및 Ubuntu_setting. GPIO 두 칩의 196개 라인 메타데이터와 등록 소비자, 장치 트리, USB 인식 장치, 로컬·Jetson 배포 설정을 대조했다. 허가·정지를 판별할 소비자 또는 라벨이 없고 Jetson 홈에서 permit.json/deployment.json을 찾지 못했다. 로컬 permit.json 13개가 미입력 상태이고 RPi 컨베이어 번호는 Jetson 근거에서 제외했다. 가용 카메라 영상에서 정지 버튼 상태선의 종단이나 헤더 핀을 판별하지 못했다. D435i 첫 조회 204, 재조회 200. 배선 유무는 미확인. 핀 요청·설정 변경·실물 구동 없음. 상태선 종단 사진 또는 배선도가 필요하다.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261221/so101/post-recal-a1/ 아래 permit-jetson-inventory.log, permit-view-top.jpg, permit-view-d435.jpg.
+
+## 2026-12-21 17시 52분~17시 53분 KST · 파트 A · Jetson GPIO 허가 적용 범위 재확인
+
+- **20261221-ARM02 · 요구 사항 범위 정정** · 노트북 LeRobot 30da8e68의 SOFollower 설정과 연결·명령 진입점은 시리얼 포트를 사용하며 Jetson GPIO 허가 파일에 의존하지 않는다. 반면 팀 배포용 field_host.py의 prepare/check/serve는 PermitLine을 검사하고 serve가 실제 GPIO 접점을 읽는다. 단독 A1 시험을 검토할 때 해당 배포 준비와 GPIO 식별을 공통 선행 조건으로 해석하지 않도록 정정했다. 현장 양식에서 A1 12단계 필수 목표가 미입력이고 새 손목 범위 내 연속 경로와 실제 간섭 여유는 미검증이다. GPIO 및 팔 설정 변경과 실물 구동 없음.
+- **증빙** · ~/lerobot/src/lerobot/robots/so_follower/{config_so_follower.py,so_follower.py}, bearing_ws/src/bearing_workcell/bearing_workcell/field_host.py, 기존 ~/Downloads/Ubuntu_setting/output/field-20261221/so101/post-recal-a1/a1-preflight.log.
+
+## 2026-12-21 17시 56분 KST · 파트 A · 현장 소스 및 검증 인계
+
+- **20261221-HANDOFF01** · Ubuntu 22.04 노트북, feat/a-v3-field-validation. Ubuntu_setting은 Git 저장소가 아니어서 공통 로그가 있는 원본 저장소에서 변경을 대조했다. 컨베이어 코드상 500 Hz 상한과 기존 호환성 경계 조건을 확인했다. 팀 실물 명세는 350 Hz이며 실물 적용 검수는 남아 있다. SO-101의 팀 배포 허가 접점과 단독 LeRobot 경로의 차이, 새 손목 범위 및 A1 경로 미검증 사항을 인계 문서에 반영했다.
+- **오프라인 재시험** · ROS 2 Humble 및 프로젝트 Python 3.10에서 pytest 플러그인 자동 로드를 끄고 작업 셀 1,836건 통과, 6건 건너뜀. CycloneDDS 로컬 전용 시험에 필요한 미들웨어 파일을 이 환경에서 찾지 못했다. PyTorch 모의 피킹 단위 시험 3건 통과. MES 시험의 표준 venv는 ensurepip 부재로 실패해 uv 가상환경에서 다시 실행, 단위 시험 2건 통과 및 PostgreSQL/Redis 시험 3건 건너뜀. 실물 접속·구동 및 GPU 재학습 없음.
+- **증빙** · bearing_ws/src/bearing_workcell/UBUNTU_HANDOFF.md, test/test_field_conveyor.py, mes/test_agent.py, pick_lab/test_learning.py.

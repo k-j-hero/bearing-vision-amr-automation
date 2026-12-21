@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>베어링 공정 MES</title>
+<style>
+  :root { font-family: Barlow, "Malgun Gothic", sans-serif; color:#15342a; background:#f4f6f1; }
+  * { box-sizing:border-box; }
+  body { max-width:1120px; margin:auto; padding:32px 28px 60px; }
+  h1 { margin:0; font-size:clamp(1.8rem,5vw,3rem); letter-spacing:-.06em; }
+  h2 { margin:0 0 16px; font-size:1.14rem; }
+  header { padding:12px 0 24px; border-bottom:2px solid #174c38; }
+  section { padding:20px; border:1px solid #cfdbcf; border-radius:9px; background:white; margin-top:16px; }
+  label { display:grid; gap:6px; font-size:.85rem; font-weight:650; }
+  .filters { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; }
+  input,select,button { font:inherit; border-radius:5px; padding:9px 10px; border:1px solid #a8b9ab; min-width:0; }
+  input,select { width:100%; background:#fff; color:inherit; }
+  button { color:#fff; background:#17503a; border-color:#17503a; font-weight:650; cursor:pointer; }
+  button:disabled { opacity:.6; cursor:wait; }
+  #totals,#timing,#notice { font-size:.88rem; color:#435e50; min-height:1.2em; }
+  table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; }
+  th,td { text-align:right; padding:9px 7px; border-bottom:1px solid #e1e8de; }
+  th:first-child,td:first-child { text-align:left; }
+  th { color:#46604e; font-size:.83rem; font-weight:600; }
+  .scroll { overflow-x:auto; }
+  form { display:flex; gap:9px; } form input { flex:1; }
+  .queries { display:flex; flex-wrap:wrap; gap:7px; margin:10px 0; }
+  .queries button { background:white; color:#23543e; border-color:#a8b9ab; padding:5px 10px; font-size:.87rem; }
+  #answer { white-space:pre-wrap; line-height:1.7; overflow-wrap:anywhere; }
+  pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:.85rem; }
+  summary { cursor:pointer; } #notice { margin:8px 0 0; }
+  @media(max-width:700px) { body{padding:16px 12px;} .filters{grid-template-columns:1fr 1fr;} section{padding:14px;} }
+</style>
+</head>
+<body>
+<header><h1>베어링 공정 MES</h1></header>
+<section aria-label="조회 조건" class="filters">
+  <label>데이터 소스<select id="source"></select></label>
+  <label>환경<select id="mode"><option value="sim">시뮬레이션</option><option value="real">실물</option></select></label>
+  <label>실험 태그<select id="tag"><option value="">전체</option></select></label>
+  <label>실행 ID<input id="run" placeholder="전체 실행" type="search"></label>
+</section>
+<p id="notice" role="status"></p>
+<section>
+  <h2>공정별 소요 시간</h2><p id="totals"></p>
+  <div class="scroll"><table><thead><tr><th>공정 / 이벤트</th><th>이벤트 수</th><th>평균 작업</th><th>평균 대기</th><th>대기 관측 수</th></tr></thead><tbody id="stages"></tbody></table></div>
+</section>
+<section>
+  <h2>공정 로그에 질문하기</h2>
+  <form id="ask"><input id="question" aria-label="질문" value="어느 설비 앞에서 줄을 서고 어느 설비는 제때 끝나?" maxlength="500" required><button id="submit">질문하기</button></form>
+  <div class="queries" aria-label="지원하는 지표 바로 조회">
+    <button data-question="어느 공정이 병목이야?">병목 후보</button>
+    <button data-question="어느 단계가 정상 완료됐어?">정상 완료</button>
+    <button data-question="불량률은?">불량률</button>
+    <button data-question="실패 코드별 건수는?">실패 코드</button>
+  </div>
+  <p id="answer" aria-live="polite"></p><p id="timing"></p>
+  <details id="proof" hidden><summary>근거 로그</summary><ul id="evidence"></ul></details>
+</section>
+<script>
+const el = id => document.getElementById(id);
+const option = (text, value) => new Option(text, value);
+const ms = value => value == null ? "—" : Number(value).toLocaleString("ko-KR",{maximumFractionDigits:1}) + " ms";
+const stageNames = {PICK:"피킹", INSPECT:"검사"};
+const methods = {llm:"LLM 지표 선택",rules:"규칙 조회",scope_guard:"조회 범위 확인",rules_after_model_error:"모델 응답 실패"};
+const metricNames = {bottleneck:"병목 후보",healthy:"완료 이벤트",quality:"검사 판정",failures:"실패 코드",summary:"실행 현황",unsupported:"조회 범위 밖"};
+let queryVersion = 0, answerVersion = 0;
+async function api(path, init) {
+  const res = await fetch(path, init);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(typeof body.detail === "string" ? body.detail : "요청 실패 (" + res.status + ")");
+  }
+  return res.json();
+}
+function filters() {
+  const params = {source:el("source").value, mode:el("mode").value};
+  if (el("tag").value) params.exp_tag = el("tag").value;
+  if (el("run").value.trim()) params.run_id = el("run").value.trim();
+  return params;
+}
+function clearAnswer() {
+  answerVersion++;
+  el("answer").textContent = el("timing").textContent = "";
+  el("proof").hidden = true;
+}
+async function refresh(resetTags=false) {
+  const version = ++queryVersion;
+  clearAnswer();
+  if (resetTags) el("tag").replaceChildren(option("전체",""));
+  el("stages").replaceChildren(); el("totals").textContent = "";
+  el("notice").textContent = "조회 중…";
+  try {
+    if (!el("source").value) throw new Error("먼저 runs.csv와 events.jsonl을 가져와 주세요.");
+    const params = filters();
+    const data = await api("/api/overview?" + new URLSearchParams(params));
+    if (version !== queryVersion) return;
+    if (resetTags) {
+      const tags = [...new Set(data.mode_tags.filter(x=>x.mode===params.mode).map(x=>x.exp_tag))];
+      for (const tag of tags) el("tag").add(option(tag,tag));
+      if (tags.includes("baseline_sim")) { el("tag").value="baseline_sim"; return refresh(); }
+    }
+    el("totals").textContent = "요약 기록 " + data.record_count + "건 · 이벤트 " + data.event_count + "건";
+    for (const stage of data.stages) {
+      const row = document.createElement("tr");
+      for (const value of [(stageNames[stage.state] ?? stage.state)+" / "+stage.event, stage.samples, ms(stage.mean_step_ms), ms(stage.mean_queue_wait_ms), stage.wait_samples ?? 0]) {
+        const cell = document.createElement("td"); cell.textContent=value; row.append(cell);
+      }
+      el("stages").append(row);
+    }
+    el("notice").textContent = data.stages.length ? "" : "이 조건에서 조회된 공정 이벤트가 없습니다.";
+  } catch (err) { if (version===queryVersion) el("notice").textContent=err.message; }
+}
+el("ask").addEventListener("submit",async event=>{
+  event.preventDefault();
+  clearAnswer();
+  const version=answerVersion, start=performance.now();
+  el("submit").disabled=true; el("answer").textContent="근거 로그를 조회하고 있습니다…";
+  try {
+    const data=await api("/api/ask",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({...filters(),question:el("question").value})});
+    if(version!==answerVersion) return;
+    el("answer").textContent=data.answer;
+    const route=data.cache==="hit" ? "Redis 저장 답변" : (methods[data.method] ?? data.method);
+    const selected=(data.metrics ?? []).map(k=>metricNames[k] ?? k).join(", ");
+    el("timing").textContent="응답 "+ms(performance.now()-start)+" · "+route+" · 선택된 지표 "+selected;
+    const refs=[...new Set((data.evidence ?? []).flatMap(group=>group.refs ?? []))];
+    el("evidence").replaceChildren();
+    for (const ref of refs) { const li=document.createElement("li"); li.textContent=ref; el("evidence").append(li); }
+    el("proof").hidden=!refs.length;
+  } catch(err) { if(version===answerVersion) el("answer").textContent=err.message; }
+  finally { el("submit").disabled=false; }
+});
+for (const id of ["source","mode"]) el(id).addEventListener("change",()=>refresh(true));
+for (const id of ["tag","run"]) el(id).addEventListener("change",()=>refresh());
+for (const button of document.querySelectorAll("[data-question]")) {
+  button.addEventListener("click",()=>{
+    if(el("submit").disabled) return;
+    el("question").value=button.dataset.question;
+    el("ask").requestSubmit();
+  });
+}
+(async()=>{
+  try {
+    const data=await api("/api/sources");
+    for (const item of data.sources) el("source").add(option(item.source,item.source));
+    await refresh(true);
+  } catch(err) { el("notice").textContent=err.message; }
+})();
+</script>
+</body></html>

@@ -1,0 +1,25 @@
+name: bearing-workcell-mes
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: bearing_mes
+      POSTGRES_USER: mes
+      POSTGRES_PASSWORD: ${MES_PG_PASSWORD:?Set MES_PG_PASSWORD}
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mes -d bearing_mes"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:7
+    profiles: ["cache"]
+    ports:
+      - "127.0.0.1:56379:6379"
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+volumes:
+  postgres-data:
