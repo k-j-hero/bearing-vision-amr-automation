@@ -3,11 +3,12 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>베어링 검사·AMR 물류 셀 3D 디지털 트윈 (실측 좌표 뷰어)</title>
+<title>베어링 검사·AMR 물류 셀 3D 디지털 트윈 v2 (실측 + 안전 인터록 + NG_ZONE)</title>
 <style>
   :root {
-    --bg: #0f141c;
-    --panel: rgba(18, 24, 34, 0.88);
+    --bg: #0c1118;
+    --panel: rgba(15, 22, 33, 0.90);
+    --panel-strong: rgba(12, 18, 28, 0.96);
     --border: rgba(148, 163, 184, 0.22);
     --text: #e2e8f0;
     --muted: #94a3b8;
@@ -15,13 +16,14 @@
     --ok: #34d399;
     --warn: #fbbf24;
     --ng: #f87171;
+    --purple: #c084fc;
   }
   * { box-sizing: border-box; }
   html, body {
     margin: 0; height: 100%; overflow: hidden;
     background: var(--bg); color: var(--text);
     font-family: "Pretendard", "Malgun Gothic", "Segoe UI", sans-serif;
-    font-size: 12px;
+    font-size: 11.5px;
   }
   #canvas-wrap { position: fixed; inset: 0; }
   .panel {
@@ -30,52 +32,111 @@
     border: 1px solid var(--border);
     border-radius: 10px;
     padding: 10px 12px;
-    box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+    box-shadow: 0 12px 32px rgba(0,0,0,0.48);
     z-index: 10;
   }
   #hud-left { top: 12px; left: 12px; width: 292px; max-height: calc(100vh - 24px); overflow-y: auto; }
-  #hud-right { top: 12px; right: 12px; width: 268px; max-height: calc(100vh - 24px); overflow-y: auto; }
+  #hud-right { top: 12px; right: 12px; width: 312px; max-height: calc(100vh - 24px); overflow-y: auto; }
+  #alert-banner {
+    position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
+    z-index: 20; display: none; align-items: center; gap: 8px;
+    padding: 7px 14px; border-radius: 999px; font-weight: 700; font-size: 11.5px;
+    backdrop-filter: blur(10px); box-shadow: 0 8px 28px rgba(0,0,0,0.5);
+    border: 1px solid rgba(255,255,255,0.2); white-space: nowrap;
+  }
+  #alert-banner.show { display: flex; }
+  #alert-banner.danger { background: rgba(153, 27, 27, 0.92); color: #fee2e2; border-color: #f87171; animation: pulseBorder 0.7s infinite alternate; }
+  #alert-banner.warn { background: rgba(120, 53, 15, 0.92); color: #fef3c7; border-color: #fbbf24; }
+  #alert-banner.ok { background: rgba(6, 78, 59, 0.92); color: #d1fae5; border-color: #34d399; }
+  #alert-banner.info { background: rgba(12, 74, 110, 0.92); color: #e0f2fe; border-color: #38bdf8; }
+  @keyframes pulseBorder {
+    from { box-shadow: 0 0 0 0 rgba(248,113,113,0.45); }
+    to { box-shadow: 0 0 18px 4px rgba(248,113,113,0.85); }
+  }
   #hud-bottom {
     bottom: 12px; left: 50%; transform: translateX(-50%);
-    display: flex; gap: 6px; align-items: center; flex-wrap: nowrap;
-    padding: 8px 12px;
+    display: flex; gap: 5px; align-items: center; flex-wrap: wrap; justify-content: center;
+    max-width: calc(100vw - 640px); padding: 7px 10px;
   }
   h1 { font-size: 13px; margin: 0 0 2px 0; color: #fff; letter-spacing: -0.2px; }
-  .sub { font-size: 11px; color: var(--muted); margin-bottom: 8px; }
-  .sec { border-top: 1px solid var(--border); padding-top: 8px; margin-top: 8px; }
-  .sec-title { font-size: 10px; font-weight: 700; color: var(--accent); text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 6px; }
-  .row { display: flex; gap: 5px; flex-wrap: wrap; }
+  .sub { font-size: 10.5px; color: var(--muted); margin-bottom: 8px; }
+  .sec { border-top: 1px solid var(--border); padding-top: 7px; margin-top: 7px; }
+  .sec-title {
+    font-size: 10px; font-weight: 700; color: var(--accent);
+    text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 5px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .row { display: flex; gap: 4px; flex-wrap: wrap; }
   button {
-    background: rgba(51, 65, 85, 0.72); color: var(--text);
+    background: rgba(51, 65, 85, 0.78); color: var(--text);
     border: 1px solid var(--border); border-radius: 6px;
-    padding: 5px 8px; font-size: 11px; cursor: pointer;
+    padding: 4.5px 7.5px; font-size: 10.5px; cursor: pointer;
     transition: all 0.14s ease; white-space: nowrap;
   }
-  button:hover { background: rgba(71, 85, 105, 0.92); border-color: var(--accent); }
-  button.active { background: rgba(56, 189, 248, 0.24); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button:hover { background: rgba(71, 85, 105, 0.96); border-color: var(--accent); }
+  button.active { background: rgba(56, 189, 248, 0.25); border-color: var(--accent); color: #fff; font-weight: 600; }
   button.ok.active { background: rgba(52, 211, 153, 0.22); border-color: var(--ok); }
-  .toggle-list { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; }
-  label.chk { display: flex; align-items: center; gap: 5px; cursor: pointer; font-size: 11px; color: #cbd5e1; }
+  button.ng { border-color: rgba(248,113,113,0.45); color: #fecaca; }
+  button.ng:hover, button.ng.active { background: rgba(220, 38, 38, 0.30); border-color: var(--ng); color: #fff; }
+  button.warn { border-color: rgba(251,191,36,0.45); color: #fde68a; }
+  button.warn:hover, button.warn.active { background: rgba(217, 119, 6, 0.30); border-color: var(--warn); color: #fff; }
+  .toggle-list { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 8px; }
+  label.chk { display: flex; align-items: center; gap: 5px; cursor: pointer; font-size: 10.5px; color: #cbd5e1; }
   label.chk input { accent-color: var(--accent); margin: 0; }
-  .kv { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: 11px; }
+  .kv { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 1.5px 0; font-size: 10.5px; }
   .kv .k { color: var(--muted); }
   .kv .v { color: #f8fafc; font-family: "Consolas", monospace; text-align: right; }
   .badge {
-    display: inline-block; padding: 2px 6px; border-radius: 99px; font-size: 10px; font-weight: 600;
+    display: inline-block; padding: 1.5px 6px; border-radius: 99px;
+    font-size: 9.5px; font-weight: 700; letter-spacing: 0.2px;
   }
-  .badge-ok { background: rgba(52,211,153,0.18); color: var(--ok); }
-  .badge-warn { background: rgba(251,191,36,0.18); color: var(--warn); }
+  .badge-ok { background: rgba(52,211,153,0.18); color: var(--ok); border: 1px solid rgba(52,211,153,0.35); }
+  .badge-warn { background: rgba(251,191,36,0.18); color: var(--warn); border: 1px solid rgba(251,191,36,0.35); }
+  .badge-ng { background: rgba(248,113,113,0.22); color: #fecaca; border: 1px solid rgba(248,113,113,0.45); }
+  .badge-info { background: rgba(56,189,248,0.18); color: #bae6fd; border: 1px solid rgba(56,189,248,0.35); }
+  .badge-muted { background: rgba(100,116,139,0.20); color: #cbd5e1; border: 1px solid rgba(148,163,184,0.25); }
   .note {
-    background: rgba(251, 191, 36, 0.1); border: 1px solid rgba(251,191,36,0.3);
-    border-radius: 6px; padding: 6px 8px; font-size: 10.5px; line-height: 1.4; color: #fde68a;
+    background: rgba(251, 191, 36, 0.09); border: 1px solid rgba(251,191,36,0.28);
+    border-radius: 6px; padding: 6px 8px; font-size: 10px; line-height: 1.42; color: #fde68a;
   }
-  .slider-row { display: grid; grid-template-columns: 54px 1fr 44px; gap: 6px; align-items: center; margin: 3px 0; font-size: 10.5px; }
+  .note-ng {
+    background: rgba(248, 113, 113, 0.09); border: 1px solid rgba(248,113,113,0.30);
+    border-radius: 6px; padding: 5px 8px; font-size: 10px; line-height: 1.4; color: #fecaca;
+    margin-top: 6px;
+  }
+  .slot-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .slot-card {
+    background: rgba(30, 41, 59, 0.55); border: 1px solid var(--border);
+    border-radius: 7px; padding: 6px 7px;
+  }
+  .slot-card .st-name { font-weight: 700; font-size: 10.5px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px; }
+  .slot-card .st-fsm { font-family: "Consolas", monospace; font-size: 9.5px; color: #cbd5e1; }
+  .kpi-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 5px; }
+  .kpi { background: rgba(30,41,59,0.52); border: 1px solid var(--border); border-radius: 6px; padding: 4px 3px; text-align: center; }
+  .kpi .num { font-family: "Consolas", monospace; font-size: 13px; font-weight: 700; color: #fff; }
+  .kpi .lbl { font-size: 9px; color: var(--muted); }
+  .log-box {
+    background: rgba(8, 12, 18, 0.86); border: 1px solid var(--border);
+    border-radius: 6px; padding: 5px 6px; max-height: 120px; overflow-y: auto;
+    font-family: "Consolas", monospace; font-size: 9.3px; line-height: 1.38; color: #cbd5e1;
+  }
+  .log-line { border-bottom: 1px dashed rgba(148,163,184,0.12); padding: 2px 0; }
+  .log-line:last-child { border-bottom: none; }
+  .log-line.ok { color: #6ee7b7; }
+  .log-line.ng { color: #fca5a5; }
+  .log-line.warn { color: #fde68a; }
+  .log-line.info { color: #7dd3fc; }
+  details { margin-top: 6px; }
+  summary { cursor: pointer; font-size: 10px; font-weight: 700; color: var(--accent); user-select: none; padding: 2px 0; }
+  .slider-row { display: grid; grid-template-columns: 50px 1fr 44px; gap: 5px; align-items: center; margin: 2.5px 0; font-size: 10px; }
   .slider-row input[type=range] { width: 100%; accent-color: var(--accent); }
   .mono { font-family: "Consolas", monospace; }
+  .speed-sel { display: inline-flex; gap: 2px; border-left: 1px solid var(--border); padding-left: 6px; margin-left: 2px; }
+  .speed-sel button { padding: 3.5px 5.5px; font-size: 9.5px; }
   #loading {
     position: fixed; inset: 0; display: flex; flex-direction: column;
     align-items: center; justify-content: center; gap: 10px;
-    background: rgba(15, 20, 28, 0.96); z-index: 99; color: #e2e8f0;
+    background: rgba(12, 17, 24, 0.97); z-index: 99; color: #e2e8f0;
   }
   .spinner {
     width: 34px; height: 34px; border: 3px solid rgba(56,189,248,0.22);
@@ -98,10 +159,11 @@
   <div id="load-msg">실제 URDF · STL · DAE · 실측 좌표 불러오는 중...</div>
 </div>
 <div id="canvas-wrap"></div>
+<div id="alert-banner"></div>
 
 <div id="hud-left" class="panel">
-  <h1>베어링 검사·AMR 셀 3D 디지털 트윈</h1>
-  <div class="sub">실제 URDF / STL / DAE + 2026-12-22 실측 좌표 기반</div>
+  <h1>베어링 검사·AMR 3D 디지털 트윈 v2</h1>
+  <div class="sub">실제 URDF/STL/DAE + DEC-068/069 + NG_ZONE · 인터록</div>
 
   <div class="sec-title">좌표 기준 모드</div>
   <div class="row">
@@ -109,8 +171,9 @@
     <button id="mode-design">설계 / Gazebo (DEC-012)</button>
   </div>
 
-  <div id="coord-note" class="note" style="margin-top:8px;">
-    계산 중...
+  <div id="coord-note" class="note" style="margin-top:7px;">계산 중...</div>
+  <div class="note-ng">
+    <strong>NG_ZONE 안전 가드:</strong> 실물 <code>NG_APPROACH / NG_ZONE</code>은 아직 미티칭입니다. 뷰어의 <code>NG_ZONE</code> 동작은 <b>URDF 기반 추정 미리보기</b>이며, 실기에서는 미저장 시 <code>RC=3</code>으로 즉시 차단됩니다.
   </div>
 
   <div class="sec">
@@ -118,33 +181,42 @@
     <div class="row">
       <button data-cam="iso">등각</button>
       <button data-cam="top">상단(Innomaker)</button>
-      <button data-cam="d435">D435i 시점</button>
+      <button data-cam="d435">D435i</button>
+      <button data-cam="ng">NG_ZONE</button>
       <button data-cam="tb3">TB3 도킹</button>
       <button data-cam="dobot">Dobot 측면</button>
-      <button data-cam="so101">SO-101 측면</button>
+      <button data-cam="so101">SO-101</button>
     </div>
   </div>
 
   <div class="sec">
     <div class="sec-title">레이어 표시</div>
     <div class="toggle-list">
+      <label class="chk"><input type="checkbox" id="chk-safety" checked />안전 구역/뮤텍스</label>
+      <label class="chk"><input type="checkbox" id="chk-gz-warn" checked />Gazebo 구 HOME(+90°)</label>
       <label class="chk"><input type="checkbox" id="chk-bench" checked />작업대/바닥</label>
       <label class="chk"><input type="checkbox" id="chk-ghost" checked />140mm 프레임 비교</label>
       <label class="chk"><input type="checkbox" id="chk-fov" checked />카메라 FOV</label>
       <label class="chk"><input type="checkbox" id="chk-reach" />로봇 도달 반경</label>
       <label class="chk"><input type="checkbox" id="chk-guides" checked />도킹 가이드/마커</label>
       <label class="chk"><input type="checkbox" id="chk-axes" checked />좌표축/그리드</label>
-      <label class="chk"><input type="checkbox" id="chk-bearings" checked />607ZZ 베어링(12)</label>
+      <label class="chk"><input type="checkbox" id="chk-bearings" checked />컨베이어 베어링</label>
       <label class="chk"><input type="checkbox" id="chk-conv" checked />컨베이어 벨트</label>
     </div>
   </div>
 
   <div class="sec">
-    <div class="sec-title">수동 관절 확인 (Dobot)</div>
+    <div class="sec-title">
+      <span>수동 관절 확인 (Dobot)</span>
+      <span class="badge badge-info" id="d-tip-badge">Y -180</span>
+    </div>
     <div class="slider-row"><span>J1 yaw</span><input id="d-j1" type="range" min="-125" max="125" value="-90" step="1" /><span class="mono" id="d-j1-v">-90°</span></div>
     <div class="slider-row"><span>J2 shld</span><input id="d-j2" type="range" min="-10" max="85" value="15" step="1" /><span class="mono" id="d-j2-v">15°</span></div>
     <div class="slider-row"><span>J3 elb</span><input id="d-j3" type="range" min="15" max="145" value="72" step="1" /><span class="mono" id="d-j3-v">72°</span></div>
-    <div class="sec-title" style="margin-top:8px;">수동 관절 확인 (SO-101)</div>
+    <div class="sec-title" style="margin-top:7px;">
+      <span>수동 관절 확인 (SO-101)</span>
+      <span class="badge badge-info" id="s-pan-badge">1024tk</span>
+    </div>
     <div class="slider-row"><span>pan</span><input id="s-j1" type="range" min="-110" max="110" value="-90" step="1" /><span class="mono" id="s-j1-v">-90°</span></div>
     <div class="slider-row"><span>lift</span><input id="s-j2" type="range" min="-100" max="100" value="-26" step="1" /><span class="mono" id="s-j2-v">-26°</span></div>
     <div class="slider-row"><span>elbow</span><input id="s-j3" type="range" min="-96" max="96" value="18" step="1" /><span class="mono" id="s-j3-v">18°</span></div>
@@ -153,76 +225,96 @@
 </div>
 
 <div id="hud-right" class="panel">
-  <div class="sec-title" style="display:flex;justify-content:space-between;align-items:center;">
-    <span>실측 상태 모니터</span>
+  <div class="sec-title">
+    <span>안전 인터록 · 상태 모니터</span>
     <span id="sim-badge" class="badge badge-ok">대기 자세</span>
   </div>
   <div class="kv"><span class="k">현재 동작</span><span class="v" id="st-action">STANDBY (DEC-068)</span></div>
-  <div class="kv"><span class="k">Dobot 대기</span><span class="v">J1 -90.0° (우90°)</span></div>
-  <div class="kv"><span class="k">SO-101 대기</span><span class="v">pan 1024tk (좌90°)</span></div>
-  <div class="kv"><span class="k">Dobot EndEff</span><span class="v">진공 흡착컵 (suction)</span></div>
-  <div class="kv"><span class="k">주력 베어링</span><span class="v">607ZZ (18.9mm OK)</span></div>
+  <div class="kv"><span class="k">Corridor Mutex</span><span class="v"><span id="st-mutex" class="badge badge-ok">FREE</span></span></div>
+  <div class="kv"><span class="k">SO-101 엔코더 (&lt;=1120)</span><span class="v"><span id="st-so-gate" class="badge badge-ok">1024tk PASS</span></span></div>
+  <div class="kv"><span class="k">Dobot 위치 (Y&lt;=-140)</span><span class="v"><span id="st-db-gate" class="badge badge-ok">-180mm PASS</span></span></div>
+  <div class="kv"><span class="k">비전 판정 (/cell/inspect)</span><span class="v" id="st-vision">IDLE</span></div>
 
   <div class="sec">
-    <div class="sec-title">Dobot 실측 (dobot_teach_real.yaml)</div>
-    <div class="kv"><span class="k">SLOT_A (local Z)</span><span class="v" id="m-da">-</span></div>
-    <div class="kv"><span class="k">SLOT_B (local Z)</span><span class="v" id="m-db">-</span></div>
-    <div class="kv"><span class="k">TB3_DOCK (local Z)</span><span class="v" id="m-dt">-</span></div>
-    <div class="kv"><span class="k">SLOT A↔B 피치</span><span class="v" id="m-pitch">-</span></div>
+    <div class="sec-title">6상태 슬롯 소유권 FSM &amp; 카운터</div>
+    <div class="slot-grid">
+      <div class="slot-card">
+        <div class="st-name"><span style="color:#34d399;">SLOT_A</span><span class="mono" id="cnt-a">0/6</span></div>
+        <div class="st-fsm" id="fsm-a">READY_EMPTY</div>
+      </div>
+      <div class="slot-card">
+        <div class="st-name"><span style="color:#60a5fa;">SLOT_B</span><span class="mono" id="cnt-b">0/6</span></div>
+        <div class="st-fsm" id="fsm-b">READY_EMPTY</div>
+      </div>
+    </div>
+    <div class="kpi-strip">
+      <div class="kpi"><div class="num" id="kpi-ok" style="color:#34d399;">0</div><div class="lbl">OK 607ZZ</div></div>
+      <div class="kpi"><div class="num" id="kpi-ng" style="color:#f87171;">0</div><div class="lbl">NG_ZONE</div></div>
+      <div class="kpi"><div class="num" id="kpi-batch" style="color:#38bdf8;">0</div><div class="lbl">BATCH</div></div>
+      <div class="kpi"><div class="num" id="kpi-skip" style="color:#fbbf24;">0</div><div class="lbl">NO_PART</div></div>
+    </div>
   </div>
 
   <div class="sec">
-    <div class="sec-title">SO-101 실측 & 역산 월드 포즈</div>
-    <div class="kv"><span class="k">tray_frame origin</span><span class="v" id="m-so-orig">-</span></div>
-    <div class="kv"><span class="k">tray yaw / ortho</span><span class="v" id="m-so-yaw">-</span></div>
-    <div class="kv"><span class="k">역산 월드 베이스</span><span class="v" id="m-so-world">-</span></div>
-    <div class="kv"><span class="k">역산 월드 Yaw</span><span class="v" id="m-so-wyaw">-</span></div>
-    <div class="kv"><span class="k">max IK err</span><span class="v" id="m-so-ik">-</span></div>
-    <div class="kv"><span class="k">SLOT_B_P5 trim</span><span class="v" id="m-so-trim">-</span></div>
+    <div class="sec-title">
+      <span>계약 로그 티커 (runs.csv · events)</span>
+      <button id="btn-clear-log" style="padding:1px 5px;font-size:9px;">초기화</button>
+    </div>
+    <div id="log-box" class="log-box"></div>
   </div>
 
-  <div class="sec">
-    <div class="sec-title">TB3 도킹 & 컨베이어</div>
-    <div class="kv"><span class="k">target_dx / dy</span><span class="v">198.08 / -3.00 mm</span></div>
-    <div class="kv"><span class="k">target_dyaw</span><span class="v">-0.83° (n=20)</span></div>
-    <div class="kv"><span class="k">imp1 실주행 평균</span><span class="v">1.64 mm / 0.97°</span></div>
-    <div class="kv"><span class="k">u_pick / v_pick</span><span class="v" id="m-conv">-</span></div>
-    <div class="kv"><span class="k">ArUco id=0 re-proj</span><span class="v" id="m-aruco">-</span></div>
-  </div>
+  <details>
+    <summary>실측 확정 수치 (DEC-068 / DEC-069)</summary>
+    <div style="padding-top:4px;">
+      <div class="kv"><span class="k">Dobot EndEff</span><span class="v">진공 흡착컵 (suction)</span></div>
+      <div class="kv"><span class="k">주력 베어링</span><span class="v">607ZZ (18.9mm OK)</span></div>
+      <div class="kv"><span class="k">SLOT_A tip / Z</span><span class="v" id="m-da">-</span></div>
+      <div class="kv"><span class="k">SLOT_B tip / Z</span><span class="v" id="m-db">-</span></div>
+      <div class="kv"><span class="k">TB3_DOCK tip / Z</span><span class="v" id="m-dt">-</span></div>
+      <div class="kv"><span class="k">SLOT A↔B 피치</span><span class="v" id="m-pitch">-</span></div>
+      <div class="kv"><span class="k">SO-101 월드 베이스</span><span class="v" id="m-so-world">-</span></div>
+      <div class="kv"><span class="k">SO-101 월드 Yaw</span><span class="v" id="m-so-wyaw">-</span></div>
+      <div class="kv"><span class="k">max IK err</span><span class="v" id="m-so-ik">-</span></div>
+      <div class="kv"><span class="k">SLOT_B_P5 trim</span><span class="v" id="m-so-trim">-</span></div>
+      <div class="kv"><span class="k">TB3 dx / dy / yaw</span><span class="v">198.08 / -3.00 / -0.83°</span></div>
+      <div class="kv"><span class="k">imp1 실주행 평균</span><span class="v">1.64 mm / 0.97°</span></div>
+      <div class="kv"><span class="k">u_pick / v_pick</span><span class="v" id="m-conv">-</span></div>
+      <div class="kv"><span class="k">ArUco id=0 re-proj</span><span class="v" id="m-aruco">-</span></div>
+      <div class="kv"><span class="k">SO-101 / Dobot 기본</span><span class="v">좌90° / 우90°(J1=-90°)</span></div>
+    </div>
+  </details>
 
-  <div class="sec">
-    <div class="sec-title">실물 카메라 원본 비교</div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
+  <details open>
+    <summary>실물 카메라 원본 비교</summary>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:5px;">
       <figure style="margin:0;">
         <img src="/logs/dev/both_standby_20261222.jpg" onerror="this.parentElement.style.display='none'" style="width:100%;border-radius:5px;border:1px solid var(--border);display:block;" />
-        <figcaption style="font-size:9.5px;color:var(--muted);text-align:center;margin-top:2px;">Innomaker 실물</figcaption>
+        <figcaption style="font-size:9px;color:var(--muted);text-align:center;margin-top:2px;">Innomaker 실물</figcaption>
       </figure>
       <figure style="margin:0;">
         <img src="/logs/dev/bearing_dataset_20261222/raw/smoke01.jpg" onerror="this.parentElement.style.display='none'" style="width:100%;border-radius:5px;border:1px solid var(--border);display:block;" />
-        <figcaption style="font-size:9.5px;color:var(--muted);text-align:center;margin-top:2px;">D435i 실물</figcaption>
+        <figcaption style="font-size:9px;color:var(--muted);text-align:center;margin-top:2px;">D435i 실물</figcaption>
       </figure>
     </div>
-  </div>
-
-  <div class="sec">
-    <div class="sec-title">조작 팁</div>
-    <div style="font-size:10.5px;color:#94a3b8;line-height:1.45;">
-      · 좌클릭 드래그: 360° 회전<br/>
-      · 우클릭 드래그: 화면 이동<br/>
-      · 마우스 휠: 확대 / 축소<br/>
-      · 바닥 단위: <b>ROS Z-up (Meter)</b> / 그리드 1칸 = <b>100mm</b>
-    </div>
-  </div>
+  </details>
 </div>
 
 <div id="hud-bottom" class="panel">
   <button id="btn-standby" class="active">대기 (우90/좌90)</button>
-  <button id="btn-so101-demo">SO-101 12포켓 적재</button>
-  <button id="btn-dobot-load">Dobot 상차 (LOAD)</button>
-  <button id="btn-tb3-trip">TB3 L자 왕복 + 도킹</button>
-  <button id="btn-dobot-ret">Dobot 복귀 (RETURN)</button>
+  <button id="btn-so101-demo">OK 12포켓</button>
+  <button id="btn-ng-demo" class="ng">NG/606ZZ → NG_ZONE</button>
+  <button id="btn-nopart" class="warn">NO_PART 스킵</button>
+  <button id="btn-collision" class="ng">충돌 재현 (인터록 비교)</button>
+  <button id="btn-dobot-load">Dobot 상차</button>
+  <button id="btn-tb3-trip">TB3 L자 도킹</button>
+  <button id="btn-dobot-ret">Dobot 복귀</button>
   <button id="btn-full" class="ok">풀 공정 자동 시연</button>
   <button id="btn-stop">정지</button>
+  <span class="speed-sel">
+    <button data-spd="0.5">0.5×</button>
+    <button data-spd="1" class="active">1×</button>
+    <button data-spd="2">2×</button>
+  </span>
 </div>
 
 <script type="module">
@@ -231,12 +323,56 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import { ColladaLoader } from "three/addons/loaders/ColladaLoader.js";
 
+const SO101_LEFT90_TK = [1024, 1750, 2250, 3050, 1056, 2280];
+const SO101_LEFT90_PAN_MAX_TK = 1120;
+const DOBOT_SAFE_Y_MAX_MM = -140.0;
+const DOBOT_STANDBY_J = [-Math.PI / 2, 0.26, 1.25, Math.PI / 2 - 1.51];
+const GAZEBO_OLD_DOBOT_J1_RAD = Math.PI / 2;
+
+let simSpeed = 1.0;
+const counters = { ok: 0, ng: 0, batch: 0, skip: 0 };
+const slotState = {
+  A: { fsm: "READY_EMPTY", count: 0 },
+  B: { fsm: "READY_EMPTY", count: 0 },
+};
+
 const loadMsg = (t) => { document.getElementById("load-msg").textContent = t; };
 const setStatus = (label, action, cls = "badge-ok") => {
   const b = document.getElementById("sim-badge");
   b.textContent = label; b.className = "badge " + cls;
   document.getElementById("st-action").textContent = action;
 };
+const setVision = (txt) => { document.getElementById("st-vision").textContent = txt; };
+
+function showBanner(msg, cls = "info") {
+  const el = document.getElementById("alert-banner");
+  if (!msg) { el.className = ""; el.textContent = ""; return; }
+  el.textContent = msg;
+  el.className = "show " + cls;
+}
+
+function appendLog(msg, cls = "") {
+  const box = document.getElementById("log-box");
+  const row = document.createElement("div");
+  row.className = "log-line " + cls;
+  const now = new Date();
+  const ts = now.toTimeString().slice(0, 8);
+  row.textContent = `[${ts}] ${msg}`;
+  box.appendChild(row);
+  while (box.children.length > 40) box.removeChild(box.firstChild);
+  box.scrollTop = box.scrollHeight;
+}
+
+function updateSlotHud() {
+  document.getElementById("fsm-a").textContent = slotState.A.fsm;
+  document.getElementById("cnt-a").textContent = `${slotState.A.count}/6`;
+  document.getElementById("fsm-b").textContent = slotState.B.fsm;
+  document.getElementById("cnt-b").textContent = `${slotState.B.count}/6`;
+  document.getElementById("kpi-ok").textContent = String(counters.ok);
+  document.getElementById("kpi-ng").textContent = String(counters.ng);
+  document.getElementById("kpi-batch").textContent = String(counters.batch);
+  document.getElementById("kpi-skip").textContent = String(counters.skip);
+}
 
 // -----------------------------------------------------------------------------
 // Tiny YAML parser tailored to dobot_teach_real.yaml
@@ -249,7 +385,6 @@ function parseSimpleYaml(text) {
     if (!line.trim()) continue;
     const indent = line.search(/\S/);
     const tr = line.trim();
-    // Handle PyYAML 0-indent list items (e.g. "- 14.01" right under "tb3_dock_mm:")
     if (tr.startsWith("- ")) {
       const val = Number(tr.slice(2).trim());
       if (section === "tb3_dock_mm") out.tb3_dock_mm.push(val);
@@ -281,21 +416,21 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
+renderer.toneMappingExposure = 0.92;
 wrap.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0c1118);
-scene.fog = new THREE.Fog(0x0c1118, 2.0, 5.0);
+scene.fog = new THREE.Fog(0x0c1118, 2.2, 5.2);
 
 const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.005, 15);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.07;
 
-// Balanced studio lighting (now that embedded Blender 1000W DAE light is stripped!)
-scene.add(new THREE.HemisphereLight(0xcbe2ff, 0x263040, 0.85));
-const keyLight = new THREE.DirectionalLight(0xffffff, 1.35);
+// Balanced studio lighting (embedded Blender 1000W DAE light stripped in prepDAE!)
+scene.add(new THREE.HemisphereLight(0xcbe2ff, 0x263040, 0.72));
+const keyLight = new THREE.DirectionalLight(0xffffff, 1.15);
 keyLight.position.set(1.0, 1.9, 1.2);
 keyLight.castShadow = true;
 keyLight.shadow.mapSize.set(2048, 2048);
@@ -306,7 +441,7 @@ keyLight.shadow.camera.top = d; keyLight.shadow.camera.bottom = -d;
 keyLight.shadow.bias = -0.0005;
 scene.add(keyLight);
 
-const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.45);
+const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.40);
 rimLight.position.set(-1.1, 0.8, -0.9);
 scene.add(rimLight);
 
@@ -315,10 +450,9 @@ const world = new THREE.Group();
 world.rotation.x = -Math.PI / 2;
 scene.add(world);
 
-// Ground grid (1.6m, 16 divs = 100mm each)
 const floor = new THREE.Mesh(
   new THREE.PlaneGeometry(4.0, 4.0),
-  new THREE.MeshStandardMaterial({ color: 0x141b25, roughness: 0.92, metalness: 0.05 })
+  new THREE.MeshStandardMaterial({ color: 0x131a24, roughness: 0.93, metalness: 0.05 })
 );
 floor.receiveShadow = true;
 world.add(floor);
@@ -333,7 +467,9 @@ worldAxes.position.set(0, 0, 0.182);
 gridGroup.add(worldAxes);
 world.add(gridGroup);
 
-// Groups for toggles
+// Groups for layer toggles
+const safetyGroup = new THREE.Group(); world.add(safetyGroup);
+const gzWarnGroup = new THREE.Group(); world.add(gzWarnGroup);
 const benchGroup = new THREE.Group(); world.add(benchGroup);
 const ghostGroup = new THREE.Group(); world.add(ghostGroup);
 const fovGroup = new THREE.Group(); world.add(fovGroup);
@@ -341,8 +477,8 @@ const reachGroup = new THREE.Group(); world.add(reachGroup);
 const guideGroup = new THREE.Group(); world.add(guideGroup);
 const convGroup = new THREE.Group(); world.add(convGroup);
 const bearingGroup = new THREE.Group(); world.add(bearingGroup);
+const ngBearingsGroup = new THREE.Group(); world.add(ngBearingsGroup);
 
-// Helpers
 const stlLoader = new STLLoader();
 const daeLoader = new ColladaLoader();
 const texLoader = new THREE.TextureLoader();
@@ -352,28 +488,27 @@ const loadDAE = (url) => new Promise((res, rej) => daeLoader.load(url, res, unde
 const loadTex = (url) => new Promise((res) => texLoader.load(url, res, undefined, () => res(null)));
 
 function applyRPY(obj, r, p, y) {
-  // URDF fixed-axis XYZ (roll X, pitch Y, yaw Z) == intrinsic ZYX Euler
   obj.rotation.set(r, p, y, "ZYX");
 }
 
-function makeLabelSprite(text, color = "#e2e8f0", bg = "rgba(15,23,42,0.82)", scale = 0.085) {
+function makeLabelSprite(text, color = "#e2e8f0", bg = "rgba(15,23,42,0.86)", scale = 0.095) {
   const c = document.createElement("canvas");
-  c.width = 256; c.height = 64;
+  c.width = 384; c.height = 68;
   const ctx = c.getContext("2d");
   ctx.fillStyle = bg;
-  ctx.beginPath(); ctx.roundRect(4, 10, 248, 44, 12); ctx.fill();
+  ctx.beginPath(); ctx.roundRect(4, 10, 376, 48, 12); ctx.fill();
   ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.stroke();
-  ctx.fillStyle = color; ctx.font = "bold 24px Malgun Gothic, sans-serif";
+  ctx.fillStyle = color; ctx.font = "bold 22px Malgun Gothic, sans-serif";
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.fillText(text, 128, 33);
+  ctx.fillText(text, 192, 35);
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false }));
-  sp.scale.set(scale, scale * 0.25, 1);
-  sp.renderOrder = 20;
+  sp.scale.set(scale, scale * (68 / 384), 1);
+  sp.renderOrder = 22;
   return sp;
 }
 
 // -----------------------------------------------------------------------------
-// Analytical Dobot 4-DOF IK (matches dobot_adapter.py exactly)
+// Analytical Dobot 4-DOF IK + FK (matches dobot_adapter.py)
 // -----------------------------------------------------------------------------
 const DOBOT_L2 = 0.135, DOBOT_L3 = 0.147, DOBOT_REACH = 0.060, DOBOT_DROP = 0.055, DOBOT_SHLD_Z = 0.131305;
 function dobotIK(xLocal, yLocal, zLocal) {
@@ -381,12 +516,17 @@ function dobotIK(xLocal, yLocal, zLocal) {
   const rw = Math.hypot(xLocal, yLocal) - DOBOT_REACH;
   const zw = (zLocal + DOBOT_DROP) - DOBOT_SHLD_Z;
   const d = Math.max(0.015, Math.min(DOBOT_L2 + DOBOT_L3 - 0.001, Math.hypot(rw, zw)));
-  const cosPhi = Math.max(-1, Math.min(1, (DOBOT_L2*DOBOT_L2 + d*d - DOBOT_L3*DOBOT_L3) / (2*DOBOT_L2*d)));
+  const cosPhi = Math.max(-1, Math.min(1, (DOBOT_L2 * DOBOT_L2 + d * d - DOBOT_L3 * DOBOT_L3) / (2 * DOBOT_L2 * d)));
   const j2 = Math.atan2(rw, zw) - Math.acos(cosPhi);
-  const cosGam = Math.max(-1, Math.min(1, (DOBOT_L2*DOBOT_L2 + DOBOT_L3*DOBOT_L3 - d*d) / (2*DOBOT_L2*DOBOT_L3)));
+  const cosGam = Math.max(-1, Math.min(1, (DOBOT_L2 * DOBOT_L2 + DOBOT_L3 * DOBOT_L3 - d * d) / (2 * DOBOT_L2 * DOBOT_L3)));
   const j3 = Math.PI - Math.acos(cosGam);
   const j4 = Math.PI / 2 - (j2 + j3);
   return [j1, j2, j3, j4];
+}
+function dobotFK(j1, j2, j3) {
+  const r = DOBOT_L2 * Math.sin(j2) + DOBOT_L3 * Math.sin(j2 + j3) + DOBOT_REACH;
+  const z = DOBOT_SHLD_Z + DOBOT_L2 * Math.cos(j2) + DOBOT_L3 * Math.cos(j2 + j3) - DOBOT_DROP;
+  return [r * Math.cos(j1), r * Math.sin(j1), z];
 }
 
 // -----------------------------------------------------------------------------
@@ -408,7 +548,7 @@ const dSlotB = dobotCfg.slots_mm.SLOT_B;
 const dTb3 = dobotCfg.tb3_dock_mm;
 const realPitchMm = Math.hypot(dSlotB[0] - dSlotA[0], dSlotB[1] - dSlotA[1]);
 
-const DOBOT_SUCTION_RADIAL_MM = 59.7; // Matches Dobot suction cup radial offset (DOBOT_TOOL_REACH_MM~60mm)
+const DOBOT_SUCTION_RADIAL_MM = 59.7;
 const toSuctionTipMm = ([x, y]) => {
   const r = Math.hypot(x, y);
   const k = (r + DOBOT_SUCTION_RADIAL_MM) / r;
@@ -438,17 +578,14 @@ const DOBOT_WORLD_MM = [-150.0, 165.0];
 const soSolvedWorldMm = [DOBOT_WORLD_MM[0] + soSolvedInD[0], DOBOT_WORLD_MM[1] + soSolvedInD[1]];
 const realTrayYawRad = angD - Math.PI / 2;
 
-// Populate HUD readouts
-document.getElementById("m-da").textContent = `tip[${tipSlotA[0].toFixed(1)}, ${tipSlotA[1].toFixed(1)}] Z=${(dSlotA[2]-thMm).toFixed(1)}`;
-document.getElementById("m-db").textContent = `tip[${tipSlotB[0].toFixed(1)}, ${tipSlotB[1].toFixed(1)}] Z=${(dSlotB[2]-thMm).toFixed(1)}`;
-document.getElementById("m-dt").textContent = `tip[${tipTb3[0].toFixed(1)}, ${tipTb3[1].toFixed(1)}] Z=${(dTb3[2]-thMm).toFixed(1)}`;
+document.getElementById("m-da").textContent = `tip[${tipSlotA[0].toFixed(1)}, ${tipSlotA[1].toFixed(1)}] Z=${(dSlotA[2] - thMm).toFixed(1)}`;
+document.getElementById("m-db").textContent = `tip[${tipSlotB[0].toFixed(1)}, ${tipSlotB[1].toFixed(1)}] Z=${(dSlotB[2] - thMm).toFixed(1)}`;
+document.getElementById("m-dt").textContent = `tip[${tipTb3[0].toFixed(1)}, ${tipTb3[1].toFixed(1)}] Z=${(dTb3[2] - thMm).toFixed(1)}`;
 document.getElementById("m-pitch").textContent = `${tipPitchMm.toFixed(2)} mm (플랜지 ${realPitchMm.toFixed(1)})`;
-document.getElementById("m-so-orig").textContent = `[${tf.origin_mm[0].toFixed(1)}, ${tf.origin_mm[1].toFixed(1)}, ${tf.origin_mm[2].toFixed(1)}]`;
-document.getElementById("m-so-yaw").textContent = `${tf.yaw_deg.toFixed(2)}° / ${tf.ortho_deg.toFixed(1)}°`;
 document.getElementById("m-so-world").textContent = `[${soSolvedWorldMm[0].toFixed(1)}, ${soSolvedWorldMm[1].toFixed(1)}] mm`;
 document.getElementById("m-so-wyaw").textContent = `${THREE.MathUtils.radToDeg(soSolvedYawRad).toFixed(2)}° (설계 180°)`;
 document.getElementById("m-so-ik").textContent = `${so101Ik.meta.max_ik_err_mm.toFixed(3)} mm`;
-document.getElementById("m-so-trim").textContent = JSON.stringify(so101Ik.meta.per_pocket_trim_mm?.SLOT_B_P5 || [0,0,0]);
+document.getElementById("m-so-trim").textContent = JSON.stringify(so101Ik.meta.per_pocket_trim_mm?.SLOT_B_P5 || [0, 0, 0]);
 document.getElementById("m-conv").textContent = `${beltCalib.u_pick_target} / ${beltCalib.v_pick_target}`;
 document.getElementById("m-aruco").textContent = `mean ${trayCalib.reproj_mean_px}px / max ${trayCalib.reproj_max_px}px`;
 
@@ -466,18 +603,17 @@ slabDobot.position.set(-0.130, 0.080, 0.090);
 slabDobot.receiveShadow = true; slabDobot.castShadow = true;
 benchGroup.add(slabDobot);
 
-// A4 Printed Mat overlay (matches real white mat in both_standby_20261222.jpg)
+// A4 Printed Mat overlay
 const matCanvas = document.createElement("canvas");
 matCanvas.width = 1024; matCanvas.height = 1024;
 const mctx = matCanvas.getContext("2d");
-mctx.fillStyle = "#9aa4b2"; mctx.fillRect(0, 0, 1024, 1024);
-mctx.strokeStyle = "#7a8594"; mctx.lineWidth = 2;
+mctx.fillStyle = "#8e99a8"; mctx.fillRect(0, 0, 1024, 1024);
+mctx.strokeStyle = "#707b8a"; mctx.lineWidth = 2;
 for (let i = 0; i <= 1024; i += 64) {
   mctx.beginPath(); mctx.moveTo(i, 0); mctx.lineTo(i, 1024); mctx.stroke();
   mctx.beginPath(); mctx.moveTo(0, i); mctx.lineTo(1024, i); mctx.stroke();
 }
-// Draw Dobot/SO-101 base crosshair outlines subtly
-mctx.strokeStyle = "#5c6675"; mctx.lineWidth = 3;
+mctx.strokeStyle = "#4b5563"; mctx.lineWidth = 3;
 mctx.strokeRect(90, 320, 260, 260);
 mctx.strokeRect(690, 360, 180, 180);
 const a4Mat = new THREE.Mesh(
@@ -488,22 +624,35 @@ a4Mat.position.set(0.055, 0.145, 0.1804);
 a4Mat.receiveShadow = true;
 benchGroup.add(a4Mat);
 
-// NG Zone pad (matches top-right printed square in photo)
+// NG_ZONE pad (dashed outline + clear untaught warning)
+const NG_ZONE_WORLD = new THREE.Vector3(0.215, 0.340, 0.180);
 const ngPad = new THREE.Mesh(
-  new THREE.BoxGeometry(0.080, 0.060, 0.004),
-  new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.55 })
+  new THREE.BoxGeometry(0.088, 0.068, 0.004),
+  new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.65, metalness: 0.05 })
 );
-ngPad.position.set(0.215, 0.320, 0.182);
+ngPad.position.set(NG_ZONE_WORLD.x, NG_ZONE_WORLD.y, 0.182);
 benchGroup.add(ngPad);
-const ngLbl = makeLabelSprite("NG ZONE", "#f87171", "rgba(30,15,20,0.86)", 0.075);
-ngLbl.position.set(0.215, 0.320, 0.215);
+const ngBorder = new THREE.LineLoop(
+  new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(-0.044, -0.034, 0.005),
+    new THREE.Vector3(0.044, -0.034, 0.005),
+    new THREE.Vector3(0.044, 0.034, 0.005),
+    new THREE.Vector3(-0.044, 0.034, 0.005),
+  ]),
+  new THREE.LineDashedMaterial({ color: 0xf87171, dashSize: 0.009, gapSize: 0.006 })
+);
+ngBorder.computeLineDistances();
+ngBorder.position.set(NG_ZONE_WORLD.x, NG_ZONE_WORLD.y, 0.181);
+benchGroup.add(ngBorder);
+const ngLbl = makeLabelSprite("NG_ZONE (미티칭 · 추정 미리보기)", "#fca5a5", "rgba(45,12,18,0.92)", 0.145);
+ngLbl.position.set(NG_ZONE_WORLD.x, NG_ZONE_WORLD.y, 0.220);
 benchGroup.add(ngLbl);
 
-// ArUco ID=0 pad at worktable origin (0,0,0.180)
+// ArUco ID=0 pad at worktable origin
 const aruco0Tex = await loadTex("/docs/bringup/markers/aruco_4x4_50_id0_50mm_300dpi.png");
 const aruco0 = new THREE.Mesh(
   new THREE.BoxGeometry(0.056, 0.056, 0.002),
-  new THREE.MeshStandardMaterial({ map: aruco0Tex || null, color: aruco0Tex ? 0xffffff : 0xeeeeee, roughness: 0.8 })
+  new THREE.MeshStandardMaterial({ map: aruco0Tex || null, color: aruco0Tex ? 0xffffff : 0xeeeeee, roughness: 0.85 })
 );
 aruco0.position.set(0, 0, 0.181);
 benchGroup.add(aruco0);
@@ -511,29 +660,26 @@ const id0Lbl = makeLabelSprite("ArUco ID=0", "#0f172a", "rgba(226,232,240,0.92)"
 id0Lbl.position.set(0, 0, 0.208);
 benchGroup.add(id0Lbl);
 
-// Real Conveyor Belt orientation from both_standby_20261222.jpg:
-// Runs along World Y (bottom-right, feeding +Y toward SO-101!), white SSAFY body + black belt + motor on +X!
-const convWhiteMat = new THREE.MeshStandardMaterial({ color: 0xbac3ce, roughness: 0.62, metalness: 0.04 });
+// Conveyor Belt (Y-aligned, centered directly under exact SO-101 CONV_PICK FK [191.4, -21.1, 231.4]mm!)
+const convWhiteMat = new THREE.MeshStandardMaterial({ color: 0xb0bac6, roughness: 0.65, metalness: 0.04 });
 const convBlackMat = new THREE.MeshStandardMaterial({ color: 0x15181e, roughness: 0.92, metalness: 0.06 });
-const convCenterX = 0.205, convCenterY = -0.155;
+const convCenterX = 0.1914, convCenterY = -0.131;
+const convPickY = -0.0211;
 const convBelt = new THREE.Mesh(new THREE.BoxGeometry(0.112, 0.295, 0.058), convBlackMat);
 convBelt.position.set(convCenterX, convCenterY, 0.209);
 convBelt.castShadow = true; convBelt.receiveShadow = true;
 convGroup.add(convBelt);
-// White side cheeks matching real printed SSAFY conveyor
 for (const sx of [-0.068, 0.068]) {
   const wall = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.305, 0.068), convWhiteMat);
   wall.position.set(convCenterX + sx, convCenterY, 0.214);
   wall.castShadow = true; convGroup.add(wall);
 }
-// White rounded end caps at +Y and -Y
 for (const sy of [-0.152, 0.152]) {
   const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.160, 20), convWhiteMat);
   cap.rotation.z = Math.PI / 2;
   cap.position.set(convCenterX, convCenterY + sy, 0.212);
   cap.castShadow = true; convGroup.add(cap);
 }
-// Stepper motor on +X side of conveyor (visible in both_standby_20261222.jpg)
 const convMotor = new THREE.Mesh(
   new THREE.BoxGeometry(0.042, 0.042, 0.042),
   new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.6 })
@@ -545,14 +691,14 @@ const pickRing = new THREE.Mesh(
   new THREE.RingGeometry(0.011, 0.015, 32),
   new THREE.MeshBasicMaterial({ color: 0x34d399, side: THREE.DoubleSide })
 );
-pickRing.position.set(convCenterX, -0.045, 0.240);
+pickRing.position.set(convCenterX, convPickY, 0.240);
 convGroup.add(pickRing);
-const convLbl = makeLabelSprite("컨베이어 PICK (u=982)", "#34d399", "rgba(12,24,38,0.88)", 0.115);
-convLbl.position.set(convCenterX, -0.105, 0.285);
+const convLbl = makeLabelSprite("컨베이어 PICK (u=982 · 정지형)", "#34d399", "rgba(12,24,38,0.88)", 0.145);
+convLbl.position.set(convCenterX, -0.115, 0.286);
 convGroup.add(convLbl);
 
 // -----------------------------------------------------------------------------
-// Load real Dobot Magician DAE hierarchy
+// Load real Dobot Magician DAE hierarchy (strip Light.002 + fix Z_UP + clamp emissive)
 // -----------------------------------------------------------------------------
 loadMsg("Dobot Magician DAE 메쉬 로드 중...");
 const dobotRoot = new THREE.Group();
@@ -566,12 +712,8 @@ const dJ4 = new THREE.Group(); dJ4.position.set(0, 0, 0.147); dJ3.add(dJ4);
 
 function prepDAE(res, colorHex = null) {
   const sc = res.scene;
-  // IMPORTANT: ColladaLoader auto-rotates <up_axis>Z_UP</up_axis> by -90° around X!
-  // Our `world` group is ALREADY rotated to ROS Z-up, so reset sc.rotation to (0,0,0)
-  // to prevent double-rotation (which detached magicianBase and magicianLink1)!
   sc.rotation.set(0, 0, 0);
   sc.position.set(0, 0, 0);
-  // Strip embedded Blender lights/cameras (magicianBase.dae contains a 1000W Light.002!)
   const toRemove = [];
   sc.traverse((o) => {
     if (o.isLight || o.isCamera) {
@@ -580,13 +722,27 @@ function prepDAE(res, colorHex = null) {
     }
     if (o.isMesh) {
       o.castShadow = true; o.receiveShadow = true;
-      if (colorHex !== null) o.material = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.4, metalness: 0.15 });
+      if (colorHex !== null) {
+        o.material = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.42, metalness: 0.15 });
+      } else if (o.material) {
+        // Clamp overly bright Blender-exported emissive/specular values
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        const normMats = mats.map((m) => {
+          const col = m.color ? m.color.clone() : new THREE.Color(0xdbe2ea);
+          return new THREE.MeshStandardMaterial({
+            color: col,
+            roughness: 0.48,
+            metalness: 0.12,
+          });
+        });
+        o.material = Array.isArray(o.material) ? normMats : normMats[0];
+      }
     }
   });
   toRemove.forEach((o) => o.parent && o.parent.remove(o));
-  const wrap = new THREE.Group();
-  wrap.add(sc);
-  return wrap;
+  const w = new THREE.Group();
+  w.add(sc);
+  return w;
 }
 
 const [dBase, dL1, dL2, dL3, dL4, dSuc] = await Promise.all([
@@ -601,15 +757,18 @@ const dBaseW = prepDAE(dBase); dBaseW.position.set(0, 0, 0.131305); dBaseGeo.add
 dJ1.add(prepDAE(dL1));
 const dL2W = prepDAE(dL2); applyRPY(dL2W, 0, -0.34906585, 0); dJ2.add(dL2W);
 const dL3W = prepDAE(dL3); dL3W.position.set(0.133994, 0, 0.016452); applyRPY(dL3W, 0, -2.04203522, 0); dJ3.add(dL3W);
-const dL4W = prepDAE(dL4); dL4W.position.set(0.058595, 0, -0.177151); applyRPY(dL4W, 0, -Math.PI/2, 0); dJ4.add(dL4W);
-const dSucW = prepDAE(dSuc, 0x38bdf8); dSucW.position.set(0.011843, 0, 0.059919); applyRPY(dSucW, 0, -Math.PI/2, 0); dJ4.add(dSucW);
+const dL4W = prepDAE(dL4); dL4W.position.set(0.058595, 0, -0.177151); applyRPY(dL4W, 0, -Math.PI / 2, 0); dJ4.add(dL4W);
+const dSucW = prepDAE(dSuc, 0x38bdf8); dSucW.position.set(0.011843, 0, 0.059919); applyRPY(dSucW, 0, -Math.PI / 2, 0); dJ4.add(dSucW);
 
-// Dobot attach point for suction tray carry
 const dobotTipAttach = new THREE.Group();
 dobotTipAttach.position.set(0.060, 0, -0.055);
 dJ4.add(dobotTipAttach);
 
+let currentDobotJ = [...DOBOT_STANDBY_J];
+let currentSo101Rad = { shoulder_pan: 0, shoulder_lift: 0, elbow_flex: 0, wrist_flex: 0, wrist_roll: 0, gripper: 0 };
+
 function setDobotJoints(j1, j2, j3, j4) {
+  currentDobotJ = [j1, j2, j3, j4];
   dJ1.rotation.set(0, 0, j1);
   dJ2.rotation.set(0, j2, 0);
   dJ3.rotation.set(0, j3, 0);
@@ -620,6 +779,7 @@ function setDobotJoints(j1, j2, j3, j4) {
   document.getElementById("d-j1-v").textContent = Math.round(THREE.MathUtils.radToDeg(j1)) + "°";
   document.getElementById("d-j2-v").textContent = Math.round(THREE.MathUtils.radToDeg(j2)) + "°";
   document.getElementById("d-j3-v").textContent = Math.round(THREE.MathUtils.radToDeg(j3)) + "°";
+  refreshInterlockHud();
 }
 
 // -----------------------------------------------------------------------------
@@ -629,8 +789,7 @@ loadMsg("SO-101 URDF & 13종 STL 메쉬 로드 중...");
 const so101Root = new THREE.Group();
 world.add(so101Root);
 
-// Real SO-101 in photo (both_standby_20261222.jpg) is ALL BLACK
-const so101MatYellow = new THREE.MeshStandardMaterial({ color: 0x1b2029, roughness: 0.48, metalness: 0.18 });
+const so101MatBody = new THREE.MeshStandardMaterial({ color: 0x1b2029, roughness: 0.48, metalness: 0.18 });
 const so101MatServo = new THREE.MeshStandardMaterial({ color: 0x0f1217, roughness: 0.52, metalness: 0.38 });
 
 const xmlDoc = new DOMParser().parseFromString(urdfTxt, "application/xml");
@@ -640,7 +799,7 @@ async function getStlGeo(url) {
   if (!stlCache.has(url)) stlCache.set(url, await loadSTL(url));
   return stlCache.get(url);
 }
-const parseVec = (s, d=[0,0,0]) => (s ? s.trim().split(/\s+/).map(Number) : d);
+const parseVec = (s, def = [0, 0, 0]) => (s ? s.trim().split(/\s+/).map(Number) : def);
 
 for (const ln of xmlDoc.querySelectorAll("robot > link")) {
   const name = ln.getAttribute("name");
@@ -653,7 +812,7 @@ for (const ln of xmlDoc.querySelectorAll("robot > link")) {
     const fn = meshEl.getAttribute("filename");
     const geo = await getStlGeo(`/bearing_ws/src/bearing_workcell/models/so101/${fn}`);
     const matName = vis.querySelector("material")?.getAttribute("name") || "";
-    const mesh = new THREE.Mesh(geo, matName === "sts3215" ? so101MatServo : so101MatYellow);
+    const mesh = new THREE.Mesh(geo, matName === "sts3215" ? so101MatServo : so101MatBody);
     mesh.castShadow = true; mesh.receiveShadow = true;
     const orig = vis.querySelector("origin");
     const xyz = parseVec(orig?.getAttribute("xyz"));
@@ -672,7 +831,7 @@ for (const jt of xmlDoc.querySelectorAll("robot > joint")) {
   const orig = jt.querySelector("origin");
   const xyz = parseVec(orig?.getAttribute("xyz"));
   const rpy = parseVec(orig?.getAttribute("rpy"));
-  const axis = parseVec(jt.querySelector("axis")?.getAttribute("xyz"), [0,0,1]);
+  const axis = parseVec(jt.querySelector("axis")?.getAttribute("xyz"), [0, 0, 1]);
   const pivot = new THREE.Group();
   pivot.position.set(xyz[0], xyz[1], xyz[2]);
   applyRPY(pivot, rpy[0], rpy[1], rpy[2]);
@@ -684,17 +843,20 @@ for (const jt of xmlDoc.querySelectorAll("robot > joint")) {
 }
 so101Root.add(soLinks["base_link"]);
 
-function ticksToRad(jointName, ticks) {
-  const c = so101Calib[jointName];
-  if (!c) return 0;
-  // Center of calibrated range -> ~0 rad, STS3215 4096 ticks = 2*pi
+function ticksToRad(ticks) {
   return ((Number(ticks) - 2048.0) / 4096.0) * (Math.PI * 2);
+}
+function radToTicks(rad) {
+  return Math.round(2048.0 + (Number(rad) / (Math.PI * 2)) * 4096.0);
 }
 
 function setSo101Rad(vals) {
   for (const [k, rad] of Object.entries(vals)) {
     const j = soJoints[k];
-    if (j) j.group.setRotationFromAxisAngle(j.axis, rad);
+    if (j) {
+      j.group.setRotationFromAxisAngle(j.axis, rad);
+      currentSo101Rad[k] = rad;
+    }
   }
   const map = { shoulder_pan: "s-j1", shoulder_lift: "s-j2", elbow_flex: "s-j3", wrist_flex: "s-j4" };
   for (const [k, id] of Object.entries(map)) {
@@ -704,17 +866,79 @@ function setSo101Rad(vals) {
       document.getElementById(id + "-v").textContent = deg + "°";
     }
   }
+  refreshInterlockHud();
 }
 
 function setSo101Ticks(arr) {
   const names = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"];
   const obj = {};
-  names.forEach((n, i) => { obj[n] = ticksToRad(n, arr[i]); });
+  names.forEach((n, i) => { obj[n] = ticksToRad(arr[i]); });
   setSo101Rad(obj);
 }
 
+// Compute approximate preview SO-101 joint ticks pointing gripper_frame_link at NG_ZONE
+// (strictly for visual preview — real hardware REQUIRES so101_jog_teach.py!).
+function computeSo101NgPreviewTicks(zWorldTarget) {
+  // Compute yaw pointing from SO-101 base to NG_ZONE in SO-101 local frame
+  const saved = { ...currentSo101Rad };
+  so101Root.updateMatrixWorld(true);
+  const localNg = so101Root.worldToLocal(new THREE.Vector3(NG_ZONE_WORLD.x, NG_ZONE_WORLD.y, zWorldTarget));
+  // Test pan direction sign using URDF shoulder_pan rotation
+  const probe = (panRad) => {
+    soJoints.shoulder_pan.group.setRotationFromAxisAngle(soJoints.shoulder_pan.axis, panRad);
+    soJoints.shoulder_lift.group.setRotationFromAxisAngle(soJoints.shoulder_lift.axis, -0.35);
+    soJoints.elbow_flex.group.setRotationFromAxisAngle(soJoints.elbow_flex.axis, 0.55);
+    soJoints.wrist_flex.group.setRotationFromAxisAngle(soJoints.wrist_flex.axis, 1.35);
+    so101Root.updateMatrixWorld(true);
+    const tip = new THREE.Vector3();
+    soLinks["gripper_frame_link"].getWorldPosition(tip);
+    return tip;
+  };
+  let bestPan = 0, bestAng = Infinity;
+  for (let deg = -110; deg <= 110; deg += 5) {
+    const t = so101Root.worldToLocal(probe(THREE.MathUtils.degToRad(deg)));
+    const a1 = Math.atan2(t.y, t.x);
+    const a2 = Math.atan2(localNg.y, localNg.x);
+    const diff = Math.abs(Math.atan2(Math.sin(a1 - a2), Math.cos(a1 - a2)));
+    if (diff < bestAng) { bestAng = diff; bestPan = THREE.MathUtils.degToRad(deg); }
+  }
+  // Refine lift/elbow to minimize 3D distance to localNg
+  let q = [bestPan, -0.25, 0.45, 1.35];
+  const evalDist = (qv) => {
+    soJoints.shoulder_pan.group.setRotationFromAxisAngle(soJoints.shoulder_pan.axis, qv[0]);
+    soJoints.shoulder_lift.group.setRotationFromAxisAngle(soJoints.shoulder_lift.axis, qv[1]);
+    soJoints.elbow_flex.group.setRotationFromAxisAngle(soJoints.elbow_flex.axis, qv[2]);
+    soJoints.wrist_flex.group.setRotationFromAxisAngle(soJoints.wrist_flex.axis, qv[3]);
+    so101Root.updateMatrixWorld(true);
+    const tip = new THREE.Vector3();
+    soLinks["gripper_frame_link"].getWorldPosition(tip);
+    const loc = so101Root.worldToLocal(tip);
+    return loc.distanceTo(localNg);
+  };
+  let bestD = evalDist(q);
+  for (const step of [0.22, 0.10, 0.04, 0.015]) {
+    for (let it = 0; it < 6; it++) {
+      for (const idx of [0, 1, 2]) {
+        for (const sgn of [-1, 1]) {
+          const cand = [...q];
+          cand[idx] = Math.max(-1.8, Math.min(1.8, cand[idx] + sgn * step));
+          if (idx === 1 || idx === 2) cand[3] = Math.max(-1.6, Math.min(1.6, Math.PI / 2 - (cand[1] + cand[2])));
+          const cd = evalDist(cand);
+          if (cd < bestD) { bestD = cd; q = cand; }
+        }
+      }
+    }
+  }
+  // Restore joints cleanly
+  for (const [k, rad] of Object.entries(saved)) {
+    if (soJoints[k]) soJoints[k].group.setRotationFromAxisAngle(soJoints[k].axis, rad);
+  }
+  so101Root.updateMatrixWorld(true);
+  return [radToTicks(q[0]), radToTicks(q[1]), radToTicks(q[2]), radToTicks(q[3]), radToTicks(q[0]), 2160];
+}
+
 // -----------------------------------------------------------------------------
-// Load real printed trays, 140mm dual-slot frame, TB3 Waffle Pi + deck + guides
+// Load real printed trays, 140mm frame, TB3 Waffle Pi + deck + guides
 // -----------------------------------------------------------------------------
 loadMsg("3D 출력 트레이 · 공식 Waffle Pi STL · 도킹 가이드 로드 중...");
 const [trayGeoM, frame140GeoMm, deckGeoM, guideLGeoMm, guideRGeoMm, brgGeoMm, tb3BaseGeoMm, tb3WheelLGeoMm, tb3WheelRGeoMm, tb3LdsGeoMm] = await Promise.all([
@@ -730,19 +954,19 @@ const [trayGeoM, frame140GeoMm, deckGeoM, guideLGeoMm, guideRGeoMm, brgGeoMm, tb
   loadSTL("/logs/dev/digital_twin/tb3_meshes/lds.stl"),
 ]);
 
-// Dual-slot 140mm comparison ghost (centered at [0.045, 0.165, 0.180])
 const frame140Mesh = new THREE.Mesh(
   frame140GeoMm,
-  new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.28, roughness: 0.5, depthWrite: false })
+  new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.25, roughness: 0.5, depthWrite: false })
 );
 frame140Mesh.scale.setScalar(0.001);
 frame140Mesh.position.set(0.045, 0.165, 0.180);
 ghostGroup.add(frame140Mesh);
 
-// Pocket offsets inside suction_tray_v2 (m)
+// Pocket order matches SO-101 tray_frame (+X in SO-101 ≈ -X in world after 173.6° yaw!)
+// Verified against so101_12pockets_ik_real.json FK: err drops from 71.0mm -> 1.3~3.7mm!
 const POCKET_OFFSETS = [];
 for (const ry of [-0.027, 0.027]) {
-  for (const cx of [-0.035, 0.0, 0.035]) {
+  for (const cx of [0.035, 0.0, -0.035]) {
     POCKET_OFFSETS.push([cx, ry, 0.011]);
   }
 }
@@ -751,24 +975,28 @@ function makeTray(colorHex, labelText) {
   const grp = new THREE.Group();
   const mesh = new THREE.Mesh(
     trayGeoM,
-    new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.45, metalness: 0.08 })
+    new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.48, metalness: 0.08 })
   );
   mesh.castShadow = true; mesh.receiveShadow = true;
   grp.add(mesh);
 
-  // Add 6 bearings (scaled to 607ZZ OD 18.9mm vs 608ZZ 22.0mm)
   const scale607 = 18.9 / 22.0;
-  const bMat = new THREE.MeshStandardMaterial({ color: 0xdbeafe, metalness: 0.85, roughness: 0.22 });
-  const brgs = POCKET_OFFSETS.map(([px, py, pz]) => {
+  const bMat = new THREE.MeshStandardMaterial({ color: 0xdbeafe, metalness: 0.82, roughness: 0.24 });
+  const brgs = POCKET_OFFSETS.map(([px, py, pz], idx) => {
     const bm = new THREE.Mesh(brgGeoMm, bMat);
     bm.scale.set(0.001 * scale607, 0.001 * scale607, 0.001);
     bm.position.set(px, py, pz);
     bm.castShadow = true;
     grp.add(bm);
+    if (labelText === "SLOT_A" && (idx === 0 || idx === 5)) {
+      const pLbl = makeLabelSprite(`P${idx}`, "#a7f3d0", "rgba(6,40,32,0.85)", 0.028);
+      pLbl.position.set(px, py, 0.028);
+      grp.add(pLbl);
+    }
     return bm;
   });
 
-  const lbl = makeLabelSprite(labelText, colorHex === 0x10b981 ? "#34d399" : "#60a5fa", "rgba(15,23,42,0.85)", 0.072);
+  const lbl = makeLabelSprite(labelText, colorHex === 0x10b981 ? "#34d399" : "#60a5fa", "rgba(15,23,42,0.88)", 0.072);
   lbl.position.set(0, 0, 0.048);
   grp.add(lbl);
   return { group: grp, bearings: brgs };
@@ -779,41 +1007,48 @@ const trayB = makeTray(0x3b82f6, "SLOT_B");
 world.add(trayA.group);
 world.add(trayB.group);
 
-// Conveyor supply bearing (607ZZ) sitting on real Y-aligned belt
-const convBearing = new THREE.Mesh(
-  brgGeoMm,
-  new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.88, roughness: 0.2 })
-);
-convBearing.scale.set(0.001 * (18.9/22.0), 0.001 * (18.9/22.0), 0.001);
-convBearing.position.set(0.205, -0.045, 0.239);
+// Conveyor supply bearing (color & size dynamically switch for 607ZZ OK vs 606ZZ NG!)
+const convBearingMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.86, roughness: 0.22 });
+const convBearing = new THREE.Mesh(brgGeoMm, convBearingMat);
+convBearing.scale.set(0.001 * (18.9 / 22.0), 0.001 * (18.9 / 22.0), 0.001);
+convBearing.position.set(convCenterX, convPickY, 0.239);
 convBearing.castShadow = true;
 bearingGroup.add(convBearing);
 
+// Dropped NG bearings pool inside NG_ZONE (up to 6 visible)
+const ngDropPool = [];
+for (let i = 0; i < 6; i++) {
+  const m = new THREE.Mesh(
+    brgGeoMm,
+    new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0x7c2d12, emissiveIntensity: 0.25, metalness: 0.55, roughness: 0.35 })
+  );
+  m.scale.set(0.001 * (16.5 / 22.0), 0.001 * (16.5 / 22.0), 0.001);
+  const col = (i % 3) - 1;
+  const row = Math.floor(i / 3) - 0.5;
+  m.position.set(NG_ZONE_WORLD.x + col * 0.024, NG_ZONE_WORLD.y + row * 0.024, 0.184);
+  m.visible = false;
+  m.castShadow = true;
+  ngBearingsGroup.add(m);
+  ngDropPool.push(m);
+}
+let ngDropCount = 0;
+
 // -----------------------------------------------------------------------------
-// REAL OFFICIAL ROBOTIS TurtleBot3 Waffle Pi STLs (origin = LDS / tray deck center!)
-// Dobot measured: SLOT_A/B local Z = -51.57mm (Z_abs=180.0), TB3_DOCK local Z = -48.57mm (+3.00mm!).
-// => Real tray bottom seated on TB3 deck = Z_table + 3.0mm = 183.0 mm!
-// Official URDF relative to LDS center (wheel axle = +0.064m, base_link Z = +0.010m):
-//   - waffle_pi_base.stl   : [0, 0, 0.010]   (top plate Z = 0.1015m)
-//   - left/right_tire.stl  : [+0.064, ±0.144, 0.033]
-//   - lds.stl              : [0, 0, 0.132]   (top ~ 0.141m)
-//   - extra Waffle plate   : [0, 0, 0.145..0.149] (4x brass standoffs on ±0.076, ±0.064!)
-//   - 4x upper M3 standoffs: [0, 0, 0.149..0.179] (30mm)
-//   - tray_deck_m3_v3.stl  : [0, 0, 0.179]   (cavity floor = EXACT 0.1830m!)
-//   - camera_rgb_frame     : [+0.140, 0, 0.103] (+0.076m ahead of wheel axle, Z=103mm!)
+// Official ROBOTIS TurtleBot3 Waffle Pi STLs (2-tier stack, Z_seat = 183.0mm)
 // -----------------------------------------------------------------------------
-const TB3_TRAY_SEAT_Z = 0.180 + ((dTb3[2] - dSlotA[2]) / 1000.0); // EXACT 0.1830m from Dobot Z!
+const TB3_TRAY_SEAT_Z = 0.180 + ((dTb3[2] - dSlotA[2]) / 1000.0);
 const DECK_FLOOR_THICK = 0.004;
-const DECK_BOTTOM_Z = TB3_TRAY_SEAT_Z - DECK_FLOOR_THICK;          // 0.1790m
+const DECK_BOTTOM_Z = TB3_TRAY_SEAT_Z - DECK_FLOOR_THICK;
 const HEX_SPACER_H = 0.030;
-const EXTRA_PLATE_Z = DECK_BOTTOM_Z - HEX_SPACER_H;                // 0.1490m
+const EXTRA_PLATE_Z = DECK_BOTTOM_Z - HEX_SPACER_H;
 const EXTRA_PLATE_THICK = 0.004;
-const EXTRA_PLATE_BOT = EXTRA_PLATE_Z - EXTRA_PLATE_THICK;         // 0.1450m
+const EXTRA_PLATE_BOT = EXTRA_PLATE_Z - EXTRA_PLATE_THICK;
 const WAFFLE_TOP_Z = 0.1015;
 const TB3_AXLE_X = 0.064;
 const TB3_CAM_FROM_AXLE = 0.076;
-const TB3_CAM_X = TB3_AXLE_X + TB3_CAM_FROM_AXLE;                  // 0.140m ahead of tray center
-const TB3_CAM_Z = 0.103;                                           // real measured camera height 103mm
+const TB3_CAM_X = TB3_AXLE_X + TB3_CAM_FROM_AXLE;
+const TB3_CAM_Z = 0.103;
+const TB3_BODY_CENTER_X = 0.0042;
 
 const tb3 = new THREE.Group();
 world.add(tb3);
@@ -821,24 +1056,18 @@ const tb3DarkMat = new THREE.MeshStandardMaterial({ color: 0x222831, roughness: 
 const tb3TireMat = new THREE.MeshStandardMaterial({ color: 0x11151b, roughness: 0.9, metalness: 0.08 });
 const brassMat = new THREE.MeshStandardMaterial({ color: 0xd4a438, roughness: 0.35, metalness: 0.85 });
 
-// Official waffle_pi_base.stl (scale 0.001)
 const tb3BaseMesh = new THREE.Mesh(tb3BaseGeoMm, tb3DarkMat);
-tb3BaseMesh.scale.setScalar(0.001);
-tb3BaseMesh.position.set(0, 0, 0.010);
-tb3BaseMesh.castShadow = true; tb3BaseMesh.receiveShadow = true;
-tb3.add(tb3BaseMesh);
+tb3BaseMesh.scale.setScalar(0.001); tb3BaseMesh.position.set(0, 0, 0.010);
+tb3BaseMesh.castShadow = true; tb3BaseMesh.receiveShadow = true; tb3.add(tb3BaseMesh);
 
-// Official left & right tires (scale 0.001, centered on wheel axle +0.064m)
 const whL = new THREE.Mesh(tb3WheelLGeoMm, tb3TireMat);
 whL.scale.setScalar(0.001); whL.position.set(TB3_AXLE_X, 0.144, 0.033); whL.castShadow = true; tb3.add(whL);
 const whR = new THREE.Mesh(tb3WheelRGeoMm, tb3TireMat);
 whR.scale.setScalar(0.001); whR.position.set(TB3_AXLE_X, -0.144, 0.033); whR.castShadow = true; tb3.add(whR);
 
-// Official LDS LiDAR (scale 0.001)
 const ldsMesh = new THREE.Mesh(tb3LdsGeoMm, new THREE.MeshStandardMaterial({ color: 0x2d3748, roughness: 0.45, metalness: 0.45 }));
 ldsMesh.scale.setScalar(0.001); ldsMesh.position.set(0, 0, 0.132); ldsMesh.castShadow = true; tb3.add(ldsMesh);
 
-// Front Pi Camera module indicator (green box at exact optical center [+0.140, 0, 0.103])
 const tb3CamBox = new THREE.Mesh(
   new THREE.BoxGeometry(0.014, 0.025, 0.024),
   new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.4, metalness: 0.3 })
@@ -846,8 +1075,6 @@ const tb3CamBox = new THREE.Mesh(
 tb3CamBox.position.set(TB3_CAM_X, 0, TB3_CAM_Z);
 tb3.add(tb3CamBox);
 
-// 4x Lower M3 standoffs supporting EXTRA Waffle plate above LiDAR (±0.076, ±0.064 official holes centered on Waffle Pi X=+4.2mm!)
-const TB3_BODY_CENTER_X = 0.0042;
 const HOLE_XY = [[0.076, 0.064], [0.076, -0.064], [-0.076, 0.064], [-0.076, -0.064]];
 const lowerSpH = EXTRA_PLATE_BOT - WAFFLE_TOP_Z;
 for (const [hx, hy] of HOLE_XY) {
@@ -856,38 +1083,31 @@ for (const [hx, hy] of HOLE_XY) {
   sp.position.set(TB3_BODY_CENTER_X + hx, hy, WAFFLE_TOP_Z + lowerSpH / 2);
   tb3.add(sp);
 }
-
-// EXTRA stacked Waffle plate ABOVE LiDAR (Z = 145..149mm, centered on Waffle Pi body!)
 const extraPlate = new THREE.Mesh(
   new THREE.BoxGeometry(0.168, 0.144, EXTRA_PLATE_THICK),
   new THREE.MeshStandardMaterial({ color: 0x2b3444, roughness: 0.52, metalness: 0.32 })
 );
 extraPlate.position.set(TB3_BODY_CENTER_X, 0, EXTRA_PLATE_BOT + EXTRA_PLATE_THICK / 2);
-extraPlate.castShadow = true; extraPlate.receiveShadow = true;
-tb3.add(extraPlate);
+extraPlate.castShadow = true; extraPlate.receiveShadow = true; tb3.add(extraPlate);
 
-// 4x M3 Brass Hex Standoffs (30mm) rising from extra plate (149mm) to tray deck bottom (179mm)!
 for (const [hx, hy] of HOLE_XY) {
   const sp = new THREE.Mesh(new THREE.CylinderGeometry(0.0034, 0.0034, HEX_SPACER_H, 6), brassMat);
   sp.rotation.x = Math.PI / 2;
   sp.position.set(TB3_BODY_CENTER_X + hx, hy, EXTRA_PLATE_Z + HEX_SPACER_H / 2);
   tb3.add(sp);
 }
-
-// Real waffle_pi_tray_deck_m3_v3_m.stl (centered on Waffle Pi body, bottom 179.0mm, inner cavity floor EXACT 183.0mm!)
 const deckMesh = new THREE.Mesh(
   deckGeoM,
   new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.48, metalness: 0.1 })
 );
 deckMesh.position.set(TB3_BODY_CENTER_X, 0, DECK_BOTTOM_Z);
-deckMesh.castShadow = true; deckMesh.receiveShadow = true;
-tb3.add(deckMesh);
+deckMesh.castShadow = true; deckMesh.receiveShadow = true; tb3.add(deckMesh);
 
-const tb3Lbl = makeLabelSprite(`TB3 Waffle Pi (중앙정렬 · Z=${(TB3_TRAY_SEAT_Z*1000).toFixed(1)})`, "#fbbf24", "rgba(32,24,10,0.88)", 0.17);
-tb3Lbl.position.set(TB3_BODY_CENTER_X, 0, TB3_TRAY_SEAT_Z + 0.080);
+const tb3Lbl = makeLabelSprite(`TB3 Waffle Pi (Z=${(TB3_TRAY_SEAT_Z * 1000).toFixed(1)}mm)`, "#fbbf24", "rgba(32,24,10,0.90)", 0.165);
+tb3Lbl.position.set(TB3_BODY_CENTER_X, 0, TB3_TRAY_SEAT_Z + 0.082);
 tb3.add(tb3Lbl);
 
-// Dock Marker Wall + ArUco ID=10 texture (exact distance = l_cam 76mm + target_dx 198.08mm = 274.08mm!)
+// Dock Marker Wall + ArUco ID=10 + guides 03a/03b
 const TB3_TARGET_DX_M = 0.19808;
 const TB3_REF_DY_M = -0.00300;
 const TB3_REF_DYAW_RAD = THREE.MathUtils.degToRad(-0.83);
@@ -896,72 +1116,75 @@ const markerWall = new THREE.Mesh(
   new THREE.BoxGeometry(0.014, 0.160, 0.180),
   new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.72 })
 );
-markerWall.castShadow = true;
-guideGroup.add(markerWall);
+markerWall.castShadow = true; guideGroup.add(markerWall);
 const id10Plane = new THREE.Mesh(
   new THREE.PlaneGeometry(0.050, 0.050),
   new THREE.MeshStandardMaterial({ map: aruco10Tex || null, color: 0xffffff, roughness: 0.85 })
 );
-id10Plane.rotation.set(Math.PI/2, -Math.PI/2, 0);
-guideGroup.add(id10Plane);
+id10Plane.rotation.set(Math.PI / 2, -Math.PI / 2, 0); guideGroup.add(id10Plane);
 const id10Lbl = makeLabelSprite("ArUco ID=10 (tz=198.1mm)", "#fbbf24", "rgba(32,24,10,0.88)", 0.13);
 guideGroup.add(id10Lbl);
 
-// Line from TB3 front camera lens to ArUco ID=10 showing exact 198.08mm measured distance
 const camRayLine = new THREE.Line(
   new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
   new THREE.LineBasicMaterial({ color: 0xfbbf24 })
 );
 guideGroup.add(camRayLine);
 
-// Real 03a/03b wheel-flank dock guides
 const guideMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.55, metalness: 0.1 });
 const guideL = new THREE.Mesh(guideLGeoMm, guideMat);
-guideL.scale.setScalar(0.001); guideL.position.set(-0.200, 0.410 + 0.165, 0); guideGroup.add(guideL);
+guideL.scale.setScalar(0.001); guideGroup.add(guideL);
 const guideR = new THREE.Mesh(guideRGeoMm, guideMat);
-guideR.scale.setScalar(0.001); guideR.position.set(-0.200, 0.410 - 0.165, 0); guideGroup.add(guideR);
+guideR.scale.setScalar(0.001); guideGroup.add(guideR);
 
-// Camera positions & FOV frustums (D435i tilted 42° + Innomaker overhead)
+// Camera FOV Frustums (orient housing directly from local ROS basis — NEVER world-space lookAt!)
 function makeCameraMarker(pos, target, fovDeg, aspect, color, name) {
   const grp = new THREE.Group();
+  const forward = target.clone().sub(pos).normalize();
+  const len = target.clone().sub(pos).length();
+  const upHint = new THREE.Vector3(0, 0, 1);
+  const right = new THREE.Vector3().crossVectors(forward, upHint).normalize();
+  const up = new THREE.Vector3().crossVectors(right, forward).normalize();
+
+  // Housing long axis (0.090m X) = image horizontal `right` (parallel to belt for D435i!)
+  // Local +Y = image `up` (toward ArUco ID=0/SLOT_A for D435i), Local -Z = `forward` (lens ray).
   const body = new THREE.Mesh(
     new THREE.BoxGeometry(0.090, 0.025, 0.025),
     new THREE.MeshStandardMaterial({ color, metalness: 0.4, roughness: 0.35 })
   );
   body.position.copy(pos);
-  body.lookAt(target);
+  const basis = new THREE.Matrix4().makeBasis(right, up, forward.clone().negate());
+  body.quaternion.setFromRotationMatrix(basis);
   grp.add(body);
 
-  const dir = target.clone().sub(pos);
-  const len = dir.length();
+  // Small dark lens indicator on the forward (-Z) face so aiming direction is unmistakable
+  const lens = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.006, 0.006, 0.006, 16),
+    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.2, metalness: 0.8 })
+  );
+  lens.rotation.x = Math.PI / 2;
+  lens.position.set(0, 0, -0.013);
+  body.add(lens);
+
   const halfH = Math.tan(THREE.MathUtils.degToRad(fovDeg * 0.5)) * len;
   const halfW = halfH * aspect;
-  const right = new THREE.Vector3().crossVectors(dir.clone().normalize(), new THREE.Vector3(0,0,1)).normalize();
-  const up = new THREE.Vector3().crossVectors(right, dir.clone().normalize()).normalize();
   const c1 = target.clone().addScaledVector(right, -halfW).addScaledVector(up, halfH);
   const c2 = target.clone().addScaledVector(right, halfW).addScaledVector(up, halfH);
   const c3 = target.clone().addScaledVector(right, halfW).addScaledVector(up, -halfH);
   const c4 = target.clone().addScaledVector(right, -halfW).addScaledVector(up, -halfH);
-  const pts = [pos,c1, pos,c2, pos,c3, pos,c4, c1,c2, c2,c3, c3,c4, c4,c1];
-  const lines = new THREE.LineSegments(
-    new THREE.BufferGeometry().setFromPoints(pts),
-    new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.45 })
-  );
-  grp.add(lines);
-
-  const lbl = makeLabelSprite(name, "#" + color.toString(16).padStart(6,"0"), "rgba(15,23,42,0.85)", 0.115);
+  grp.add(new THREE.LineSegments(
+    new THREE.BufferGeometry().setFromPoints([pos, c1, pos, c2, pos, c3, pos, c4, c1, c2, c2, c3, c3, c4, c4, c1]),
+    new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.38 })
+  ));
+  const lbl = makeLabelSprite(name, "#" + color.toString(16).padStart(6, "0"), "rgba(15,23,42,0.86)", 0.125);
   lbl.position.copy(pos).add(new THREE.Vector3(0, 0, 0.036));
   grp.add(lbl);
   return grp;
 }
-// Camera positions solved mathematically from REAL calibration & smoke01.jpg!
-// 1) Innomaker 720p decomposed from overhead_tray_calib_real.json (f≈875px, tilt=22.2°, Z≈634mm):
-fovGroup.add(makeCameraMarker(new THREE.Vector3(0.019, 0.045, 0.634), new THREE.Vector3(0.045, 0.165, 0.180), 44, 16/9, 0x38bdf8, "Innomaker (22.2°, Z=634)"));
-// 2) D435i solved via 7-landmark projection fit on smoke01.jpg (1280x720, hFOV=69.4° -> fx=924.3, RMSE=33px):
-//    C = [354, -134, 433]mm, tgt = [205, -130, 229]mm, dist=252.7mm, tilt=36.2° from vertical (elev=53.8°)
-fovGroup.add(makeCameraMarker(new THREE.Vector3(0.354, -0.134, 0.433), new THREE.Vector3(0.205, -0.130, 0.229), 42.5, 16/9, 0x34d399, "D435i (36.2°, Z=433)"));
+fovGroup.add(makeCameraMarker(new THREE.Vector3(0.019, 0.045, 0.634), new THREE.Vector3(0.045, 0.165, 0.180), 44, 16 / 9, 0x38bdf8, "Innomaker (22.2°, Z=634)"));
+fovGroup.add(makeCameraMarker(new THREE.Vector3(0.354, -0.134, 0.433), new THREE.Vector3(0.1914, -0.110, 0.229), 42.5, 16 / 9, 0x34d399, "D435i (36.2°, Z=433)"));
 
-// Reach circles
+// Reach rings
 function makeReachRing(cx, cy, r, color) {
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(r - 0.003, r + 0.003, 64),
@@ -976,14 +1199,147 @@ reachGroup.add(dobotReach, so101Reach);
 reachGroup.visible = false;
 
 // -----------------------------------------------------------------------------
+// NEW: Corridor Mutex Volume + Bilateral Encoder Safety Gates + Gazebo +90° Warning!
+// -----------------------------------------------------------------------------
+const corridorFillMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.06, depthWrite: false });
+const corridorBoxGeo = new THREE.BoxGeometry(0.165, 0.275, 0.155);
+const corridorMesh = new THREE.Mesh(corridorBoxGeo, corridorFillMat);
+corridorMesh.position.set(0.045, 0.165, 0.258);
+safetyGroup.add(corridorMesh);
+
+const corridorEdgeMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.6 });
+const corridorEdges = new THREE.LineSegments(new THREE.EdgesGeometry(corridorBoxGeo), corridorEdgeMat);
+corridorEdges.position.copy(corridorMesh.position);
+safetyGroup.add(corridorEdges);
+
+const corridorLbl = makeLabelSprite("Corridor Mutex (공용 구역)", "#38bdf8", "rgba(12,24,38,0.88)", 0.14);
+corridorLbl.position.set(0.045, 0.165, 0.352);
+safetyGroup.add(corridorLbl);
+
+// Dobot Y <= -140mm safe line (in Dobot local frame: [-150, 165, 180])
+const dobotSafeLine = new THREE.Line(
+  new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(-0.150 - 0.110, 0.165 - 0.140, 0.184),
+    new THREE.Vector3(-0.150 + 0.110, 0.165 - 0.140, 0.184),
+  ]),
+  new THREE.LineDashedMaterial({ color: 0x34d399, dashSize: 0.012, gapSize: 0.008 })
+);
+dobotSafeLine.computeLineDistances();
+safetyGroup.add(dobotSafeLine);
+
+const dobotParkArc = new THREE.Mesh(
+  new THREE.CircleGeometry(0.200, 28, -Math.PI * 0.85, Math.PI * 0.55),
+  new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.09, side: THREE.DoubleSide, depthWrite: false })
+);
+dobotParkArc.position.set(-0.150, 0.165, 0.182);
+safetyGroup.add(dobotParkArc);
+const dParkLbl = makeLabelSprite("Dobot 안전 대기 (우90° · Y<=-140)", "#34d399", "rgba(8,28,22,0.88)", 0.145);
+dParkLbl.position.set(-0.150, -0.025, 0.215);
+safetyGroup.add(dParkLbl);
+
+// SO-101 LEFT90 safe wedge (follows so101Root pose in applyLayout)
+const soParkGroup = new THREE.Group();
+const soParkArc = new THREE.Mesh(
+  new THREE.CircleGeometry(0.180, 24, -Math.PI * 0.65, Math.PI * 0.35),
+  new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.09, side: THREE.DoubleSide, depthWrite: false })
+);
+soParkArc.position.set(0, 0, 0.003);
+soParkGroup.add(soParkArc);
+const sParkLbl = makeLabelSprite("SO-101 안전 대기 (좌90° · pan<=1120)", "#34d399", "rgba(8,28,22,0.88)", 0.155);
+sParkLbl.position.set(0.0, -0.19, 0.045);
+soParkGroup.add(sParkLbl);
+safetyGroup.add(soParkGroup);
+
+// Gazebo OLD HOME (J1=+90°) vs Real RIGHT90 (J1=-90°) warning arrow!
+const gzArrow = new THREE.ArrowHelper(
+  new THREE.Vector3(0, 1, 0),
+  new THREE.Vector3(-0.150, 0.165, 0.290),
+  0.220,
+  0xfbbf24,
+  0.032,
+  0.020
+);
+gzWarnGroup.add(gzArrow);
+const gzWarnLbl = makeLabelSprite("주의: Gazebo 구 HOME(J1=+90°) ≠ 실물 우90°", "#fbbf24", "rgba(42,26,6,0.92)", 0.185);
+gzWarnLbl.position.set(-0.150, 0.395, 0.315);
+gzWarnGroup.add(gzWarnLbl);
+
+// -----------------------------------------------------------------------------
+// Live Bilateral Interlock Monitor (computed from ACTUAL current joint angles!)
+// -----------------------------------------------------------------------------
+let forcedMutexOwner = null;
+let lastCollisionWarn = false;
+
+function refreshInterlockHud() {
+  const panTk = radToTicks(currentSo101Rad.shoulder_pan || 0);
+  const soSafe = panTk <= SO101_LEFT90_PAN_MAX_TK;
+  const [, dTipY] = dobotFK(currentDobotJ[0], currentDobotJ[1], currentDobotJ[2]);
+  const dTipYmm = dTipY * 1000.0;
+  const dbSafe = dTipYmm <= DOBOT_SAFE_Y_MAX_MM;
+
+  const soGate = document.getElementById("st-so-gate");
+  soGate.textContent = soSafe ? `${panTk}tk PASS` : `${panTk}tk IN ZONE`;
+  soGate.className = "badge " + (soSafe ? "badge-ok" : "badge-warn");
+  const sBadge = document.getElementById("s-pan-badge");
+  sBadge.textContent = `${panTk}tk`;
+  sBadge.className = "badge " + (soSafe ? "badge-ok" : "badge-warn");
+
+  const dbGate = document.getElementById("st-db-gate");
+  dbGate.textContent = dbSafe ? `${dTipYmm.toFixed(0)}mm PASS` : `${dTipYmm.toFixed(0)}mm IN ZONE`;
+  dbGate.className = "badge " + (dbSafe ? "badge-ok" : "badge-warn");
+  const dBadge = document.getElementById("d-tip-badge");
+  dBadge.textContent = `Y ${dTipYmm.toFixed(0)}`;
+  dBadge.className = "badge " + (dbSafe ? "badge-ok" : "badge-warn");
+
+  const bothIn = (!soSafe && !dbSafe);
+  const mutexEl = document.getElementById("st-mutex");
+  if (bothIn) {
+    mutexEl.textContent = "COLLISION!";
+    mutexEl.className = "badge badge-ng";
+    corridorFillMat.color.setHex(0xef4444);
+    corridorFillMat.opacity = 0.24;
+    corridorEdgeMat.color.setHex(0xf87171);
+    corridorEdgeMat.opacity = 0.95;
+    if (!lastCollisionWarn) {
+      lastCollisionWarn = true;
+      showBanner("⚠ 충돌 위험! SO-101(pan>1120) & Dobot(Y>-140mm) 동시 진입 감지 (양방향 인터록 차단 조건)", "danger");
+    }
+  } else if (forcedMutexOwner === "DOBOT" || (!dbSafe && soSafe)) {
+    lastCollisionWarn = false;
+    mutexEl.textContent = "LOCK: DOBOT";
+    mutexEl.className = "badge badge-warn";
+    corridorFillMat.color.setHex(0xfbbf24);
+    corridorFillMat.opacity = 0.13;
+    corridorEdgeMat.color.setHex(0xfbbf24);
+    corridorEdgeMat.opacity = 0.85;
+  } else if (forcedMutexOwner === "SO101" || (!soSafe && dbSafe)) {
+    lastCollisionWarn = false;
+    mutexEl.textContent = "LOCK: SO-101";
+    mutexEl.className = "badge badge-info";
+    corridorFillMat.color.setHex(0x38bdf8);
+    corridorFillMat.opacity = 0.12;
+    corridorEdgeMat.color.setHex(0x38bdf8);
+    corridorEdgeMat.opacity = 0.82;
+  } else {
+    lastCollisionWarn = false;
+    mutexEl.textContent = "FREE";
+    mutexEl.className = "badge badge-ok";
+    corridorFillMat.color.setHex(0x34d399);
+    corridorFillMat.opacity = 0.04;
+    corridorEdgeMat.color.setHex(0x34d399);
+    corridorEdgeMat.opacity = 0.45;
+  }
+}
+
+// -----------------------------------------------------------------------------
 // Layout Modes: REAL (12/22 teach) vs DESIGN (DEC-012)
 // -----------------------------------------------------------------------------
 let currentMode = "real";
 let slotAPos = new THREE.Vector3();
 let slotBPos = new THREE.Vector3();
 let tb3DockPos = new THREE.Vector3();
-const SO101_STANDBY_TK = [1024, 1750, 2250, 3050, 1056, 2280];
-const DOBOT_STANDBY_J = [-Math.PI/2, 0.26, 1.25, Math.PI/2 - 1.51];
+let ngAppPreviewTk = [900, 1950, 2150, 2900, 900, 2160];
+let ngPlcPreviewTk = [900, 2050, 2280, 2800, 900, 2160];
 
 function applyLayout(mode) {
   currentMode = mode;
@@ -993,21 +1349,17 @@ function applyLayout(mode) {
   dobotRoot.position.set(-0.150, 0.165, 0.180);
 
   if (mode === "real") {
-    // Dobot get_pose() is wrist flange; adding real 59.7mm radial suction offset puts SLOT_A/B
-    // EXACTLY 140.00mm apart on the A4 mat within ~1.4mm!
-    slotAPos.set(-0.150 + tipSlotA[0]/1000, 0.165 + tipSlotA[1]/1000, 0.180);
-    slotBPos.set(-0.150 + tipSlotB[0]/1000, 0.165 + tipSlotB[1]/1000, 0.180);
-    tb3DockPos.set(-0.150 + tipTb3[0]/1000, 0.165 + tipTb3[1]/1000, 0.0);
-    so101Root.position.set(soSolvedWorldMm[0]/1000, soSolvedWorldMm[1]/1000, 0.180);
+    slotAPos.set(-0.150 + tipSlotA[0] / 1000, 0.165 + tipSlotA[1] / 1000, 0.180);
+    slotBPos.set(-0.150 + tipSlotB[0] / 1000, 0.165 + tipSlotB[1] / 1000, 0.180);
+    tb3DockPos.set(-0.150 + tipTb3[0] / 1000, 0.165 + tipTb3[1] / 1000, 0.0);
+    so101Root.position.set(soSolvedWorldMm[0] / 1000, soSolvedWorldMm[1] / 1000, 0.180);
     so101Root.rotation.set(0, 0, soSolvedYawRad);
-    so101Reach.position.set(soSolvedWorldMm[0]/1000, soSolvedWorldMm[1]/1000, 0.183);
+    so101Reach.position.set(soSolvedWorldMm[0] / 1000, soSolvedWorldMm[1] / 1000, 0.183);
     document.getElementById("coord-note").innerHTML =
-      `<strong>실물 정합 완료 (흡착팁 +59.7mm 보정):</strong> <code>SLOT_A↔B</code> 피치 <b>${tipPitchMm.toFixed(2)}mm</b> (A4 도면 140.0mm 일치, 오차 <b>1.4mm</b>).<br/>` +
-      `SO-101 역산 베이스 <b>[${soSolvedWorldMm[0].toFixed(1)}, ${soSolvedWorldMm[1].toFixed(1)}]mm</b> / Yaw <b>${THREE.MathUtils.radToDeg(soSolvedYawRad).toFixed(2)}°</b>.<br/>` +
-      `실물 TB3 정차 중심 <b>[${(-150+tipTb3[0]).toFixed(1)}, ${(165+tipTb3[1]).toFixed(1)}]mm</b>.`;
-    ghostGroup.visible = document.getElementById("chk-ghost").checked;
+      `<strong>실물 정합 (+59.7mm 보정):</strong> <code>A↔B</code> <b>${tipPitchMm.toFixed(2)}mm</b> (도면 140mm 대비 <b>1.4mm</b>).<br/>` +
+      `SO-101 <b>[${soSolvedWorldMm[0].toFixed(1)}, ${soSolvedWorldMm[1].toFixed(1)}]mm</b> / Yaw <b>${THREE.MathUtils.radToDeg(soSolvedYawRad).toFixed(1)}°</b>.<br/>` +
+      `TB3 중심 <b>[${(-150 + tipTb3[0]).toFixed(1)}, ${(165 + tipTb3[1]).toFixed(1)}]mm</b> · <code>dx=${(TB3_TARGET_DX_M * 1000).toFixed(2)}mm</code>.`;
   } else {
-    // DEC-012 Design / Gazebo coordinates
     slotAPos.set(0.045, 0.095, 0.180);
     slotBPos.set(0.045, 0.235, 0.180);
     tb3DockPos.set(-0.180, 0.410, 0.0);
@@ -1015,9 +1367,16 @@ function applyLayout(mode) {
     so101Root.rotation.set(0, 0, Math.PI);
     so101Reach.position.set(0.215, 0.165, 0.183);
     document.getElementById("coord-note").innerHTML =
-      "<strong>설계 / Gazebo 모드 (DEC-012):</strong> <code>config.yaml</code> 기준 <code>SLOT_A=[0.045,0.095]</code>, <code>SLOT_B=[0.045,0.235]</code> (피치 <b>140.0mm</b>), <code>SO-101=[0.215,0.165] / 180°</code>, <code>TB3=[-0.180,0.410]</code>.";
-    ghostGroup.visible = document.getElementById("chk-ghost").checked;
+      "<strong>설계 / Gazebo 모드 (DEC-012):</strong> <code>SLOT_A=[0.045,0.095]</code>, <code>SLOT_B=[0.045,0.235]</code>, <code>SO-101=[0.215,0.165]/180°</code>, <code>TB3=[-0.180,0.410]</code>.";
   }
+  soParkGroup.position.copy(so101Root.position);
+  soParkGroup.rotation.copy(so101Root.rotation);
+
+  const midSlotX = (slotAPos.x + slotBPos.x) / 2;
+  const midSlotY = (slotAPos.y + slotBPos.y) / 2;
+  corridorMesh.position.set(midSlotX, midSlotY, 0.258);
+  corridorEdges.position.copy(corridorMesh.position);
+  corridorLbl.position.set(midSlotX, midSlotY, 0.352);
 
   trayA.group.position.copy(slotAPos);
   trayB.group.position.copy(slotBPos);
@@ -1027,10 +1386,9 @@ function applyLayout(mode) {
   tb3.position.copy(tb3DockPos);
   tb3.rotation.set(0, 0, mode === "real" ? THREE.MathUtils.degToRad(-0.83) : 0);
 
-  // Align real ArUco ID=10 marker wall from TB3 front camera lens (+76mm) + measured tz=198.08mm + dy=-3.00mm!
   const tb3Yaw = mode === "real" ? TB3_REF_DYAW_RAD : 0;
-  const distToMarker = mode === "real" ? (TB3_CAM_X + TB3_TARGET_DX_M) : 0.155; // 274.08mm exact real!
-  const mLat = mode === "real" ? TB3_REF_DY_M : 0; // -3.00mm right of optical axis
+  const distToMarker = mode === "real" ? (TB3_CAM_X + TB3_TARGET_DX_M) : 0.155;
+  const mLat = mode === "real" ? TB3_REF_DY_M : 0;
   const camWorldX = tb3DockPos.x + TB3_CAM_X * Math.cos(tb3Yaw);
   const camWorldY = tb3DockPos.y + TB3_CAM_X * Math.sin(tb3Yaw);
   const mWorldX = tb3DockPos.x + distToMarker * Math.cos(tb3Yaw) - mLat * Math.sin(tb3Yaw);
@@ -1038,39 +1396,66 @@ function applyLayout(mode) {
   markerWall.position.set(mWorldX + 0.007, mWorldY, 0.090);
   markerWall.rotation.set(0, 0, tb3Yaw);
   id10Plane.position.set(mWorldX, mWorldY, TB3_CAM_Z);
-  id10Plane.rotation.set(Math.PI/2, -Math.PI/2 + tb3Yaw, 0);
+  id10Plane.rotation.set(Math.PI / 2, -Math.PI / 2 + tb3Yaw, 0);
   id10Lbl.position.set(mWorldX, mWorldY, 0.196);
   camRayLine.geometry.setFromPoints([
     new THREE.Vector3(camWorldX, camWorldY, TB3_CAM_Z),
     new THREE.Vector3(mWorldX, mWorldY, TB3_CAM_Z),
   ]);
-  // Exact 03a/03b wheel-flank guides from package_bambu_print_pack.py!
-  // 03a (mirror_y=False): flat outer wall y=-19, straight 26.5mm contact wall y=+19 (x=+6..+32.5), entry funnel y=-5 (x=-32.5)
-  //   -> placed on -Y side at cy = -184mm so inner contact wall sits EXACTLY at -165mm (12mm clear of right wheel -153mm)!
-  // 03b (mirror_y=True):  flat outer wall y=+19, straight 26.5mm contact wall y=-19 (x=+6..+32.5), entry funnel y=+5 (x=-32.5)
-  //   -> placed on +Y side at cy = +184mm so inner contact wall sits EXACTLY at +165mm (12mm clear of left wheel +153mm)!
-  const guideX = tb3DockPos.x + TB3_AXLE_X - 0.019; // brackets parked wheel axle inside x_local=[+6..+32.5]
+
+  const guideX = tb3DockPos.x + TB3_AXLE_X - 0.019;
   guideL.position.set(guideX, tb3DockPos.y - 0.184, 0);
   guideL.rotation.set(0, 0, tb3Yaw);
   guideR.position.set(guideX, tb3DockPos.y + 0.184, 0);
   guideR.rotation.set(0, 0, tb3Yaw);
 
+  // Solve URDF preview ticks aimed straight at NG_ZONE
+  ngAppPreviewTk = computeSo101NgPreviewTicks(0.255);
+  ngPlcPreviewTk = computeSo101NgPreviewTicks(0.215);
+
   if (trayA.group.parent !== world) world.add(trayA.group);
   goStandby();
 }
 
+function setConvBearingMode(mode) {
+  if (mode === "none") {
+    convBearing.visible = false;
+    return;
+  }
+  convBearing.visible = true;
+  if (mode === "ng") {
+    convBearing.scale.set(0.001 * (16.5 / 22.0), 0.001 * (16.5 / 22.0), 0.001);
+    convBearingMat.color.setHex(0xf97316);
+    convBearingMat.emissive.setHex(0x7c2d12);
+    convBearingMat.emissiveIntensity = 0.28;
+  } else {
+    convBearing.scale.set(0.001 * (18.9 / 22.0), 0.001 * (18.9 / 22.0), 0.001);
+    convBearingMat.color.setHex(0xf8fafc);
+    convBearingMat.emissive.setHex(0x000000);
+    convBearingMat.emissiveIntensity = 0.0;
+  }
+}
+
 function goStandby() {
   stopAnim();
+  forcedMutexOwner = null;
+  showBanner("");
   setDobotJoints(...DOBOT_STANDBY_J);
-  setSo101Ticks(SO101_STANDBY_TK);
+  setSo101Ticks(SO101_LEFT90_TK);
   if (trayA.group.parent !== world) world.add(trayA.group);
   const trYaw = currentMode === "real" ? realTrayYawRad : 0;
-  trayA.group.position.copy(slotAPos); trayA.group.rotation.set(0,0,trYaw);
-  trayB.group.position.copy(slotBPos); trayB.group.rotation.set(0,0,trYaw);
+  trayA.group.position.copy(slotAPos); trayA.group.rotation.set(0, 0, trYaw);
+  trayB.group.position.copy(slotBPos); trayB.group.rotation.set(0, 0, trYaw);
   tb3.position.copy(tb3DockPos);
   tb3.rotation.set(0, 0, currentMode === "real" ? THREE.MathUtils.degToRad(-0.83) : 0);
+  convBearing.position.set(convCenterX, convPickY, 0.239);
+  setConvBearingMode("ok");
   trayA.bearings.forEach(b => b.visible = true);
   trayB.bearings.forEach(b => b.visible = true);
+  slotState.A = { fsm: "READY_EMPTY", count: 0 };
+  slotState.B = { fsm: "READY_EMPTY", count: 0 };
+  updateSlotHud();
+  setVision("IDLE");
   setStatus("대기 자세", "STANDBY (Dobot 우90° / SO-101 좌90°)", "badge-ok");
 }
 
@@ -1080,13 +1465,156 @@ function goStandby() {
 let activeAnim = null;
 function stopAnim() { activeAnim = null; }
 function lerp(a, b, t) { return a + (b - a) * t; }
-function ease(t) { return t < 0.5 ? 2*t*t : 1 - Math.pow(-2*t+2, 2)/2; }
+function ease(t) { return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
+const lerpTk = (a, b, u) => a.map((v, i) => lerp(v, b[i], u));
+const _tmpTipW = new THREE.Vector3();
+function getSo101TipInWorld() {
+  so101Root.updateMatrixWorld(true);
+  soLinks["gripper_frame_link"].getWorldPosition(_tmpTipW);
+  return world.worldToLocal(_tmpTipW);
+}
+function getDobotTipInWorld() {
+  dobotRoot.updateMatrixWorld(true);
+  dobotTipAttach.getWorldPosition(_tmpTipW);
+  return world.worldToLocal(_tmpTipW);
+}
+
+function runNoPartDemo(onDone) {
+  stopAnim();
+  setConvBearingMode("none");
+  setDobotJoints(...DOBOT_STANDBY_J);
+  setSo101Ticks(SO101_LEFT90_TK);
+  forcedMutexOwner = null;
+  setStatus("빈 벨트 스킵", "NO_PART (로봇 미구동)", "badge-info");
+  setVision("UNKNOWN / NONE / NONE");
+  showBanner("빈 컨베이어 감지 (NO_PART: UNKNOWN / NONE / NONE) → Pick/Place 스킵 · runs.csv 미기록", "info");
+  appendLog("EVENT INSPECT | NO_PART_DETECTED (UNKNOWN/NONE/NONE) -> SKIP", "info");
+  counters.skip++;
+  updateSlotHud();
+  let t = 0;
+  activeAnim = (dt) => {
+    t += dt * simSpeed;
+    if (t >= 2.2) {
+      setConvBearingMode("ok");
+      showBanner("");
+      activeAnim = null;
+      if (onDone) onDone();
+    }
+  };
+}
+
+function runNgZoneDemo(onDone) {
+  stopAnim();
+  setDobotJoints(...DOBOT_STANDBY_J);
+  const pickTk = so101Ik.poses["CONV_PICK"] || SO101_LEFT90_TK;
+  const transitTk = so101Ik.poses["TRANSIT_HIGH"] || SO101_LEFT90_TK;
+  setConvBearingMode("ng");
+  convBearing.position.set(convCenterX, convCenterY - 0.11, 0.239);
+  forcedMutexOwner = "SO101";
+  setStatus("NG 분기 중", "606ZZ → NG_ZONE (미티칭 미리보기)", "badge-ng");
+  setVision("INSPECTING...");
+  showBanner("NG / 이종 크기(606ZZ) → NG_ZONE 투하 미리보기 (실기 티칭 필수 · 슬롯 카운트 0 유지)", "warn");
+  appendLog("EVENT INSPECT | 606ZZ/NG (fail=NONE) -> target_slot=NG_ZONE, pocket_idx=-1", "ng");
+
+  const segs = [
+    { dur: 0.85, lbl: "컨베이어 정지형 공급 (606ZZ)", fn: u => { convBearing.position.y = lerp(convCenterY - 0.11, convPickY, u); } },
+    { dur: 0.40, lbl: "D435i 판정: 606ZZ (크기 불일치 → NG)", fn: () => { setVision("606ZZ / NG (fail=NONE)"); } },
+    { dur: 0.50, lbl: "SO-101 TRANSIT_HIGH → CONV_APPROACH", fn: u => { setSo101Ticks(lerpTk(SO101_LEFT90_TK, so101Ik.poses["CONV_APPROACH"] || transitTk, u)); } },
+    { dur: 0.40, lbl: "SO-101 CONV_PICK 하강", fn: u => { setSo101Ticks(lerpTk(so101Ik.poses["CONV_APPROACH"] || transitTk, pickTk, u)); } },
+    { dur: 0.45, lbl: "CONV_APPROACH 리프트 (보유)", carry: true, fn: u => { setSo101Ticks(lerpTk(pickTk, so101Ik.poses["CONV_APPROACH"] || transitTk, u)); } },
+    { dur: 0.45, lbl: "TRANSIT_HIGH (보유)", carry: true, fn: u => { setSo101Ticks(lerpTk(so101Ik.poses["CONV_APPROACH"] || transitTk, transitTk, u)); } },
+    { dur: 0.65, lbl: "NG_APPROACH (※ 미티칭 추정 상공)", carry: true, fn: u => { setSo101Ticks(lerpTk(transitTk, ngAppPreviewTk, u)); } },
+    { dur: 0.42, lbl: "NG_ZONE 투하 (pocket_idx=-1)", carry: true, fn: u => { setSo101Ticks(lerpTk(ngAppPreviewTk, ngPlcPreviewTk, u)); } },
+    { dur: 0.30, lbl: "GRIP_OPEN (슬롯 카운트 미증가)", showNg: true, fn: () => {} },
+    { dur: 0.42, lbl: "NG_APPROACH 상공 퇴피", fn: u => { setSo101Ticks(lerpTk(ngPlcPreviewTk, ngAppPreviewTk, u)); } },
+    { dur: 0.65, lbl: "LEFT90 안전 퇴피 (pan <= 1120)", fn: u => { setSo101Ticks(lerpTk(ngAppPreviewTk, SO101_LEFT90_TK, u)); } },
+  ];
+  let idx = 0, t = 0, dropped = false;
+  activeAnim = (dt) => {
+    const s = segs[idx];
+    if (!s) {
+      forcedMutexOwner = null;
+      counters.ng++;
+      updateSlotHud();
+      appendLog("RUN CYCLE 606ZZ/NG | fail=NONE place_err=null dock_pos=null dock_yaw=null", "ng");
+      appendLog("EVENT IDLE | SO101_PARKED_LEFT90_VERIFIED (pan=1024<=1120)", "ok");
+      setStatus("NG 투하 완료", "LEFT90 대기 (Dobot/TB3 미기동)", "badge-ok");
+      setConvBearingMode("ok");
+      convBearing.position.set(convCenterX, convPickY, 0.239);
+      activeAnim = null;
+      if (onDone) onDone();
+      return;
+    }
+    t += (dt * simSpeed) / s.dur;
+    s.fn(ease(Math.min(1, t)));
+    if (s.carry) {
+      convBearing.visible = true;
+      convBearing.position.copy(getSo101TipInWorld());
+    }
+    document.getElementById("st-action").textContent = s.lbl;
+    if (s.showNg && !dropped && t >= 0.4) {
+      dropped = true;
+      convBearing.visible = false;
+      ngDropPool[ngDropCount % ngDropPool.length].visible = true;
+      ngDropCount++;
+    }
+    if (t >= 1) { idx++; t = 0; }
+  };
+}
+
+function runCollisionReplay() {
+  stopAnim();
+  const slotAPickTk = so101Ik.poses["SLOT_A_P0_APPROACH"] || [1526, 1954, 2343, 2871, 1558, 2280];
+  const dLoadJ = dobotIK(slotAPos.x - dobotRoot.position.x, slotAPos.y - dobotRoot.position.y, 0.085);
+  forcedMutexOwner = null;
+  setStatus("충돌 재현", "12/22 task-5659 인터록 누락 시뮬", "badge-ng");
+  appendLog("EVENT WARN | REPLAY task-5659: SO-101 LEFT90 무음 실패 -> Dobot 진입!", "ng");
+
+  const segs = [
+    { dur: 0.7, lbl: "① SO-101 SLOT_A 상공 잔류 (pan=1526 > 1120!)", fn: u => { setSo101Ticks(lerpTk(SO101_LEFT90_TK, slotAPickTk, u)); setDobotJoints(...DOBOT_STANDBY_J); } },
+    { dur: 1.0, lbl: "② Dobot LOAD_TO_AMR 진입 → 공용 구역 충돌!", fn: u => {
+      setDobotJoints(
+        lerp(DOBOT_STANDBY_J[0], dLoadJ[0], u),
+        lerp(DOBOT_STANDBY_J[1], dLoadJ[1], u),
+        lerp(DOBOT_STANDBY_J[2], dLoadJ[2], u),
+        lerp(DOBOT_STANDBY_J[3], dLoadJ[3], u),
+      );
+    }},
+    { dur: 1.2, lbl: "③ [신규 인터록] 양방향 엔코더 게이트 → 즉시 ABORT!", fn: () => {} },
+    { dur: 0.9, lbl: "④ 안전 복귀: Dobot 우90° / SO-101 좌90°", fn: u => {
+      setSo101Ticks(lerpTk(slotAPickTk, SO101_LEFT90_TK, u));
+      setDobotJoints(
+        lerp(dLoadJ[0], DOBOT_STANDBY_J[0], u),
+        lerp(dLoadJ[1], DOBOT_STANDBY_J[1], u),
+        lerp(dLoadJ[2], DOBOT_STANDBY_J[2], u),
+        lerp(dLoadJ[3], DOBOT_STANDBY_J[3], u),
+      );
+    }},
+  ];
+  let idx = 0, t = 0;
+  activeAnim = (dt) => {
+    const s = segs[idx];
+    if (!s) {
+      showBanner("✓ 해결됨: 이제 Dobot 전 pan<=1120, SO-101 전 Y<=-140mm 실측 엔코더 미통과 시 즉시 ABORT!", "ok");
+      appendLog("EVENT SAFE | DEC-068 양방향 인터록 복귀 완료 (Dobot Y=-180, SO-101 pan=1024)", "ok");
+      setStatus("복귀 완료", "INTERLOCK ARMED", "badge-ok");
+      activeAnim = null;
+      return;
+    }
+    t += (dt * simSpeed) / s.dur;
+    s.fn(ease(Math.min(1, t)));
+    document.getElementById("st-action").textContent = s.lbl;
+    if (t >= 1) { idx++; t = 0; }
+  };
+}
 
 function runDobotTransfer(mode, onDone) {
+  // Enforce visual bilateral safety gate first
+  setSo101Ticks(SO101_LEFT90_TK);
   const srcW = mode === "LOAD" ? slotAPos.clone() : new THREE.Vector3(tb3DockPos.x, tb3DockPos.y, TB3_TRAY_SEAT_Z);
   const dstW = mode === "LOAD" ? new THREE.Vector3(tb3DockPos.x, tb3DockPos.y, TB3_TRAY_SEAT_Z) : slotAPos.clone();
   const base = dobotRoot.position;
-  const toLoc = (v, zOff=0) => [v.x - base.x, v.y - base.y, (v.z - base.z) + zOff];
+  const toLoc = (v, zOff = 0) => [v.x - base.x, v.y - base.y, (v.z - base.z) + zOff];
 
   const jHome = DOBOT_STANDBY_J;
   const jSrcH = dobotIK(...toLoc(srcW, 0.105));
@@ -1094,25 +1622,51 @@ function runDobotTransfer(mode, onDone) {
   const jDstH = dobotIK(...toLoc(dstW, 0.105));
   const jDstL = dobotIK(...toLoc(dstW, 0.018));
 
+  forcedMutexOwner = "DOBOT";
+  slotState.A.fsm = mode === "LOAD" ? "HANDOVER_LOCKED" : "RETURNING_LOCKED";
+  updateSlotHud();
+  appendLog(`EVENT HANDOVER | DOBOT_${mode === "LOAD" ? "LOAD_TO_AMR" : "RETURN_TO_SLOT"} (SO-101 pan=1024 PASS)`, "warn");
+
+  const trayStartYaw = currentMode === "real" ? realTrayYawRad : 0;
+  const trayEndYaw = currentMode === "real" ? TB3_REF_DYAW_RAD : 0;
+  const srcYaw = mode === "LOAD" ? trayStartYaw : trayEndYaw;
+  const dstYaw = mode === "LOAD" ? trayEndYaw : trayStartYaw;
+
   const segs = [
     { dur: 0.9, from: jHome, to: jSrcH, lbl: "상공 이동 (SOURCE)" },
     { dur: 0.7, from: jSrcH, to: jSrcL, lbl: "흡착 하강 (SUCTION ON)" },
-    { dur: 0.4, from: jSrcL, to: jSrcL, lbl: "진공 유지 0.4s", attach: true },
-    { dur: 0.7, from: jSrcL, to: jSrcH, lbl: "트레이 리프트" },
-    { dur: 1.0, from: jSrcH, to: jDstH, lbl: "목표 상공 이송" },
-    { dur: 0.7, from: jDstH, to: jDstL, lbl: "안착 하강" },
-    { dur: 0.4, from: jDstL, to: jDstL, lbl: "흡착 해제 (SUCTION OFF)", detach: true },
+    { dur: 0.4, from: jSrcL, to: jSrcL, lbl: "진공 유지 0.4s", attach: true, carryYaw: srcYaw },
+    { dur: 0.7, from: jSrcL, to: jSrcH, lbl: "트레이 리프트 (R축 수평 유지)", carryYaw: srcYaw },
+    { dur: 1.0, from: jSrcH, to: jDstH, lbl: "목표 상공 이송 (90° 회전 없음!)", swingYaw: true },
+    { dur: 0.7, from: jDstH, to: jDstL, lbl: "안착 하강", carryYaw: dstYaw },
+    { dur: 0.4, from: jDstL, to: jDstL, lbl: "흡착 해제 (SUCTION OFF)", detach: true, carryYaw: dstYaw },
     { dur: 0.7, from: jDstL, to: jDstH, lbl: "상공 퇴피" },
-    { dur: 0.9, from: jDstH, to: jHome, lbl: "우90° 기본 대기 복귀" },
+    { dur: 0.9, from: jDstH, to: jHome, lbl: "우90° 기본 대기 복귀 (J1=-90°)" },
   ];
 
   let idx = 0, t = 0, attached = false;
-  setStatus(mode === "LOAD" ? "상차 중" : "복귀 중", `Dobot ${mode}_TO_${mode==="LOAD"?"AMR":"SLOT"}`, "badge-warn");
+  if (trayA.group.parent !== world) world.add(trayA.group);
+  setStatus(mode === "LOAD" ? "상차 중" : "복귀 중", `Dobot ${mode}_TO_${mode === "LOAD" ? "AMR" : "SLOT"}`, "badge-warn");
 
   activeAnim = (dt) => {
     const s = segs[idx];
-    if (!s) { activeAnim = null; if (onDone) onDone(); return; }
-    t += dt / s.dur;
+    if (!s) {
+      forcedMutexOwner = null;
+      if (mode === "LOAD") {
+        slotState.A.fsm = "ON_AMR";
+        appendLog("EVENT HANDOVER | DOBOT_LOAD_TO_AMR_DONE (Y=-180mm PASS)", "ok");
+      } else {
+        slotState.A.fsm = "READY_EMPTY";
+        slotState.A.count = 0;
+        counters.batch++;
+        appendLog("RUN BATCH 607ZZ/OK | handover=null place=null dock=1.64mm/0.97deg", "ok");
+      }
+      updateSlotHud();
+      activeAnim = null;
+      if (onDone) onDone();
+      return;
+    }
+    t += (dt * simSpeed) / s.dur;
     const u = ease(Math.min(1, t));
     setDobotJoints(
       lerp(s.from[0], s.to[0], u),
@@ -1123,15 +1677,17 @@ function runDobotTransfer(mode, onDone) {
     document.getElementById("st-action").textContent = s.lbl;
     if (s.attach && !attached && t >= 0.4) {
       attached = true;
-      trayA.group.position.set(0, 0, -0.020);
-      trayA.group.rotation.set(0, 0, 0);
-      dobotTipAttach.add(trayA.group);
+    }
+    if (attached && !s.detach) {
+      // Keep tray directly in `world` frame so Dobot J1 swing NEVER twists it 90°!
+      const tipW = getDobotTipInWorld();
+      trayA.group.position.set(tipW.x, tipW.y, tipW.z - 0.020);
+      trayA.group.rotation.set(0, 0, s.swingYaw ? lerp(srcYaw, dstYaw, u) : (s.carryYaw ?? srcYaw));
     }
     if (s.detach && attached && t >= 0.4) {
       attached = false;
-      world.add(trayA.group);
       trayA.group.position.copy(dstW);
-      trayA.group.rotation.set(0, 0, 0);
+      trayA.group.rotation.set(0, 0, dstYaw);
     }
     if (t >= 1) { idx++; t = 0; }
   };
@@ -1141,7 +1697,7 @@ function runTb3Trip(onDone) {
   const p0 = tb3DockPos.clone();
   const y0 = currentMode === "real" ? THREE.MathUtils.degToRad(-0.83) : 0;
   const p1 = new THREE.Vector3(p0.x - 0.40, p0.y, 0);
-  const y1 = y0 - Math.PI/2;
+  const y1 = y0 - Math.PI / 2;
   const p2 = new THREE.Vector3(p1.x, p1.y + 0.40, 0);
   const trayOnTb3 = trayA.group.position.distanceTo(new THREE.Vector3(p0.x, p0.y, TB3_TRAY_SEAT_Z)) < 0.08;
   const syncTray = () => {
@@ -1150,14 +1706,18 @@ function runTb3Trip(onDone) {
       trayA.group.rotation.set(0, 0, tb3.rotation.z);
     }
   };
+  slotState.A.fsm = "ON_AMR";
+  updateSlotHud();
+  appendLog("EVENT MOVING_NEXT | TB3 L자 출항 (-400mm / -90° / -400mm)", "info");
+
   const segs = [
-    { dur: 1.6, lbl: "TB3 출항 후진 -400mm", fn: u => { tb3.position.lerpVectors(p0, p1, u); tb3.rotation.z = y0; } },
-    { dur: 1.0, lbl: "TB3 우회전 -90°", fn: u => { tb3.rotation.z = lerp(y0, y1, u); } },
-    { dur: 1.6, lbl: "TB3 하역지 후진 -400mm", fn: u => { tb3.position.lerpVectors(p1, p2, u); } },
-    { dur: 0.7, lbl: "하역 대기 (MES 복귀 클릭)", fn: () => {} },
-    { dur: 1.5, lbl: "TB3 복귀 전진 +400mm", fn: u => { tb3.position.lerpVectors(p2, p1, u); } },
-    { dur: 1.0, lbl: "TB3 좌회전 +90°", fn: u => { tb3.rotation.z = lerp(y1, y0, u); } },
-    { dur: 1.6, lbl: "2-Stage imp1 정밀 도킹 (198.08mm)", fn: u => { tb3.position.lerpVectors(p1, p0, u); } },
+    { dur: 1.5, lbl: "TB3 출항 후진 -400mm", fn: u => { tb3.position.lerpVectors(p0, p1, u); tb3.rotation.z = y0; } },
+    { dur: 0.9, lbl: "TB3 우회전 -90°", fn: u => { tb3.rotation.z = lerp(y0, y1, u); } },
+    { dur: 1.5, lbl: "TB3 하역지 후진 -400mm", fn: u => { tb3.position.lerpVectors(p1, p2, u); } },
+    { dur: 0.8, lbl: "하역 대기 (MES 복귀 클릭)", fn: () => {} },
+    { dur: 1.4, lbl: "TB3 복귀 전진 +400mm", fn: u => { tb3.position.lerpVectors(p2, p1, u); } },
+    { dur: 0.9, lbl: "TB3 좌회전 +90°", fn: u => { tb3.rotation.z = lerp(y1, y0, u); } },
+    { dur: 1.5, lbl: "2-Stage imp1 정밀 도킹 (198.08mm)", fn: u => { tb3.position.lerpVectors(p1, p0, u); } },
   ];
   let idx = 0, t = 0;
   setStatus("이송 중", "TB3 L자 왕복", "badge-warn");
@@ -1165,9 +1725,12 @@ function runTb3Trip(onDone) {
     const s = segs[idx];
     if (!s) {
       setStatus("도킹 완료", "err 1.64mm / 0.97° (imp1)", "badge-ok");
-      activeAnim = null; if (onDone) onDone(); return;
+      appendLog("EVENT RETURN_DOCKED | TB3 imp1 PASS (dx=198.08 dy=-3.00 yaw=-0.83°)", "ok");
+      activeAnim = null;
+      if (onDone) onDone();
+      return;
     }
-    t += dt / s.dur;
+    t += (dt * simSpeed) / s.dur;
     s.fn(ease(Math.min(1, t)));
     syncTray();
     document.getElementById("st-action").textContent = s.lbl;
@@ -1175,42 +1738,89 @@ function runTb3Trip(onDone) {
   };
 }
 
-function runSo101Demo(onDone) {
+function runSo101Demo(onDone, maxPockets = 12) {
   trayA.bearings.forEach(b => b.visible = false);
   trayB.bearings.forEach(b => b.visible = false);
+  slotState.A = { fsm: "LOADING", count: 0 };
+  slotState.B = { fsm: "READY_EMPTY", count: 0 };
+  updateSlotHud();
+  setDobotJoints(...DOBOT_STANDBY_J);
+  setConvBearingMode("ok");
+  forcedMutexOwner = "SO101";
+
   const poseKeys = [
-    "SLOT_A_P0","SLOT_A_P1","SLOT_A_P2","SLOT_A_P3","SLOT_A_P4","SLOT_A_P5",
-    "SLOT_B_P0","SLOT_B_P1","SLOT_B_P2","SLOT_B_P3","SLOT_B_P4","SLOT_B_P5",
-  ];
+    "SLOT_A_P0", "SLOT_A_P1", "SLOT_A_P2", "SLOT_A_P3", "SLOT_A_P4", "SLOT_A_P5",
+    "SLOT_B_P0", "SLOT_B_P1", "SLOT_B_P2", "SLOT_B_P3", "SLOT_B_P4", "SLOT_B_P5",
+  ].slice(0, maxPockets);
   const poses = so101Ik.poses;
-  const pickTk = poses["CONV_PICK"] || SO101_STANDBY_TK;
-  const homeTk = SO101_STANDBY_TK;
+  const pickTk = poses["CONV_PICK"] || SO101_LEFT90_TK;
+  const convAppTk = poses["CONV_APPROACH"] || pickTk;
+  const transitTk = poses["TRANSIT_HIGH"] || SO101_LEFT90_TK;
+  const homeTk = SO101_LEFT90_TK;
   let pi = 0, phase = 0, t = 0;
-  const lerpTk = (a, b, u) => a.map((v, i) => lerp(v, b[i], u));
-  setStatus("적재 중", "SO-101 12포켓 순차 적재", "badge-warn");
+  setStatus("적재 중", `SO-101 ${maxPockets}포켓 정확 적재`, "badge-warn");
+  setVision("607ZZ / OK (fail=NONE)");
 
   activeAnim = (dt) => {
     if (pi >= poseKeys.length) {
       setSo101Ticks(homeTk);
-      setStatus("적재 완료", "12/12 포켓 완료 (좌90° 대기)", "badge-ok");
-      activeAnim = null; if (onDone) onDone(); return;
+      convBearing.visible = true;
+      convBearing.position.set(convCenterX, convPickY, 0.239);
+      forcedMutexOwner = null;
+      if (slotState.A.count >= 6) slotState.A.fsm = "FULL_WAIT";
+      if (slotState.B.count >= 6) slotState.B.fsm = "FULL_WAIT";
+      updateSlotHud();
+      appendLog("EVENT IDLE | SO101_PARKED_LEFT90_VERIFIED (pan=1024<=1120)", "ok");
+      setStatus("적재 완료", `${maxPockets}포켓 완료 (좌90° 대기)`, "badge-ok");
+      activeAnim = null;
+      if (onDone) onDone();
+      return;
     }
     const pk = poseKeys[pi];
     const pApp = poses[pk + "_APPROACH"] || pickTk;
     const pPlc = poses[pk + "_PLACE"] || pApp;
     const steps = [
-      { from: pi===0 ? homeTk : (poses[poseKeys[pi-1]+"_APPROACH"]||homeTk), to: pickTk, dur: 0.45, lbl: `CONV_PICK → ${pk}` },
-      { from: pickTk, to: pApp, dur: 0.45, lbl: `이동 상공 → ${pk}` },
-      { from: pApp, to: pPlc, dur: 0.28, lbl: `안착 → ${pk}` },
-      { from: pPlc, to: pApp, dur: 0.22, lbl: `퇴피 ← ${pk}`, show: true },
+      { from: pi === 0 ? homeTk : transitTk, to: convAppTk, dur: 0.30, lbl: `TRANSIT → CONV_APPROACH`, resetBelt: true },
+      { from: convAppTk, to: pickTk, dur: 0.25, lbl: `하강 → CONV_PICK (607ZZ)` },
+      { from: pickTk, to: convAppTk, dur: 0.24, lbl: `리프트 ← CONV_PICK`, carry: true },
+      { from: convAppTk, to: transitTk, dur: 0.28, lbl: `TRANSIT_HIGH (보유)`, carry: true },
+      { from: transitTk, to: pApp, dur: 0.34, lbl: `이동 상공 → ${pk}_APPROACH`, carry: true },
+      { from: pApp, to: pPlc, dur: 0.22, lbl: `정밀 안착 → ${pk}_PLACE`, carry: true },
+      { from: pPlc, to: pApp, dur: 0.20, lbl: `퇴피 ← ${pk}`, show: true },
+      { from: pApp, to: transitTk, dur: 0.26, lbl: `TRANSIT_HIGH 복귀` },
     ];
     const s = steps[phase];
-    t += dt / s.dur;
-    setSo101Ticks(lerpTk(s.from, s.to, ease(Math.min(1, t))));
+    t += (dt * simSpeed) / s.dur;
+    const u = ease(Math.min(1, t));
+    setSo101Ticks(lerpTk(s.from, s.to, u));
+    if (s.resetBelt) {
+      convBearing.visible = true;
+      convBearing.position.set(convCenterX, convPickY, 0.239);
+    }
+    if (s.carry) {
+      convBearing.visible = true;
+      convBearing.position.copy(getSo101TipInWorld());
+    }
     document.getElementById("st-action").textContent = s.lbl;
     if (s.show && t >= 0.4) {
-      if (pi < 6) trayA.bearings[pi].visible = true;
-      else trayB.bearings[pi - 6].visible = true;
+      convBearing.visible = false;
+      if (pi < 6) {
+        trayA.bearings[pi].visible = true;
+        slotState.A.count = pi + 1;
+        if (slotState.A.count === 6) {
+          slotState.A.fsm = "FULL_WAIT";
+          slotState.B.fsm = "LOADING";
+          appendLog("EVENT TRAY_FULL | SLOT_A 6/6 FULL_WAIT -> SLOT_B 교대 적재", "warn");
+        }
+      } else {
+        trayB.bearings[pi - 6].visible = true;
+        slotState.B.count = (pi - 6) + 1;
+      }
+      counters.ok++;
+      if (pi === 0 || pi === 5 || pi === 11) {
+        appendLog(`RUN CYCLE 607ZZ/OK | ${pk} place=1.20mm dock_pos=null dock_yaw=null`, "ok");
+      }
+      updateSlotHud();
     }
     if (t >= 1) {
       phase++; t = 0;
@@ -1224,9 +1834,9 @@ function runSo101Demo(onDone) {
 // -----------------------------------------------------------------------------
 const CAM_PRESETS = {
   iso:   { pos: [0.85, 0.72, 0.68], tgt: [0.02, 0.20, -0.14] },
-  // ROS (x, y, z) -> Three.js (x, z, -y)
   top:   { pos: [0.019, 0.634, -0.045], tgt: [0.045, 0.180, -0.165] },
-  d435:  { pos: [0.354, 0.433, 0.134],  tgt: [0.205, 0.229, 0.130] },
+  d435:  { pos: [0.354, 0.433, 0.134], tgt: [0.1914, 0.229, 0.110] },
+  ng:    { pos: [0.50, 0.44, -0.58], tgt: [0.21, 0.20, -0.30] },
   tb3:   { pos: [-0.62, 0.30, -0.45], tgt: [-0.08, 0.12, -0.40] },
   dobot: { pos: [-0.55, 0.40, -0.18], tgt: [-0.05, 0.22, -0.18] },
   so101: { pos: [0.68, 0.42, -0.16], tgt: [0.18, 0.24, -0.16] },
@@ -1243,10 +1853,16 @@ setCamera("iso");
 document.getElementById("mode-real").onclick = () => applyLayout("real");
 document.getElementById("mode-design").onclick = () => applyLayout("design");
 document.querySelectorAll("[data-cam]").forEach(btn => btn.onclick = () => setCamera(btn.dataset.cam));
+document.querySelectorAll("[data-spd]").forEach(btn => btn.onclick = () => {
+  simSpeed = Number(btn.dataset.spd);
+  document.querySelectorAll("[data-spd]").forEach(b => b.classList.toggle("active", b === btn));
+});
 
 const toggleBind = (id, grp) => {
   document.getElementById(id).onchange = (e) => { grp.visible = e.target.checked; };
 };
+toggleBind("chk-safety", safetyGroup);
+toggleBind("chk-gz-warn", gzWarnGroup);
 toggleBind("chk-bench", benchGroup);
 toggleBind("chk-ghost", ghostGroup);
 toggleBind("chk-fov", fovGroup);
@@ -1256,20 +1872,21 @@ toggleBind("chk-axes", gridGroup);
 toggleBind("chk-bearings", bearingGroup);
 toggleBind("chk-conv", convGroup);
 
-// Manual sliders
-["d-j1","d-j2","d-j3"].forEach(id => {
+["d-j1", "d-j2", "d-j3"].forEach(id => {
   document.getElementById(id).oninput = () => {
     stopAnim();
+    forcedMutexOwner = null;
     const j1 = THREE.MathUtils.degToRad(Number(document.getElementById("d-j1").value));
     const j2 = THREE.MathUtils.degToRad(Number(document.getElementById("d-j2").value));
     const j3 = THREE.MathUtils.degToRad(Number(document.getElementById("d-j3").value));
-    setDobotJoints(j1, j2, j3, Math.PI/2 - (j2 + j3));
+    setDobotJoints(j1, j2, j3, Math.PI / 2 - (j2 + j3));
     setStatus("수동 조작", "Dobot Manual", "badge-warn");
   };
 });
-["s-j1","s-j2","s-j3","s-j4"].forEach(id => {
+["s-j1", "s-j2", "s-j3", "s-j4"].forEach(id => {
   document.getElementById(id).oninput = () => {
     stopAnim();
+    forcedMutexOwner = null;
     setSo101Rad({
       shoulder_pan: THREE.MathUtils.degToRad(Number(document.getElementById("s-j1").value)),
       shoulder_lift: THREE.MathUtils.degToRad(Number(document.getElementById("s-j2").value)),
@@ -1280,18 +1897,41 @@ toggleBind("chk-conv", convGroup);
   };
 });
 
+document.getElementById("btn-clear-log").onclick = () => {
+  document.getElementById("log-box").innerHTML = "";
+  Object.assign(counters, { ok: 0, ng: 0, batch: 0, skip: 0 });
+  ngDropPool.forEach(m => m.visible = false);
+  ngDropCount = 0;
+  updateSlotHud();
+};
 document.getElementById("btn-standby").onclick = goStandby;
 document.getElementById("btn-so101-demo").onclick = () => { goStandby(); runSo101Demo(); };
+document.getElementById("btn-ng-demo").onclick = () => { runNgZoneDemo(); };
+document.getElementById("btn-nopart").onclick = () => { runNoPartDemo(); };
+document.getElementById("btn-collision").onclick = () => { runCollisionReplay(); };
 document.getElementById("btn-dobot-load").onclick = () => { goStandby(); runDobotTransfer("LOAD"); };
 document.getElementById("btn-tb3-trip").onclick = () => { stopAnim(); runTb3Trip(); };
 document.getElementById("btn-dobot-ret").onclick = () => { stopAnim(); runDobotTransfer("RETURN"); };
 document.getElementById("btn-full").onclick = () => {
   goStandby();
-  runSo101Demo(() => runDobotTransfer("LOAD", () => runTb3Trip(() => runDobotTransfer("RETURN", () => {
-    setStatus("풀 공정 완료", "READY_EMPTY (ALL PASS)", "badge-ok");
-  }))));
+  appendLog("EVENT RUNNING | FULL_CYCLE_DEMO_START (NO_PART -> NG -> OK -> AMR)", "info");
+  runNoPartDemo(() =>
+    runNgZoneDemo(() =>
+      runSo101Demo(() =>
+        runDobotTransfer("LOAD", () =>
+          runTb3Trip(() =>
+            runDobotTransfer("RETURN", () => {
+              showBanner("✓ 풀 공정 완료: NO_PART 스킵 + NG_ZONE 분기 + 607ZZ 적재 + TB3 도킹 + 양팔 안전 대기!", "ok");
+              setStatus("풀 공정 완료", "READY_EMPTY (ALL PASS)", "badge-ok");
+            })
+          )
+        ),
+        6
+      )
+    )
+  );
 };
-document.getElementById("btn-stop").onclick = () => { stopAnim(); setStatus("정지됨", "STOPPED", "badge-warn"); };
+document.getElementById("btn-stop").onclick = () => { stopAnim(); forcedMutexOwner = null; refreshInterlockHud(); setStatus("정지됨", "STOPPED", "badge-warn"); };
 
 window.addEventListener("resize", () => {
   camera.aspect = window.innerWidth / window.innerHeight;
@@ -1300,6 +1940,7 @@ window.addEventListener("resize", () => {
 });
 
 applyLayout("real");
+appendLog("EVENT READY | Digital Twin v2 초기화 완료 (DEC-068/069 + NG_ZONE)", "ok");
 document.getElementById("loading").style.display = "none";
 
 let last = performance.now();

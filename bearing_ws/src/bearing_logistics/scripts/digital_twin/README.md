@@ -19,3 +19,9 @@
 - **TurtleBot3 Waffle Pi**: 공식 ROBOTIS STL 4종 + 2단 스태킹(LiDAR 위 추가 플레이트 + M3 황동 육각기둥) + `waffle_pi_tray_deck_m3_v3`(캐비티 바닥 `183.0 mm` = Dobot 실측 `+3.0 mm`, 바디 정중앙 `+4.2 mm`) + `ArUco ID=10` 마커(전방 카메라 `198.08 mm`, `Z=103 mm`)
 - **도킹 가이드 (`03a`/`03b`)**: `package_bambu_print_pack.py` 기준 좌우 배치(`03a` `-Y`/`-184 mm`, `03b` `+Y`/`+184 mm`, 내벽 `±165 mm`)
 - **카메라 역산**: `Innomaker 720p` (`H_cad_to_img` 분해, `22.2°`, `Z=634 mm`) · `D435i` (`smoke01.jpg` 투영 피팅, `36.2°`, `[354, -134, 433] mm`)
+- **v2 고도화 (안전 인터록 · `NG_ZONE` · 계약 로그)**:
+  - `Corridor Mutex` 공용 구역 박스 + 실시간 양방향 엔코더 인터록 판정(`SO-101 pan <= 1120`, `Dobot Y <= -140 mm`) + `Gazebo 구 HOME(+90°)` 주의 화살표
+  - **`NG/606ZZ → NG_ZONE` 시연**: URDF 기반 추정 미리보기(미티칭 경고 명시) + 슬롯 카운트 미증가 + `CYCLE / NG / fail_code=NONE` 로그
+  - **`NO_PART 스킵` 시연**: `UNKNOWN / NONE / NONE` 감지 시 로봇 미구동 및 `runs.csv` 미기록
+  - **`충돌 재현 (인터록 비교)`**: `12/22 task-5659` 동시 진입 경고 재현 후 안전 복귀
+  - 6상태 슬롯 소유권 FSM 카드 · 카운터 · 계약 로그 티커(`CYCLE`/`BATCH` `null` 규약) · 배속 조절(`0.5×/1×/2×`)

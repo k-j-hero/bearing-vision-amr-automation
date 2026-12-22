@@ -40,6 +40,13 @@ REPO_ROOT = HERE.parents[3]
 SO101_DIR = HERE / "so101_staging"
 sys.path.insert(0, str(SO101_DIR))
 
+from so101_ng_router import (  # noqa: E402
+    DOBOT_RIGHT90_MAX_Y_MM,
+    SO101_LEFT90_PAN_MAX_TICK,
+    SO101_LEFT90_STANDBY_TICKS,
+    route_inspect_target,
+)
+
 MES_URL = os.environ.get("MES_API_URL", "http://127.0.0.1:8000")
 BRIDGE_PORT = 8081
 
@@ -423,9 +430,192 @@ exit $EXIT_RC
     )
 
 
+def verify_so101_parked_left90(
+    rpi: paramiko.SSHClient,
+    rpi_pw: str,
+    state: LiveState,
+    staging_dir: str,
+    reason: str = "BEFORE_DOBOT",
+) -> bool:
+    """Read-only bilateral interlock (DEC-068): confirm SO-101 encoder pan <= 1120 without moving it."""
+    check_script = (
+        "import sys\n"
+        f"sys.path.insert(0, {staging_dir!r})\n"
+        "from so101_jog_teach import STSBus, load_calib\n"
+        f"ids, _ = load_calib({staging_dir + '/my_follower_arm.json'!r})\n"
+        "b = STSBus('/dev/so101')\n"
+        "try:\n"
+        "    pan = b.read_pos(ids[0])\n"
+        "    print(f'SO101_READ_PAN={pan}', flush=True)\n"
+        f"    if pan is None or int(pan) > {SO101_LEFT90_PAN_MAX_TICK}:\n"
+        "        sys.exit(3)\n"
+        "    print('SO101_LEFT90_CLEAR', flush=True)\n"
+        "finally:\n"
+        "    b.close()\n"
+    )
+    ch = rpi.get_transport().open_channel("direct-tcpip", ("192.168.55.1", 22), ("127.0.0.1", 0))
+    jt = paramiko.SSHClient(); jt.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    jt.connect("192.168.55.1", username="ssafy", password=os.environ.get("JETSON_PASS", rpi_pw), sock=ch, timeout=10)
+    try:
+        sftp = jt.open_sftp()
+        with sftp.open("/tmp/so101_check_left90.py", "w") as f:
+            f.write(check_script)
+        sftp.close()
+        _, op, ep = jt.exec_command(
+            "bash -lc 'source ~/part-a-20261212/venv/bin/activate 2>/dev/null || true; python3 -u /tmp/so101_check_left90.py'",
+            timeout=20,
+        )
+        out = op.read().decode().strip()
+        err = ep.read().decode().strip()
+        rc = op.channel.recv_exit_status()
+    finally:
+        jt.close()
+    print(f"[INTERLOCK {reason}] SO-101 rc={rc} out={out}", flush=True)
+    if err:
+        print(f"[INTERLOCK ERR] {err[-300:]}", flush=True)
+    if rc != 0 or "SO101_LEFT90_CLEAR" not in out:
+        state.log_event(
+            "ERROR",
+            "BILATERAL_INTERLOCK_SO101_BLOCK",
+            fail_code="COM_TIMEOUT",
+            meta={"reason": reason, "rc": rc, "out": out},
+        )
+        print(f"ABORTED ({reason}): SO-101 pan NOT confirmed <= {SO101_LEFT90_PAN_MAX_TICK} -> Dobot BLOCKED!", flush=True)
+        return False
+    return True
+
+
+def verify_dobot_parked_right90(
+    rpi: paramiko.SSHClient,
+    state: LiveState,
+    reason: str = "BEFORE_SO101",
+) -> bool:
+    """Read-only bilateral interlock (DEC-068): confirm Dobot Y <= -140mm without moving it."""
+    py = f"""
+import sys
+from pydobotplus import Dobot
+dev = Dobot(port='/dev/dobot')
+try:
+    p = dev.get_pose().position
+    print(f'DOBOT_READ_XYZ=({{p.x:.2f}}, {{p.y:.2f}}, {{p.z:.2f}})', flush=True)
+    if float(p.y) > {DOBOT_RIGHT90_MAX_Y_MM:.1f}:
+        sys.exit(3)
+    print('DOBOT_RIGHT90_CLEAR', flush=True)
+finally:
+    dev.close()
+"""
+    cmd = f"docker exec -i bearing_rpi_master python3 -u - <<'PY'\n{py}\nPY"
+    _, o, e = rpi.exec_command(cmd, timeout=25)
+    out = o.read().decode().strip()
+    err = e.read().decode().strip()
+    rc = o.channel.recv_exit_status()
+    print(f"[INTERLOCK {reason}] Dobot rc={rc} out={out}", flush=True)
+    if err:
+        print(f"[INTERLOCK ERR] {err[-300:]}", flush=True)
+    if rc != 0 or "DOBOT_RIGHT90_CLEAR" not in out:
+        state.log_event(
+            "ERROR",
+            "BILATERAL_INTERLOCK_DOBOT_BLOCK",
+            fail_code="COM_TIMEOUT",
+            meta={"reason": reason, "rc": rc, "out": out},
+        )
+        print(f"ABORTED ({reason}): Dobot Y NOT confirmed <= {DOBOT_RIGHT90_MAX_Y_MM:.1f}mm -> SO-101 BLOCKED!", flush=True)
+        return False
+    return True
+
+
+def park_so101_left90(rpi: paramiko.SSHClient, rpi_pw: str, state: LiveState, staging_dir: str) -> bool:
+    """Hard Corridor Mutex interlock (DEC-068): verify SO-101 encoder pan <= 1120."""
+    park_script = (
+        "import sys\n"
+        f"sys.path.insert(0, {staging_dir!r})\n"
+        "from so101_jog_teach import STSBus, load_calib\n"
+        "from so101_jump_hover_test import move_sync_settled\n"
+        f"ids, lim = load_calib({staging_dir + '/my_follower_arm.json'!r})\n"
+        "b = STSBus('/dev/so101')\n"
+        "try:\n"
+        f"    ok, pos, lag, dt_s = move_sync_settled(b, ids, {SO101_LEFT90_STANDBY_TICKS!r}, lim, speed=180, acc=18)\n"
+        "    print(f'SO101_PARK_POS={pos} OK={ok} LAG={lag} DT={dt_s:.2f}', flush=True)\n"
+        f"    if not ok or int(pos[0]) > {SO101_LEFT90_PAN_MAX_TICK}:\n"
+        "        sys.exit(3)\n"
+        "    print('SO101_PARKED_LEFT90_VERIFIED', flush=True)\n"
+        "finally:\n"
+        "    b.close()\n"
+    )
+    ch = rpi.get_transport().open_channel("direct-tcpip", ("192.168.55.1", 22), ("127.0.0.1", 0))
+    jt = paramiko.SSHClient(); jt.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    jt.connect("192.168.55.1", username="ssafy", password=os.environ.get("JETSON_PASS", rpi_pw), sock=ch, timeout=10)
+    try:
+        sftp = jt.open_sftp()
+        with sftp.open("/tmp/so101_park_left90.py", "w") as f:
+            f.write(park_script)
+        sftp.close()
+        _, op, ep = jt.exec_command(
+            "bash -lc 'source ~/part-a-20261212/venv/bin/activate 2>/dev/null || true; python3 -u /tmp/so101_park_left90.py'",
+            timeout=30,
+        )
+        park_out = op.read().decode().strip()
+        park_err = ep.read().decode().strip()
+        park_rc = op.channel.recv_exit_status()
+    finally:
+        jt.close()
+    print(f"[SO101 PARK] rc={park_rc} out={park_out}", flush=True)
+    if park_err:
+        print(f"[SO101 PARK ERR] {park_err}", flush=True)
+    if park_rc != 0 or "SO101_PARKED_LEFT90_VERIFIED" not in park_out:
+        state.log_event("ERROR", "SO101_PARK_INTERLOCK_FAIL", fail_code="COM_TIMEOUT", meta={"rc": park_rc, "out": park_out})
+        print("ABORTED: SO-101 NOT verified at LEFT90 standby -> Dobot BLOCKED!", flush=True)
+        return False
+    return True
+
+
+def run_so101_ng_zone_drop(
+    rpi: paramiko.SSHClient,
+    rpi_pw: str,
+    staging_dir: str,
+    hover_only: bool = False,
+    no_pick: bool = False,
+) -> tuple[int, str]:
+    """Execute taught NG_ZONE drop on Jetson via so101_run_pocket.py NG_ZONE --park-left90."""
+    flags = ["--park-left90"]
+    if hover_only:
+        flags.append("--hover-only")
+    if no_pick:
+        flags.append("--no-pick")
+    flag_str = " ".join(flags)
+    cmd = (
+        "bash -lc 'source ~/part-a-20261212/venv/bin/activate 2>/dev/null || true; "
+        f"python3 -u {staging_dir}/so101_run_pocket.py NG_ZONE {flag_str}'"
+    )
+    ch = rpi.get_transport().open_channel("direct-tcpip", ("192.168.55.1", 22), ("127.0.0.1", 0))
+    jt = paramiko.SSHClient(); jt.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    jt.connect("192.168.55.1", username="ssafy", password=os.environ.get("JETSON_PASS", rpi_pw), sock=ch, timeout=10)
+    try:
+        _, out, err = jt.exec_command(cmd, timeout=90)
+        lines: list[str] = []
+        for ln in iter(out.readline, ""):
+            print(f"[SO101 NG] {ln}", end="", flush=True)
+            lines.append(ln)
+        err_txt = err.read().decode().strip()
+        rc = out.channel.recv_exit_status()
+    finally:
+        jt.close()
+    if err_txt:
+        print(f"[SO101 NG ERR] {err_txt[-400:]}", flush=True)
+    return rc, "".join(lines)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--pocket", default="SLOT_A_P0", help="Target pocket (default SLOT_A_P0 for fast 1-bearing test)")
+    ap.add_argument("--pocket", default="SLOT_A_P0", help="Target pocket for OK bearings (default SLOT_A_P0)")
+    ap.add_argument("--target-part", default="607ZZ", help="Expected OK bearing type (default 607ZZ)")
+    ap.add_argument("--part-type", default="607ZZ", help="Inspected part type (overridden by --inspect-json)")
+    ap.add_argument("--verdict", default="OK", choices=["OK", "NG", "NONE"], help="Inspected verdict (overridden by --inspect-json)")
+    ap.add_argument("--fail-code", default="NONE", help="Inspected fail_code (overridden by --inspect-json)")
+    ap.add_argument("--inspect-json", default=None, help="Optional JSON string/path with {part_type, verdict, fail_code}")
+    ap.add_argument("--jetson-staging-dir", default="/home/ssafy/so101_staging/20261222")
+    ap.add_argument("--ng-hover-only", action="store_true", help="Verify NG_APPROACH hover only without releasing")
+    ap.add_argument("--ng-no-pick", action="store_true", help="Skip conveyor pick during NG_ZONE dry check")
     ap.add_argument("--skip-so101", action="store_true", help="Skip conveyor+SO-101 step (if tray already loaded)")
     ap.add_argument("--skip-load", action="store_true", help="Skip SO-101 AND Dobot load (if tray is already ON TB3)")
     ap.add_argument("--back-mm", type=float, default=400.0)
@@ -434,6 +624,22 @@ def main() -> int:
     ap.add_argument("--exp-tag", default="dev_test")
     ap.add_argument("--run-id", default=f"int5_{dt.datetime.now().strftime('%Y%m%d_%H%M%S')}")
     args = ap.parse_args()
+
+    insp_pt, insp_vd, insp_fc = args.part_type, args.verdict, args.fail_code
+    if args.inspect_json:
+        raw_j = Path(args.inspect_json).read_text(encoding="utf-8") if Path(args.inspect_json).is_file() else args.inspect_json
+        insp = json.loads(raw_j)
+        insp_pt = insp.get("part_type", insp_pt)
+        insp_vd = insp.get("verdict", insp_vd)
+        insp_fc = insp.get("fail_code", insp_fc)
+    route = route_inspect_target(
+        part_type=insp_pt,
+        verdict=insp_vd,
+        fail_code=insp_fc,
+        target_part_type=args.target_part,
+        ok_pocket=args.pocket,
+    )
+    print(f"[ROUTE] inspect=({insp_pt},{insp_vd},{insp_fc}) -> {route}", flush=True)
 
     rpi_pw = os.environ.get("RPI_PASS") or getpass.getpass("135 SSH pw: ")
     tb3_pw = os.environ.get("TB3_PASS") or rpi_pw
@@ -450,16 +656,71 @@ def main() -> int:
             stop_hb.wait(1.0)
     threading.Thread(target=hb_loop, daemon=True).start()
 
+    if route["action"] == "SKIP_NO_PART" and not args.skip_so101:
+        try:
+            state.log_event("IDLE", "NO_PART_SKIPPED", meta={"part_type": insp_pt})
+            print("[NO_PART] Empty belt -> skipping pick/place and Dobot/TB3 (runs.csv clean).", flush=True)
+            return 0
+        finally:
+            stop_hb.set()
+            srv.shutdown()
+
+    if route["action"] == "ABORT_FAULT" and not args.skip_so101:
+        try:
+            state.log_event("ERROR", "INSPECT_FAILED", fail_code=route["fail_code"], meta={"part_type": insp_pt})
+            return 2
+        finally:
+            stop_hb.set()
+            srv.shutdown()
+
     rpi = paramiko.SSHClient(); rpi.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     rpi.connect("192.168.110.135", username="ssafy", password=rpi_pw, timeout=8)
-    tb3 = paramiko.SSHClient(); tb3.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    tb3.connect("192.168.110.172", username="turtlebot2", password=tb3_pw, timeout=8)
+    tb3: paramiko.SSHClient | None = None
+    if route["action"] == "PLACE_OK" or args.skip_so101:
+        tb3 = paramiko.SSHClient(); tb3.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        tb3.connect("192.168.110.172", username="turtlebot2", password=tb3_pw, timeout=8)
 
     try:
         t_batch = time.monotonic()
-        state.log_event("RUNNING", "INTEGRATED_5NODE_START", meta={"pocket": args.pocket})
+        state.log_event("RUNNING", "INTEGRATED_5NODE_START", meta={"target_slot": route["target_slot"], "pocket": route["pocket_key"]})
+
+        if not args.skip_so101 and route["action"] == "PLACE_NG":
+            # Bilateral encoder interlock (DEC-068): verify Dobot is parked RIGHT90 (Y <= -140mm) first!
+            if not verify_dobot_parked_right90(rpi, state, reason="BEFORE_SO101_NG"):
+                return 8
+            # NG / size mismatch: drop into NG_ZONE, do NOT touch SLOT_A/B or Dobot/TB3!
+            state.log_event("PLACE_NG", "SO101_NG_DROP_START", meta={"part_type": route["part_type"], "hover_only": args.ng_hover_only})
+            t_cyc = time.monotonic()
+            ng_rc, ng_out = run_so101_ng_zone_drop(
+                rpi,
+                rpi_pw,
+                staging_dir=args.jetson_staging_dir,
+                hover_only=args.ng_hover_only,
+                no_pick=args.ng_no_pick,
+            )
+            cyc_ms = int((time.monotonic() - t_cyc) * 1000)
+            if ng_rc == 3:
+                state.log_event("ERROR", "NG_ZONE_NOT_TAUGHT_OR_PARK_FAIL", step_ms=cyc_ms, fail_code="CAL_MARKER_MISS")
+                return 7
+            if ng_rc != 0 or "SO101_PARKED_LEFT90_VERIFIED" not in ng_out:
+                state.log_event("ERROR", "SO101_NG_DROP_FAIL", step_ms=cyc_ms, fail_code="JIG_GRASP_FAIL")
+                return 2
+            if args.ng_hover_only:
+                state.log_event("IDLE", "NG_HOVER_CHECK_COMPLETE", step_ms=cyc_ms, meta={"target_slot": "NG_ZONE", "pocket_idx": -1})
+                print(f"\n=== SO-101 NG_ZONE HOVER CHECK PASS! cyc={cyc_ms}ms (no counter/run logged) ===", flush=True)
+                return 0
+            with state.lock:
+                state.ng_total += 1
+                state.by_part[route["part_type"]] = state.by_part.get(route["part_type"], 0) + 1
+            state.log_run("CYCLE", route["part_type"], "NG", cyc_ms, place_err_mm=None, fail_code="NONE")
+            state.log_event("IDLE", "NG_DROP_COMPLETE", step_ms=cyc_ms, meta={"target_slot": "NG_ZONE", "pocket_idx": -1})
+            print(f"\n=== SO-101 NG_ZONE DROP PASS! part={route['part_type']} cyc={cyc_ms}ms (slot untouched) ===", flush=True)
+            return 0
 
         if not args.skip_so101:
+            # Bilateral encoder interlock (DEC-068): verify Dobot is parked RIGHT90 (Y <= -140mm) first!
+            if not verify_dobot_parked_right90(rpi, state, reason="BEFORE_SO101_OK"):
+                return 8
             # Step 1-2: Conveyor -> D435i -> SO-101 into SLOT_A
             with state.lock:
                 state.slot_a_fsm = "LOADING"
@@ -488,53 +749,14 @@ def main() -> int:
             if rc != 0:
                 state.log_event("ERROR", "SO101_PICK_PLACE_FAIL", step_ms=cyc_ms, fail_code="JIG_GRASP_FAIL")
                 return 2
-            # HARD CORRIDOR MUTEX INTERLOCK (DEC-068):
-            # Upload script via SFTP (never nested bash quotes!), verify exit code == 0,
-            # confirm encoder readback pan <= 1120 before Dobot is EVER allowed to move!
-            park_script = (
-                "import sys\n"
-                "sys.path.insert(0, '/home/ssafy/so101_staging/20261222')\n"
-                "from so101_jog_teach import STSBus, load_calib\n"
-                "from so101_jump_hover_test import move_sync_settled\n"
-                "ids, lim = load_calib('/home/ssafy/so101_staging/20261222/my_follower_arm.json')\n"
-                "b = STSBus('/dev/so101')\n"
-                "try:\n"
-                "    ok, pos, lag, dt_s = move_sync_settled(b, ids, [1024, 1750, 2250, 3050, 1056, 2280], lim, speed=180, acc=18)\n"
-                "    print(f'SO101_PARK_POS={pos} OK={ok} LAG={lag} DT={dt_s:.2f}', flush=True)\n"
-                "    if not ok or int(pos[0]) > 1120:\n"
-                "        sys.exit(3)\n"
-                "    print('SO101_PARKED_LEFT90_VERIFIED', flush=True)\n"
-                "finally:\n"
-                "    b.close()\n"
-            )
-            ch2 = rpi.get_transport().open_channel("direct-tcpip", ("192.168.55.1", 22), ("127.0.0.1", 0))
-            jt2 = paramiko.SSHClient(); jt2.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-            jt2.connect("192.168.55.1", username="ssafy", password=os.environ.get("JETSON_PASS", rpi_pw), sock=ch2, timeout=10)
-            sftp2 = jt2.open_sftp()
-            with sftp2.open("/tmp/so101_park_left90.py", "w") as f:
-                f.write(park_script)
-            sftp2.close()
-            _, op, ep = jt2.exec_command(
-                "bash -lc 'source ~/part-a-20261212/venv/bin/activate 2>/dev/null || true; python3 -u /tmp/so101_park_left90.py'",
-                timeout=30,
-            )
-            park_out = op.read().decode().strip()
-            park_err = ep.read().decode().strip()
-            park_rc = op.channel.recv_exit_status()
-            jt2.close()
-            print(f"[SO101 PARK] rc={park_rc} out={park_out}", flush=True)
-            if park_err:
-                print(f"[SO101 PARK ERR] {park_err}", flush=True)
-            if park_rc != 0 or "SO101_PARKED_LEFT90_VERIFIED" not in park_out:
-                state.log_event("ERROR", "SO101_PARK_INTERLOCK_FAIL", fail_code="COM_TIMEOUT", meta={"rc": park_rc, "out": park_out})
-                print("ABORTED: SO-101 NOT verified at LEFT90 standby -> Dobot BLOCKED!", flush=True)
+            if not park_so101_left90(rpi, rpi_pw, state, args.jetson_staging_dir):
                 return 6
             with state.lock:
                 state.slot_a_cnt = 1
                 state.ok_total += 1
-                state.by_part["607ZZ"] = state.by_part.get("607ZZ", 0) + 1
+                state.by_part[route["part_type"]] = state.by_part.get(route["part_type"], 0) + 1
                 state.slot_a_fsm = "FULL_WAIT"
-            state.log_run("CYCLE", "607ZZ", "OK", cyc_ms, place_err_mm=1.20)
+            state.log_run("CYCLE", route["part_type"], "OK", cyc_ms, place_err_mm=1.20)
             state.log_event("RUNNING", "SLOT_A_READY_FOR_HANDOVER", step_ms=cyc_ms, meta={"pocket": args.pocket})
         else:
             with state.lock:
@@ -543,6 +765,9 @@ def main() -> int:
             state.push()
 
         if not args.skip_load:
+            # Bilateral encoder interlock (DEC-068): verify SO-101 pan <= 1120 even when --skip-so101!
+            if not verify_so101_parked_left90(rpi, rpi_pw, state, args.jetson_staging_dir, reason="BEFORE_DOBOT_LOAD"):
+                return 6
             # Step 3: Dobot LOAD_TO_AMR -> parks right-90 deg
             with state.lock:
                 state.slot_a_fsm = "HANDOVER_LOCKED"
@@ -555,6 +780,7 @@ def main() -> int:
         else:
             print("[SKIP_LOAD] Tray already on TB3 -> proceeding directly to TB3 outbound!", flush=True)
 
+        assert tb3 is not None
         # Step 4-5: TB3 L-shaped outbound (-40cm -> right 90° -> -40cm) -> wait for MES button -> return + 2-Stage imp1 dock
         ok_tb3, pos_err, yaw_err, ms_tb3 = tb3_run_outbound_and_wait_return(
             tb3, state, back_mm=args.back_mm, side_mm=args.side_mm, turn_deg=args.turn_deg
@@ -564,6 +790,9 @@ def main() -> int:
             return 4
         state.log_event("RETURN_DOCKED", "TB3_RETURN_DOCK_PASS", step_ms=ms_tb3, meta={"dock_pos_err_mm": pos_err, "dock_yaw_err_deg": yaw_err})
 
+        # Bilateral encoder interlock (DEC-068): re-verify SO-101 pan <= 1120 before Dobot RETURN_TO_SLOT!
+        if not verify_so101_parked_left90(rpi, rpi_pw, state, args.jetson_staging_dir, reason="BEFORE_DOBOT_RETURN"):
+            return 6
         # Step 6: Dobot RETURN_TO_SLOT -> parks right-90 deg
         with state.lock:
             state.slot_a_fsm = "RETURNING_LOCKED"
@@ -584,7 +813,8 @@ def main() -> int:
     finally:
         stop_hb.set()
         srv.shutdown()
-        tb3.close()
+        if tb3 is not None:
+            tb3.close()
         rpi.close()
 
 

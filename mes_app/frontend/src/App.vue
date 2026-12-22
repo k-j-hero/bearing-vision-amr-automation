@@ -442,6 +442,15 @@ const canResetSlot = (slotName, fsm) => {
   }
   return false;
 };
+const confirmResetSlotGuard = (slotName, fsm) => {
+  if (fsm === "ON_AMR") {
+    const typed = window.prompt(
+      `⚠ 오클릭 방지 가드 (12/22 task-5711 교훈)\n현재 ${slotName} 트레이가 TB3에 탑재(ON_AMR)되어 있습니다.\n정말 수동 초기화하려면 "${slotName}"을(를) 정확히 입력하세요.`
+    );
+    return typed !== null && typed.trim().toUpperCase() === slotName.toUpperCase();
+  }
+  return true;
+};
 
 const cycleStageClass = (stageIdx) => {
   const st = snapshot.value?.cell_state || "";
@@ -714,7 +723,7 @@ onUnmounted(() => {
             <button
               class="warn"
               :disabled="busyAction || !canResetSlot(item.slot, item.fsm)"
-              @click="() => { const p = buildResolutionPayload(`MES UI manual clear ${item.slot}`); sendOpCmd('RESET_SLOT', item.slot, p.operator_note, `현장에서 ${item.slot} 트레이를 직접 치우고 빈 트레이를 작업대 제자리에 두셨나요? (${item.fsm} → READY_EMPTY)`, p); }"
+              @click="() => { if (!confirmResetSlotGuard(item.slot, item.fsm)) return; const p = buildResolutionPayload(`MES UI manual clear ${item.slot}`); sendOpCmd('RESET_SLOT', item.slot, p.operator_note, `현장에서 ${item.slot} 트레이를 직접 치우고 빈 트레이를 작업대 제자리에 두셨나요? (${item.fsm} → READY_EMPTY)`, p); }"
             >
               수동 정리 완료 → 슬롯 비우기 ({{ item.slot }})
             </button>
@@ -1001,7 +1010,7 @@ onUnmounted(() => {
                     v-if="canResetSlot(name, info.fsm)"
                     class="warn mini-btn"
                     :disabled="busyAction"
-                    @click="sendOpCmd('RESET_SLOT', name, `slot card reset ${name}`, `현장에서 ${name} 트레이를 정리하고 빈 상태로 초기화할까요? (${info.fsm} → READY_EMPTY)`)"
+                    @click="() => { if (!confirmResetSlotGuard(name, info.fsm)) return; sendOpCmd('RESET_SLOT', name, `slot card reset ${name}`, `현장에서 ${name} 트레이를 정리하고 빈 상태로 초기화할까요? (${info.fsm} → READY_EMPTY)`); }"
                   >
                     수동 정리 → 비우기
                   </button>
