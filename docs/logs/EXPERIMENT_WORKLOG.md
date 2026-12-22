@@ -735,17 +735,6 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
 - **장애 주입→복구 (`CycleOrchestrator` mock)**: `VIS_GLARE_FAIL`(`recovery_ms=72`), `CAL_MARKER_MISS`(`71`), `JIG_GRASP_FAIL`(`71`), `COM_TIMEOUT`(`65`) 전건 `ERROR → CONFIRM_RECOVERY → IDLE` 통과 (`DOCK_TOL_EXCEED`는 `test_batch_fsm.py` 포함 `bearing_logistics pytest 46/46` 검증 완료).
 - **현장 준비물**: 300 DPI 실측 `50×50mm` ArUco 인쇄용 PNG 2종(`ID=0`, `ID=10`) 및 `docs/bringup/REAL_BRINGUP_CHECKLIST.md` 추가, `docs/05_Gate별_통합체크리스트.md` 완료 항목 현행화, 테스트 클론·T7 SSD 양쪽 모두 `origin/main` 동기화.
 
-## 2026-12-20 · 파트 B · 무결성 보완 실험 (라이브 5종 장애 · `kill -9` · `ESTOP` 경합 · 도킹 데드존 발견)
-
-- **라이브 Gazebo 5종 장애 + Gemini AI 실진단 (`gz_fault_demo_1220`)**: `VIS_GLARE_FAIL`(`recovery_ms=3265`), `CAL_MARKER_MISS`(`3122`), `JIG_GRASP_FAIL`(`63332`), `COM_TIMEOUT`(`3345`), `DOCK_TOL_EXCEED`(Waffle Pi 오프축 이탈 `-0.58, 0.72, +31.5°` → `LOAD_ERROR` → 복귀) 전건 `gemini-2.5-flash-lite`(`fallback=False`) 실진단 + `CONFIRM_RECOVERY` + PostgreSQL 16 `runs`/`events` 적재 확인.
-- **최소 수정 (`fix/b-dock-timeout-and-sim-cleanup`)**:
-  - `precision_dock_node.py`: `align_timeout_s` `7.0 → 14.0` 상향(저속 접근·정착 중 오판 중단 완화).
-  - `sim_full_cell_node.py`: `/sim/inject_fault` 시연 훅 반영 및 새 베어링 공급 전 장애 잔류 베어링(`FEED`/`PICK_ZONE`) 숨김 처리로 픽존 겹침 제거.
-  - 검증: `bearing_logistics pytest 46/46 (7.26s)`, `colcon build` 통과 (`0.55s`).
-- **FastAPI(`uvicorn`) `kill -9` 강제 종료 복구**: 단절 전 `8건` 전송 → 정지 중 `6 runs + 6 events` 로컬 보존(`failed=1, dlq=0`) → 재기동 후 `12건` 자동 전송 → 전체 재전송(`20건`) 후 최종 DB **`runs=10, events=10` (유실 0 · 중복 0)**.
-- **라이브 Gazebo `ESTOP` 경합 검증 (`g3_estop_live_01`)**: `RECOVERING_LOAD` 직후 `ESTOP` → **`/cmd_vel` `150ms` 이후 비영(0) 샘플 `0/10`**, `interrupted_slots=[SLOT_A: HANDOVER_LOCKED]` 유지, `ESTOP` 래치 중 `START` 거부(`accepted=False`), `CLEAR_ESTOP → CONFIRM_RECOVERY` → `IDLE (recovery_ms=488)` 및 이중 적재 차단 확인.
-- **추가 발견 (내일 실물 도킹 튜닝 참고)**: `precision_dock_core.py` 최종 미세 보정(`lin_x = 0.4 * dx_m`)이 `dx=+10.05mm`에서 `0.004 m/s`를 출력해 정지 마찰 데드존 아래에 멈추는 케이스(`hypot=11.50mm > 10.0mm`) 확인 — 실물 Waffle Pi(OpenCR/Dynamixel)에서도 최소 구동 속도 하한(`min_lin_x ≈ 0.015~0.02 m/s`) 검토 필요.
-
 ## 2026-12-20 · 파트 A · PR #9 흡착 트레이와 SO-101 적재 호환성
 
 - **형상** · `22b0351`과 `db6e597`의 트레이 v2·데크 v3 모델용 STL은 각각 같은 파일 내용에 권한만 달랐다. 병합본 `fd77bf2`에서 두 파일 모두 `100644`로 정리됐다. 트레이 125 × 90 × 24 mm, 데크 개구부 128 × 93 mm로 중앙 정렬 시 한쪽 여유는 1.5 mm다.
@@ -1535,3 +1524,20 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
 - **결정(사용자)** · 흠집 판정은 팀원 YOLO만 쓴다. surface_check.py와 시험을 삭제했다. 이전 버전은 커밋 eb4b137에 있다.
 - **남긴 것** · 중앙이 NG로 지시한 부품을 소암이 불량 칸으로 옮기는 동작.
 - **삭제 전 상태** · 링별 채점으로 고치던 버전은 정상으로 넣은 사진도 NG로 판정해 쓸 수 없었다. 실제 흠집 검출 성능은 측정하지 못했다.
+
+## 2026-12-22 오후 KST · 파트 A · 브랜치 정리
+
+- **충돌** · 파트 B 브랜치(5a671f0)와 겹친 파일은 이 기록 하나였다. 두 브랜치가 파일 끝에 각각 덧붙여 생긴 충돌이다. 파트 A 묶음을 공통 마지막 항목 앞으로 옮겼고 기존 문장은 바꾸지 않았다.
+- **자동 검사** · so101_field/centered의 CSV 5개에서 UTF-8 BOM을 지웠다. main으로 합칠 때 PR Guard가 막는 항목이다. 값은 같다.
+- **확인** · 파트 B 브랜치와 합친 임시 사본에서 파트 B 시험 47건, 파트 A 관련 시험 216건 통과.
+
+## 2026-12-20 · 파트 B · 무결성 보완 실험 (라이브 5종 장애 · `kill -9` · `ESTOP` 경합 · 도킹 데드존 발견)
+
+- **라이브 Gazebo 5종 장애 + Gemini AI 실진단 (`gz_fault_demo_1220`)**: `VIS_GLARE_FAIL`(`recovery_ms=3265`), `CAL_MARKER_MISS`(`3122`), `JIG_GRASP_FAIL`(`63332`), `COM_TIMEOUT`(`3345`), `DOCK_TOL_EXCEED`(Waffle Pi 오프축 이탈 `-0.58, 0.72, +31.5°` → `LOAD_ERROR` → 복귀) 전건 `gemini-2.5-flash-lite`(`fallback=False`) 실진단 + `CONFIRM_RECOVERY` + PostgreSQL 16 `runs`/`events` 적재 확인.
+- **최소 수정 (`fix/b-dock-timeout-and-sim-cleanup`)**:
+  - `precision_dock_node.py`: `align_timeout_s` `7.0 → 14.0` 상향(저속 접근·정착 중 오판 중단 완화).
+  - `sim_full_cell_node.py`: `/sim/inject_fault` 시연 훅 반영 및 새 베어링 공급 전 장애 잔류 베어링(`FEED`/`PICK_ZONE`) 숨김 처리로 픽존 겹침 제거.
+  - 검증: `bearing_logistics pytest 46/46 (7.26s)`, `colcon build` 통과 (`0.55s`).
+- **FastAPI(`uvicorn`) `kill -9` 강제 종료 복구**: 단절 전 `8건` 전송 → 정지 중 `6 runs + 6 events` 로컬 보존(`failed=1, dlq=0`) → 재기동 후 `12건` 자동 전송 → 전체 재전송(`20건`) 후 최종 DB **`runs=10, events=10` (유실 0 · 중복 0)**.
+- **라이브 Gazebo `ESTOP` 경합 검증 (`g3_estop_live_01`)**: `RECOVERING_LOAD` 직후 `ESTOP` → **`/cmd_vel` `150ms` 이후 비영(0) 샘플 `0/10`**, `interrupted_slots=[SLOT_A: HANDOVER_LOCKED]` 유지, `ESTOP` 래치 중 `START` 거부(`accepted=False`), `CLEAR_ESTOP → CONFIRM_RECOVERY` → `IDLE (recovery_ms=488)` 및 이중 적재 차단 확인.
+- **추가 발견 (내일 실물 도킹 튜닝 참고)**: `precision_dock_core.py` 최종 미세 보정(`lin_x = 0.4 * dx_m`)이 `dx=+10.05mm`에서 `0.004 m/s`를 출력해 정지 마찰 데드존 아래에 멈추는 케이스(`hypot=11.50mm > 10.0mm`) 확인 — 실물 Waffle Pi(OpenCR/Dynamixel)에서도 최소 구동 속도 하한(`min_lin_x ≈ 0.015~0.02 m/s`) 검토 필요.

@@ -1,4 +1,4 @@
-﻿pocket,zero,interp,tilt_deg,roll_deg,slide_mm,contact_interpolated,release_error,inside_lip,drop_mm,fall_gap,preseat_gap,samples,limit_ticks,jaw_tray,jaw_prev,part_tray_prev,jaw_board,part_board,withdrawn,initial_gap,rim_budget,lift_dip,geometry_pass,hardware
+pocket,zero,interp,tilt_deg,roll_deg,slide_mm,contact_interpolated,release_error,inside_lip,drop_mm,fall_gap,preseat_gap,samples,limit_ticks,jaw_tray,jaw_prev,part_tray_prev,jaw_board,part_board,withdrawn,initial_gap,rim_budget,lift_dip,geometry_pass,hardware
 A1,2048,linear,21.796875,-95.097656,1.042184,50.328812,0.081974,0.640265,6.359735,0.008208,0.09636,1988,21.0,1.757893,5.0,0.587105,2.968132,5.0,3.24499,0.835144,0.238798,0.0,True,BLOCKED
 A1,2048,grid,21.796875,-95.097656,1.042184,50.328812,0.081974,0.640265,6.359735,0.008208,0.09636,1988,21.0,1.757893,5.0,0.587105,2.968132,5.0,3.24499,0.835144,0.167704,0.0,True,BLOCKED
 A2,2048,linear,21.796875,-95.097656,1.042184,50.328812,0.088379,0.721086,6.278914,0.008729,0.095135,2250,21.0,2.286188,5.0,0.536023,2.968132,5.0,3.180962,0.835144,0.231829,0.0,True,BLOCKED

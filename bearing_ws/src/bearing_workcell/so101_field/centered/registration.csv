@@ -1,4 +1,4 @@
-﻿pocket,zero,free_tcp_19_5_miss_mm,free_tcp_26_miss_mm,tilt_waypoints_found,design_margin_ticks,design_fit_gap_mm,fit_x,fit_y,fit_z,fit_residual_mm
+pocket,zero,free_tcp_19_5_miss_mm,free_tcp_26_miss_mm,tilt_waypoints_found,design_margin_ticks,design_fit_gap_mm,fit_x,fit_y,fit_z,fit_residual_mm
 A1,2048,0.0,0.0,True,21,0.081974,273.391854,171.878555,0.0,6.254893
 A2,2048,3e-06,5e-06,True,21,0.119941,273.391854,171.878555,0.0,10.606606
 A3,2048,2.1e-05,1.7e-05,True,21,0.076658,273.391854,171.878555,0.0,12.740229

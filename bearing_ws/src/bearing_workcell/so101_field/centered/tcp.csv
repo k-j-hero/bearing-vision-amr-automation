@@ -1,4 +1,4 @@
-﻿pocket,zero,stage,tcp_x,tcp_y,tcp_z,motor_margin_ticks,hardware
+pocket,zero,stage,tcp_x,tcp_y,tcp_z,motor_margin_ticks,hardware
 A1,2048,hover,200.459611,-33.521198,75.814181,29,BLOCKED
 A1,2048,descend,201.403269,-33.68407,65.764607,78,BLOCKED
 A1,2048,close,201.403269,-33.68407,65.764607,68,BLOCKED

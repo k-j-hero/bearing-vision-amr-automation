@@ -1,4 +1,4 @@
-﻿pocket,zero,interp,tilt_deg,roll_deg,slide_mm,contact_interpolated,release_error,inside_lip,drop_mm,fall_gap,preseat_gap,samples,limit_ticks,jaw_tray,jaw_prev,part_tray_prev,jaw_board,part_board,withdrawn,initial_gap,rim_budget,lift_dip,geometry_pass,hardware
+pocket,zero,interp,tilt_deg,roll_deg,slide_mm,contact_interpolated,release_error,inside_lip,drop_mm,fall_gap,preseat_gap,samples,limit_ticks,jaw_tray,jaw_prev,part_tray_prev,jaw_board,part_board,withdrawn,initial_gap,rim_budget,lift_dip,geometry_pass,hardware
 A1,2048,linear,21.796875,-95.097656,0.823888,50.436478,0.174354,0.677317,6.322683,0.005709,0.095798,1736,29.0,1.379803,5.0,0.492233,2.919754,5.0,3.327222,0.81483,0.249502,0.0,True,BLOCKED
 A1,2048,grid,21.796875,-95.097656,0.823888,50.436478,0.174354,0.677317,6.322683,0.005709,0.095798,1736,29.0,1.379803,5.0,0.492233,2.919754,5.0,3.327222,0.822819,0.171217,0.0,True,BLOCKED
 A2,2048,linear,21.796875,-95.097656,0.823888,50.436478,0.127529,0.541556,6.458444,0.005107,0.097855,1566,29.0,1.567086,5.0,0.620255,2.919754,5.0,3.248051,0.81483,0.243533,0.0,True,BLOCKED
