@@ -834,6 +834,11 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
     - `v_pick=339.5` (오른쪽 치우침) → `317.8` (반대 접촉) → **`328.5 px`** (정중앙!).
     - `APP(+44mm → +36mm)`: `wrist_flex` 리밋 해소로 `APP err 7.97mm →` **`0.38 ~ 1.19mm`**.
     - **`task-4806` 최종 실측**: 컨베이어 **`u=980.33` (`rem=+0.38mm`, `glare=0.06%`)**, `DYN_CONV_PICK err=` **`0.45mm` (`d=[0, 2, -1, -1, -1]`)**, `grip_open_pick=2500`, `MID(+22mm)` — **사용자 육안 "완벽해 합격" 확정**.
+  - **풀 E2E 1사이클 (`task-4823`, `SLOT_A_P0`)**: 컨베이어 **`u=982.00` (`rem=+0.00px / +0.00mm`, `glare=0.00%`)** → `DYN_CONV_APP(+36) err=0.87mm` → `DYN_CONV_PICK err=0.56mm` → `SLOT_A_P0_PLACE err=0.88mm` (`1m 02s`, `RC=0`).
+- **전 장비 네트워크·서비스 실연동 무로봇 검증 (SO-101·Dobot·TB3 일시 미보유 상태)**:
+  - **`135 (usb1: 192.168.55.100, wlan0: 192.168.110.135)` ↔ `Jetson (l4tbr0: 192.168.55.1)` CycloneDDS 직결**: `cyclonedds_live.xml` 다중 NIC(`usb1`+`wlan0`)·`Peers` 보완, Jetson 격리 `cyclonedds_jetson.xml` + `ros_ot_env.bash` 생성(파트 A `jetson.bash` 무변경). 시각 동기(`2026-12-22 05:14:23 UTC` 1초 내 일치).
+  - **ROS 2 `bearing_interfaces/srv/InspectPart` 실왕복**: `WAIT_SERVICE ok=True (0.1ms)`, RTT **`17.50ms`** (에코), 실물 `D435i` **`d435i_inspect_service.py`** 호출 **`rtt=932.8ms` (`step_ms=906ms`, 빈 벨트 `fail_code='CAL_MARKER_MISS'`, `glare=0.0`)**.
+  - **IT↔OT HTTP & Modbus**: `135 → 노트북 MES (192.168.110.105:8000/api/health)` **`HTTP 200`** (`db_connected=true`, `gms_configured=true`, `/api/runs` 조회 정상) · `135 Docker → 141:5020` Modbus TCP **`[0, 0] err=False`**.
 - **전 장비 코드·설정 공유 번들**: `bearing_ws/src/bearing_logistics/scripts/conveyor_staging/` (`141` 전체), `scripts/so101_staging/` (`Jetson` + 뷰어/E2E, 비밀번호 환경변수화), `config/real_cell_135_live.yaml`, `config/so101_my_follower_arm_calib.json`, `scripts/so101_staging/README_REAL_BRINGUP.md`.
 
 
