@@ -48,6 +48,6 @@ bash src/bearing_workcell/scripts/field_view ship --study 60,30,20,15       # �
 - 중앙의 `amr_state`가 `TRAY_LOADED`에서 `MOVING_NEXT`로 바뀌면 도착으로 본다. 복귀 도킹 재시도나 중간에 켠 경우는 세지 않는다. 베어링 수는 중앙이 보고한 슬롯 수량이다.
 - 가상 TB3의 위치와 속도는 실제 주행과 다르다. 실물 하역 대기(기본 5초)보다 가상 작업이 길면 도착한 트레이를 차례로 처리한다.
 - 포장·출하 시간과 수량은 시뮬레이션 값이다. 실험 기록에 쓰지 않는다.
-- 로봇은 RoboDK 기본 제공 ABB CRB 1300-7/1.4다. RoboDK는 켜져 있는 동안 API 포트 20500을 네트워크에 연다.
+- 로봇은 RoboDK 기본 제공 ABB CRB 1300-7/1.4다. 출하 AMR은 RoboDK 예제에 든 Omron LD-250이다. RoboDK는 켜져 있는 동안 API 포트 20500을 네트워크에 연다.
 
 [코드](bearing_workcell/shipping_sim.py) · [시험](test/test_shipping_sim.py)

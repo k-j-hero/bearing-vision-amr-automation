@@ -28,7 +28,7 @@ DOCK = (0., -650.)              # tray centre when the TB3 has parked
 EMPTIES = (620., -330., 200.)
 BELT_Y, BELT_Z = 600., 400.
 BOX_IN, BOX_PACK, SEALER, BOX_OUT = -500., 0., 950., 2000.
-AGV, AGV_TOP = (2000., -760.), 383.
+AGV, AGV_TOP = (2000., -760.), 423.  # top of the pallet on the AMR's 383 mm deck
 HOLD = (2640., 60., 400.)       # cartons with missing bearings wait here for a person
 BOARD = (300., 1010., 1400.)     # top left corner of the status board
 FONT = '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc'
@@ -280,12 +280,12 @@ class Line:
     def build(self):
         steel, dark, blue = [.55, .58, .62, 1], [.12, .13, .15, 1], [.16, .32, .55, 1]
         floor = self.floor = self.frame(f'Line {self.number}', 0, (self.number-1)*LINE_GAP, 0)
-        self.block('Floor', 900, -100, -20, (5200, 2600, 20), [.80, .82, .84, 1], floor)
+        self.block('Floor', 1600, -100, -20, (6600, 2600, 20), [.80, .82, .84, 1], floor)
         self.block('Drop-off mark', DOCK[0]+DECK_BACK, DOCK[1], 0, (420, 380, 5), [.95, .75, .1, 1], floor)
-        self.block('Shipping lane', 3050, AGV[1], 0, (1500, 620, 5), [.3, .65, .4, 1], floor)
+        self.block('Shipping lane', 3050, AGV[1], 0, (1500, 800, 5), [.3, .65, .4, 1], floor)
         for side in (-1, 1):
-            self.block('Shipping door', 3480, AGV[1]+side*400, 0, (60, 60, 1100), blue, floor)
-        self.block('Shipping door beam', 3480, AGV[1], 1100, (60, 860, 160), blue, floor)
+            self.block('Shipping door', 3480, AGV[1]+side*470, 0, (60, 60, 1100), blue, floor)
+        self.block('Shipping door beam', 3480, AGV[1], 1100, (60, 1000, 160), blue, floor)
         self.block('Empty tray stand', *EMPTIES[:2], 0, (220, 190, EMPTIES[2]), steel, floor)
         # Conveyor
         x0, x1 = BOX_IN-120, BOX_OUT+140
@@ -316,6 +316,7 @@ class Line:
         self.empties = [self.tray('Empty tray', 'SLOT_A', 0, floor, (*EMPTIES[:2], EMPTIES[2]+i*TRAY_H))
                         for i in range(3)]
         self.tb3 = self.waffle(floor)
+        self.agv = self.mobile(floor)
         self.new_pallet()
 
     def robot(self, name, path, base, pad):
@@ -364,15 +365,27 @@ class Line:
                   self.at(-DECK_BACK, 0, 184), [.88, .62, .16, 1] if self.follows else [.45, .65, .95, 1], frame)
         return frame
 
+    def mobile(self, floor):
+        """Omron LD-250 from the RoboDK library, waiting outside the shipping door."""
+        frame = self.frame('Shipping AMR', 4300, AGV[1], 0, floor)
+        path = self.sdk/'Library/Add-in - Sensor2D safety sensor with AGV/Parts/Omron-LD-250.robot'
+        amr = self.rdk.AddFile(str(path), frame)
+        if not amr.Valid():
+            raise RuntimeError('RoboDK could not load the AMR')
+        base = amr.Parent()
+        base.setParent(frame)
+        base.setPose(self.m.eye(4))
+        base.setVisible(False, False)
+        amr.setJoints([0, 0, 0, 0])
+        return frame
+
     def new_pallet(self):
-        """An AMR carrying an empty pallet, waiting outside the shipping door."""
-        self.agv = self.frame('Shipping AMR', 4300, AGV[1], 0, self.floor)
-        self.block('AMR body', 0, 0, 40, (640, 460, AGV_TOP-120), [.93, .45, .12, 1], self.agv)
-        self.block('AMR top', 0, 0, AGV_TOP-80, (600, 420, 40), [.15, .16, .18, 1], self.agv)
+        """An empty pallet on the AMR."""
+        self.pallet = self.frame('Pallet', 0, 0, 0, self.agv)
         wood = [.76, .58, .36, 1]
         for y in (-140, 0, 140):
-            self.block('Pallet runner', 0, y, AGV_TOP-40, (440, 40, 24), wood, self.agv)
-        self.block('Pallet deck', 0, 0, AGV_TOP-16, (440, 320, 16), wood, self.agv)
+            self.block('Pallet runner', 0, y, AGV_TOP-40, (440, 40, 24), wood, self.pallet)
+        self.block('Pallet deck', 0, 0, AGV_TOP-16, (440, 320, 16), wood, self.pallet)
         self.load = []
 
     def carton(self):
@@ -581,7 +594,7 @@ class Line:
                     parent, spot = self.floor, (HOLD[0]+(n % 2-.5)*180, HOLD[1]+(n//2 % 2-.5)*145, HOLD[2]+n//4*height)
                     place = (*spot[:2], spot[2]+height)
                 else:
-                    parent, spot = self.agv, ((i % 2-.5)*170, (i//2 % 2-.5)*135, AGV_TOP+(i//4)*height)
+                    parent, spot = self.pallet, ((i % 2-.5)*170, (i//2 % 2-.5)*135, AGV_TOP+(i//4)*height)
                     place = (AGV[0]+spot[0], AGV[1]+spot[1], spot[2]+height)
 
                 def lift(box=box):
@@ -608,7 +621,7 @@ class Line:
             self.shipped['trays'] += sum(b.trays for b in self.load)
             self.shipped['bearings'] += sum(b.bearings for b in self.load)
             self.say('Shipped (simulated): {boxes} cartons, {trays} trays, {bearings} bearings'.format(**self.shipped))
-            self.agv.Delete()
+            self.pallet.Delete()
             self.new_pallet()
 
     def advance(self, now):
