@@ -745,3 +745,49 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
 - **FastAPI(`uvicorn`) `kill -9` 강제 종료 복구**: 단절 전 `8건` 전송 → 정지 중 `6 runs + 6 events` 로컬 보존(`failed=1, dlq=0`) → 재기동 후 `12건` 자동 전송 → 전체 재전송(`20건`) 후 최종 DB **`runs=10, events=10` (유실 0 · 중복 0)**.
 - **라이브 Gazebo `ESTOP` 경합 검증 (`g3_estop_live_01`)**: `RECOVERING_LOAD` 직후 `ESTOP` → **`/cmd_vel` `150ms` 이후 비영(0) 샘플 `0/10`**, `interrupted_slots=[SLOT_A: HANDOVER_LOCKED]` 유지, `ESTOP` 래치 중 `START` 거부(`accepted=False`), `CLEAR_ESTOP → CONFIRM_RECOVERY` → `IDLE (recovery_ms=488)` 및 이중 적재 차단 확인.
 - **추가 발견 (내일 실물 도킹 튜닝 참고)**: `precision_dock_core.py` 최종 미세 보정(`lin_x = 0.4 * dx_m`)이 `dx=+10.05mm`에서 `0.004 m/s`를 출력해 정지 마찰 데드존 아래에 멈추는 케이스(`hypot=11.50mm > 10.0mm`) 확인 — 실물 Waffle Pi(OpenCR/Dynamixel)에서도 최소 구동 속도 하한(`min_lin_x ≈ 0.015~0.02 m/s`) 검토 필요.
+
+## 2026-12-21 · 파트 B · ③ 별도 RPi5 Docker 환경 구축 및 실물 Dobot Magician 스모크 테스트 완료
+
+- **환경 구성 (`192.168.110.135`, RPi5 8GB · Debian 13 trixie)**: RPi5의 Ubuntu 22.04 커널 호환 리스크 및 기존 SD카드 보존을 위해 호스트는 유지하고 `docker.io 26.1.5` + `chrony` + `bearing-rpi-master:humble`(`ros:humble-ros-base` ARM64, `rmw_cyclonedds_cpp`, `ROS_DOMAIN_ID=42`, `--net=host --device=/dev/dobot`) 컨테이너 구성 (`bearing_interfaces` + `bearing_logistics` `colcon build 0.60s`).
+- **`udev` 누락 보완 (`99-bearing-ot.rules`)**: 실물 Dobot Magician USB ID가 **`1a86:55d4` (QinHeng USB Single Serial, `/dev/ttyACM0`, SN `565B000068`)**로 확인되어 규칙 추가 → `/dev/dobot -> ttyACM0` (`0666`) 고정 완료.
+- **비이동 프로브 & 실구동 스모크 테스트 (`pydobotplus 0.1.2`, `vel=25%, acc=25%`)**:
+  - 기기 응답: `"Dobot 3.0"`, 초기 비홈 자세 `(-52.74, 0.00, -10.37)` / `j=(0.0, -9.17, 102.26, 0.0)`
+  - `clear_alarms()` (`LIMIT_AXIS23_NEG / LIMIT_AXIS2_NEG / LIMIT_AXIS3_POS` 해제) → `home()` 완료 (**`40.6s`** → `(149.92, -0.01, 99.97)` / `j=(0.00, 3.02, 13.71, 0.00)`)
+  - 석션 펌프: 최초 무응답 원인 확인(`GetEndEffectorSuctionCup` 펌웨어 ACK는 `0x01 0x01` 정상 → 에어펌프 단자 미결착 발견) → 재결착 후 **`suck(True)` 2.0s → `suck(False)` 물리 동작 확인 완료**.
+- **실물 발견 반영 (`dobot_adapter.py`)**: 콜드 `home()` 소요 시간이 `40.6s`로 `handover_timeout_s(20s)`를 초과함에 따라 `initialize()` 전용 `home_timeout_s=60.0` 파라미터 분리 추가.
+- **추가 산출물 (현장 1:1 출력물 & 트레이 거치대)**:
+  - `BEARING_TB3_FLOOR_GUIDE_MAT_1to1_A4_6PAGES.pdf` (A4 6장, `100mm` 눈금 `99.991mm`, `03a`/`03b` 바퀴 외곽 무간섭 스윕 검증 `-0.48mm`, 실물 카메라 높이 `Z=103mm` 표기)
+  - `06_table_dual_slot_unified_v1.{3mf,_mm.stl}` (`130×238×6.0mm`, `Euler=-4`, `SLOT_A↔B` 피치 `140.000mm`, `+0.40mm` 정밀 안착 유격, `26.9g`, 중간 `119×40mm` 타공 최소 출력시간).
+
+## 2026-12-21 · 파트 B · 실물 Dobot Magician 3점 티칭(`dobot_jog_teach.py`) 및 `SLOT_A/B ↔ TB3_DOCK` 왕복 완주
+
+- **단일키 조그·티칭 CLI (`dobot_jog_teach.py` / `~/bearing_bin/dobot_jog.sh`)**: `WASD`/방향키(`X/Y`), `R/F`(`Z`), `0~6`(`0.1~20mm` 간격), `U/O/I`(`R/j4` 팁 회전), `V`(석션), `Z/X/C`(자동 YAML 저장), `MIN_LOCAL_Z_MM=-85.0` 적용.
+- **실측 티칭 좌표 (`dobot_teach.yaml`, `r=0.0°`, `table_height_abs_mm=180.0`)**:
+  - `SLOT_A`: `local=(137.01, -50.01, -50.07)` / `r=145.8mm` / `j1=-20.05°, j4=+20.05°`
+  - `SLOT_B`: `local=(137.01, +49.99, -50.07)` / `r=145.8mm` / `j1=+20.05°, j4=-20.05°` *(실측 피치 `100.00mm`)*
+  - `TB3_DOCK`: `local=(4.01, 200.99, -4.07)` / `r=201.0mm` / `j1=+88.86°, j4=-88.86°` *(박스 데크 높이 차 `+46.0mm`)*
+- **`j4` 회전 검증**: 소프트웨어 `R` `4.3° → 34.3° → 64.3° → 4.3°` 명령으로 물리 석션 팁 회전 확인 (`r = j1 + j4`).
+- **`dobot_adapter.py` 실물 반영**: `min_local_z_mm: -15.0 → -70.0`, `cruise_z = max(sz, dz) + 45.0` (`+40.93mm`, 상승 후 수평 이동으로 박스 간섭 회피).
+- **실물 왕복 계측 (`vel=25%, acc=25%, dwell=0.6s`)**:
+  - `home()`: **`23.9s`** (웜 상태) / `40.6s` (콜드 상태) → `(150.07, -0.01, 100.10)`
+  - `SLOT_A ↔ TB3_DOCK`: `LOAD` **`13.3s`** (직전 `13.4s`) · `RETURN` **`11.5s`** (직전 `11.5s`) — 육안 성공 확인
+  - `SLOT_B ↔ TB3_DOCK`: `LOAD` **`12.7s`** · `RETURN` **`10.6s`** (초기 흡착 누기 → 원인: 3D 출력 트레이 미세 핀홀 누기 확인 및 보완)
+  - `SLOT_B` 최종 보정 (`local_Z: -50.07 → -51.07mm`, `world_Z: 128.93mm`) 후 재왕복: `LOAD` **`11.0s`** · `RETURN` **`10.8s`** — **육안 성공 확인** (`dobot_teach_real.yaml` 백업).
+
+## 2026-12-21~22 · 파트 B · 실물 TB3 Waffle Pi 정밀 도킹(`imp1`) 5/5 완주 및 ④ 컨베이어(`141`)↔③ 마스터(`135`) 실물 Modbus TCP `:5020` 검증
+
+- **실물 TB3 Waffle Pi 카메라 캘리브레이션 & `nv21` 대응 (`192.168.110.172`, `~/bearing_tb3/` 격리)**:
+  - `camera_ros` (`640×480`, `enc=nv21`, Pi Camera 센터크롭 `fx=1299.3, fy=1292.2, cx=311.1, cy=257.4`, `hFOV ≈ 27.7°`) 실측 및 체스보드(`8×6`, `25mm`, 15장) **`reproj_rms = 0.1194 px`** 달성 (`19.35cm` 추정 vs `19~20cm` 실측).
+  - 정차 기준 포즈(`n=20`): `target_dx=200.24mm (std=0.05mm)`, `ref_dy=-2.97mm (std=0.04mm)`, `ref_dyaw=-1.09° (std=0.28°)`.
+  - **2대 근본 원인 해결**: ① `aruco_pose_core.py` `0.25m` 경계의 `IPPE_SQUARE↔ITERATIVE` 전환이 `dyaw` 미러 플립(`-5.48°↔+3.76°`) 유발 → **`pnp_mode="iterative"` 단일 모드** 추가. ② 기존 3-Step `TURN2 (±14~16°)`가 가이드(`03a`/`03b`, 내벽 `±165mm`) 내부에서 회전하며 `-36.4mm` 충돌 → **`PRE_GUIDE_DX=+180mm` 오픈 구역 3-Step 정렬 + 가이드 안 직진 진입(무회전)** 2-Stage 구조 전환.
+  - 직진 왕복 드리프트 실측(`-220mm → +220mm`): `Δdy_rev=-6.17mm`, `Δdy_fwd=+6.25mm` (**왕복 오차 `0.08mm`**) → 카메라-바퀴 기울기 `slope=+0.02830 (α=+1.621°)` 보정 반영.
+- **TB3 정밀 도킹 Before → After 정량 비교 (`5케이스`: `center_1`, `left_40`, `right_40`, `yaw_plus8`, `yaw_minus8`)**:
+  - **Before (반응형 P-제어, `task-3653`)**: `FAIL (COM_TIMEOUT, 30.1s)`, `pos_err = 12.53mm`, `yaw = -0.63°`.
+  - **Mid (2-Stage 기본, `PRE_GUIDE=220mm`, `task-3837`)**: **`PASS 5/5`** (전원 1회 기동), `err_ref mean=2.10mm / max=4.64mm`, `dy=-0.93±1.71mm`, `yaw_err mean=0.86°`, `17.67s`.
+  - **After (`imp1`: Stage 2 `wheel_lat_err` 시각 추종 `±0.045 rad/s` + `PRE_GUIDE=180mm` + `turn_deadband=0.25°`, `task-3849`)**: **`PASS 5/5`** (전원 1회 기동, 충돌 0건), **`err_ref mean=1.02mm (-51%) / max=1.61mm (-65%)`**, **`dy=-2.44±0.89mm (-48% std)`**, **`yaw_err mean=0.81° / max=1.76°`**, `18.76s` (`PLAN→EXEC` 회전 오차 `0.00°~0.11°`).
+- **본 코드 통합 (`bearing_logistics/`, 파트 A 무변경)**: `aruco_pose_core.py`(`pnp_mode="iterative"`), `aruco_dock_detector_node.py`(`nv21/nv12` + `pnp_mode`), `precision_dock_core.py`(`TwoStageDockConfig`·`wheel_lat_err_m`·`compute_goal_axle_pose`·`compute_visual_trim_omega`·`plan_stage1_maneuver`), 단위 테스트 보강.
+- **④ 컨베이어 RP5 (`192.168.110.141`, `~/conveyor_staging/20261222/`) 속도·거리 실측 및 ③ 마스터(`135`) 실물 Modbus TCP `:5020` 검증**:
+  - `17HS4401` (`CCW dir=1`, `gpiod 1.6.3` + `perf_counter` 하이브리드 정밀 타이머, 지터 `0.3~0.4 µs`).
+  - 속도 한계 탐색: `MIN TargetSpeed=0.00552 (90.6Hz)`, `MAX TargetSpeed=0.00002 (실측 ~6,180Hz)`.
+  - 무탈조 선형성 검증 (`5,000 steps` 동일 거리 대조): `500Hz` **`100.9mm`** (`10.25s`) · `1,000Hz` **`101.0mm`** (`5.80s`) · `2,000Hz` **`100.0mm` (`누적 10,000 steps = 201.0mm`, `3.75s`)** → **`49.7512 steps/mm` (`0.02010 mm/step`)**, 베어링 실물 `200mm` (`9,950 steps`, `6.228s`, 순항 `40.2mm/s`) **탈조·슬립 0%**.
+  - `pymodbus 3.16.3` (`SimDevice`, 격리 `.venv`) `:5020` 실서버 가동 → **③ 마스터(`135`) → ④ 컨베이어(`141:5020`) 실물 4-Phase Req/Ack(`IDLE[0,0] → MOVING[1,1] → DONE[1,3] latched → CLEAR[0,0]`) PASS (`10.90s`, 실측 구동 `10.205s` → `ratio 0.0000006 → 0.0000025` 조정으로 `6.23s` 램프 정합)**, `135` `real_cell.yaml` IP(`192.168.110.141`)·`step_pulses(9950)`·`max_step_freq_hz(2000)` 반영.

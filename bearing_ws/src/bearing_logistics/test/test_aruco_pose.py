@@ -95,6 +95,14 @@ def test_aruco_pose_accuracy_within_3mm_and_1deg() -> None:
     assert abs(est.dy_m - 0.025) < 0.003
     assert abs(abs(est.dyaw_deg) - 6.0) < 1.0
 
+    # Also verify consistent iterative PnP mode (used on real TB3 camera_ros)
+    est_it = estimate_marker_pose(
+        bgr, K, D, marker_id=10, marker_size_m=0.06, target_dx_m=0.30, pnp_mode="iterative"
+    )
+    assert est_it is not None
+    assert abs(est_it.raw_distance_m - 0.500) < 0.005
+    assert abs(est_it.dy_m - 0.025) < 0.005
+
 
 def test_aruco_pose_returns_none_on_blank_image() -> None:
     blank = np.full((480, 640, 3), 200, dtype=np.uint8)

@@ -1,0 +1,15 @@
+coord_frame: world_abs_mm
+table_height_abs_mm: 180.0
+slots_mm:
+  SLOT_A:
+  - 137.01
+  - -50.01
+  - 129.93
+  SLOT_B:
+  - 137.01
+  - 49.99
+  - 128.93
+tb3_dock_mm:
+- 4.01
+- 200.99
+- 175.93

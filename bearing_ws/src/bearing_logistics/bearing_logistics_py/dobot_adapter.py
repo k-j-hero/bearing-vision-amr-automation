@@ -258,7 +258,7 @@ class PyDobotPlusTransport:
         self,
         end_effector: str = "suction",
         table_height_abs_mm: float = 180.0,
-        min_local_z_mm: float = -15.0,
+        min_local_z_mm: float = -70.0,
         max_local_z_mm: float = 155.0,
     ) -> None:
         if end_effector not in ("suction", "gripper"):
@@ -358,6 +358,7 @@ class DobotHandoverController:
         acc_scale: float = 0.3,
         poll_interval_s: float = 0.03,
         handover_timeout_s: float = 20.0,
+        home_timeout_s: float = 60.0,
         end_effector: str = "suction",
         table_height_abs_mm: float = 180.0,
         slot_coords_mm: Optional[Dict[str, Tuple[float, float, float]]] = None,
@@ -378,6 +379,7 @@ class DobotHandoverController:
         self.acc_scale = max(0.05, min(1.0, float(acc_scale)))
         self.poll_interval_s = max(0.01, min(0.05, float(poll_interval_s)))
         self.handover_timeout_s = float(handover_timeout_s)
+        self.home_timeout_s = max(float(handover_timeout_s), float(home_timeout_s))
         self._monotonic = monotonic_fn or time.monotonic
         self._sleep = sleep_fn or time.sleep
 
@@ -406,7 +408,7 @@ class DobotHandoverController:
         self._transport.connect(self.port, self.vel_scale, self.acc_scale)
         self._transport.clear_alarms()
         idx = self._transport.home()
-        self._wait_for_queue_index(idx, timeout_s=self.handover_timeout_s)
+        self._wait_for_queue_index(idx, timeout_s=self.home_timeout_s)
 
     def shutdown(self) -> None:
         self._transport.disconnect()
@@ -426,24 +428,25 @@ class DobotHandoverController:
             raise ValueError(f"Unknown target_slot '{target_slot}'")
         sx, sy, sz = self.slot_coords_mm[target_slot]
         dx, dy, dz = self.tb3_dock_coords_mm
+        cruise_z = max(sz, dz) + 45.0  # clear raised TB3 deck with 24mm tray attached
 
         if command == "LOAD_TO_AMR":
             return [
-                DobotPose(sx, sy, sz + 40.0, stage="APPROACH_PICK"),
+                DobotPose(sx, sy, cruise_z, stage="APPROACH_PICK"),
                 DobotPose(sx, sy, sz, grip_closed=True, stage="GRASP_TRAY"),
-                DobotPose(sx, sy, sz + 40.0, stage="LIFT_TRAY"),
-                DobotPose(dx, dy, dz + 40.0, stage="MOVE_TO_PLACE"),
+                DobotPose(sx, sy, cruise_z, stage="LIFT_TRAY"),
+                DobotPose(dx, dy, cruise_z, stage="MOVE_TO_PLACE"),
                 DobotPose(dx, dy, dz, grip_closed=False, stage="RELEASE_TRAY"),
-                DobotPose(dx, dy, dz + 40.0, stage="RETRACT"),
+                DobotPose(dx, dy, cruise_z, stage="RETRACT"),
             ]
         if command == "RETURN_TO_SLOT":
             return [
-                DobotPose(dx, dy, dz + 40.0, stage="APPROACH_PICK"),
+                DobotPose(dx, dy, cruise_z, stage="APPROACH_PICK"),
                 DobotPose(dx, dy, dz, grip_closed=True, stage="GRASP_TRAY"),
-                DobotPose(dx, dy, dz + 40.0, stage="LIFT_TRAY"),
-                DobotPose(sx, sy, sz + 40.0, stage="MOVE_TO_PLACE"),
+                DobotPose(dx, dy, cruise_z, stage="LIFT_TRAY"),
+                DobotPose(sx, sy, cruise_z, stage="MOVE_TO_PLACE"),
                 DobotPose(sx, sy, sz, grip_closed=False, stage="RELEASE_TRAY"),
-                DobotPose(sx, sy, sz + 40.0, stage="RETRACT"),
+                DobotPose(sx, sy, cruise_z, stage="RETRACT"),
             ]
         raise ValueError(f"Unsupported handover command '{command}'")
 
