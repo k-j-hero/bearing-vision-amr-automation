@@ -145,7 +145,11 @@ def main() -> int:
         qh, err, _ = kin.solve_ik(xyz, qa, 0.0)
         if err > 2.0:
             raise RuntimeError(f"{pk} SAFE_Z={args.safe_z_mm:.0f}mm IK err={err:.2f}mm")
-        return kin.q_to_ticks(qh) + [int(g)]
+        tk_hi = kin.q_to_ticks(qh) + [int(g)]
+        if pk == "NG_ZONE":
+            # Preserve taught NG_APPROACH wrist_roll so far-side NG moves don't flip 90 deg
+            tk_hi[4] = max(limits[4][0], min(limits[4][1], int(app_pose[4])))
+        return tk_hi
 
     def step(
         bus: STSBus,
@@ -206,7 +210,9 @@ def main() -> int:
             p_up[2] = safe_z_m
             q_up, err_up, _ = kin.solve_ik(p_up, q_cur, 0.0)
             if err_up <= 3.0:
-                if not step(bus, f"JUMP_UP_START Z={args.safe_z_mm:.0f}", kin.q_to_ticks(q_up) + [g_dry if args.no_pick else g_open_rel]):
+                tk_up = kin.q_to_ticks(q_up) + [g_dry if args.no_pick else g_open_rel]
+                tk_up[4] = max(limits[4][0], min(limits[4][1], int(cur[4])))
+                if not step(bus, f"JUMP_UP_START Z={args.safe_z_mm:.0f}", tk_up):
                     return 2
 
         g_idle = g_dry if args.no_pick else g_open_rel

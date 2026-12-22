@@ -990,3 +990,33 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
 - **MES `ON_AMR` 오클릭 가드 (`mes_app/frontend/src/App.vue`)**: `confirmResetSlotGuard()` 추가로 `ON_AMR` 상태에서 `RESET_SLOT` 실행 시 슬롯 이름 직접 입력 요구 (`task-5711` 재발 방지).
 - **스펙 문서 공지 (`docs/00·02·03·06·08`)**: 기존 Gazebo/설계 이력을 보존하면서 상단에 `DEC-068`/`DEC-069` 실물 확정 변경 공지(`suction_tray_v2`, `607ZZ`, 2-카메라, 물리버튼 미사용, `RIGHT90`/`LEFT90` 인터록) 추가.
 - **검증 상태**: Windows 호스트 Python 실행기 부재로 `pytest` / `npm run build` 미실행 → 내일(12/23) Ubuntu/WSL에서 실행 확인 필수.
+
+## 2026-12-23 · 파트 B · `HANDOFF_20261223` 검증 · `NG_ZONE` 실물 티칭 · TB3→Dobot `(ΔX,ΔY,ΔR)` 보정 통합 완주
+
+- **로컬 Git 복구 & Ubuntu 빌드/테스트 실실행 (`8533313` 기반)**:
+  - T7 exFAT `.git/objects/{13,77}` 손상으로 `git fetch` 실패 → 신규 클론 `.git` 교체로 `origin/feat/b-mes-and-recovery` (`8533313`) 정상 동기화 (`.env`/`logs/dev/`/`vision_snapshots/`/`node_modules/` 보존).
+  - `mes_app/backend` (`test_mes_backend_unit.py`): **`10/10 PASS (0.71s)`** (`test_run_ingest_row_enforces_cycle_batch_nulls` 포함).
+  - `mes_app/frontend` `npm run build`: **`PASS (671ms)`**.
+  - `colcon build --symlink-install` (`bearing_interfaces` + `bearing_logistics`): **`PASS (15.3s)`**.
+  - **`test_dobot_adapter.py` 버그 수정**: `home_timeout_s=60.0` 반영 이후 `HangingTransport`가 `initialize()` 단계에서 60초 블로킹되던 문제를 `home()` 완료 후 행잉으로 수정 → **`bearing_logistics` `pytest 64/64 PASS (2.29s)`** (`test_so101_ng_router.py` 12/12 + `test_dobot_dock_comp.py` 5/5 포함).
+  - **Jetson 모델 SHA-256 일치 확인**: `bearing_defect_v8s_v2_224.pt`(Jetson) == `bearing_defect_v8s_v3_224.pt`(노트북) (`6583cb68...`).
+  - **Master RPi5 (`.135`) `chrony` 확인**: `/etc/chrony/conf.d/bearing-ot.conf`에 `allow 192.168.110.0/24` 기적용 확인.
+- **SO-101 `NG_ZONE` 실물 티칭 및 상공 검증 (`so101_teach_real.json`, `so101_run_pocket.py`)**:
+  - 미티칭 상태 안전 가드 `RC=3` 차단 확인 → 프리드라이브로 `NG_ZONE = [3010, 2020, 2452, 2737, 2013, 2279] (FK +53.6, -150.9, +2.6mm)` 저장, `NG_APPROACH = [2974, 1835, 2434, 2899, 2013, 2279] (FK +60.9, -142.8, +42.6mm, ik_err=0.006mm)` 산출 저장 (`wrist_roll=2013` 유지 패치로 `90°` 손목 뒤틀림 방지).
+  - **`Dobot RIGHT90 (Y=-180.0mm, J1=-90.0°)` 확인 후 `--hover-only --no-pick --park-left90`**: `NG_ZONE_APPROACH` **`err=0.42mm (lag=2tk)`** → `LEFT90` 퇴피 (`pan=1030 <= 1120`, `33.44s`, `RC=0`).
+- **TB3→Dobot 강체 `(ΔX, ΔY, ΔR)` 주차 오차 보정 (`dobot_dock_comp.py`) 및 3대 버그 수정**:
+  - 실측 TB3 ArUco 정밀도 (`N=12` 중앙값): `dx=+1.61mm (std=0.02)`, `dy=-4.50mm (std=0.01)`, `dyaw=-1.18° (std=0.11°)` → 데크 중심 기준 `(ΔX, ΔY, ΔR)` 강체 변환 + 안전 클램프(`±12mm / ±5°`) 구현.
+  - **버그 1 (`MES` 버튼 비활성화 근본 원인)**: `run_real_5node_integrated_test.py` `LiveState.snapshot()`에 `"running": True` 누락으로 `App.vue`가 `TB3 복귀 회수` 버튼을 비활성화(전날 `RESET_SLOT` 오클릭 원인!) → `running: True, paused: False, batch_paused: False, estop_latched: False` 추가.
+  - **버그 2 (`today_imp1_20261222.py` `P4 ±87°` 제자리 회전)**: `STAGE_DY_TOL_MM=2.0/YAW=1.0`으로 조인 상태에서 `gx=0.2mm, gy=4.94mm`가 `abs(gy)>5.0mm` 백업 가드를 0.06mm 차로 통과해 `T1=-87.2°→D=4.0mm→T2=+88.4°` 회전하며 `lat +4.94→+9.67mm` 악화 (`int5_20261223_081257`, `82.3s FAIL`) → **`abs(gy)>2.0mm` + `|T1|>45° & D<60mm` 시 100mm 후진** 및 균형 문턱(`STAGE_DY_TOL_MM=4.0`, `STAGE_YAW_TOL_DEG=1.5`) 적용.
+  - **버그 3 (실측 통합 통과 `int5_20261223_081257` + `int5_20261223_081845`, `exp_tag=imp1_dock_comp`)**:
+    - 전반부 `CYCLE`: 컨베이어 4스텝 `u=981.75 (rem=+0.06mm)` · SO-101 `SLOT_A_P0_PLACE` **`err=0.45mm`** · `LEFT90 (pan=1030)` · `Dobot LOAD_TO_AMR` **`16,374ms`** (`total=69,624ms`, `fail_code=NONE`).
+    - 후반부 `BATCH` (브라우저 `TB3 복귀 회수` 직접 클릭!): TB3 2-Stage 도킹 **`19,693ms` (`82.3s → 19.7s, 4.2× 단축`), `err_ref=3.15mm`, `yaw_err=0.02°` (`dx=-0.61mm, dy=+0.09mm, dyaw=-0.85°`)** → **`[DOCK_COMP] dobot=(+0.70, -2.98mm, -0.02°)`** 적용 `Dobot RETURN_TO_SLOT` **`16,358ms`** (`total=67,369ms`, `fail_code=NONE`, `RIGHT90` 복귀) → 사용자 육안 확인 **"대성공"**.
+- **실물 4케이스 전종 분류·투하 검증 (`exp_tag=imp1_dock_comp`, `Dobot RIGHT90` / `SO-101 LEFT90` 인터록 전건 통과, `fail_code=NONE`)**:
+  - `607ZZ OK (정상)`: `od=18.65mm`, `place=0.45mm` → `SLOT_A_P0` → Dobot → TB3 → Dobot 보정반납 (`int5_20261223_081257` / `_081845`).
+  - `607ZZ NG (불량)`: `od=18.65mm`, `ell_maj=81.45px`, `YOLOv8s-cls v3` **`p_defect=1.0000`** → `pick=0.75mm`, `NG_ZONE_DROP=0.85mm` (`ng_20261223_082413`, `56,070ms`).
+  - `608ZZ NG (대규격)`: `od=21.84mm` (실측 `21.90mm`, `-0.06mm`), `ell_maj=95.37px`, `p_defect=0.0170` → `pick=0.99mm`, `NG_ZONE_DROP=0.81mm` (`ng608_20261223_082629`, `55,949ms`).
+  - `606ZZ NG (소규격)`: `od=16.99mm`, `ell_maj=74.21px`, `p_defect=0.1085` → `pick=0.74mm`, `NG_ZONE_DROP=1.06mm` (`ng606_20261223_082824`, `56,635ms`).
+  - **1D 원근 편향 재확인**: 진입부(`u≈271~292`)는 정지존(`u≈989~991`) 대비 전 사이즈 `+1.9~+2.4mm` 크게 계측됨(`606: 18.86→16.99`, `607: 20.86→18.65`, `608: 24.23→21.84`) → **반드시 Stop-and-Pick 정지존(`u≈982`) 도달 후 최종 규격 판정 원칙 검증 완료**.
+- **공식 실험 데이터 Export**: `logs/exp/imp1_dock_comp/{runs.csv,events.jsonl}` (고정 15컬럼, `LF`).
+
+

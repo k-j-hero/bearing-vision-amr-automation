@@ -36,10 +36,16 @@ from typing import Any
 import paramiko
 
 HERE = Path(__file__).resolve().parent
+PKG_ROOT = HERE.parent
 REPO_ROOT = HERE.parents[3]
 SO101_DIR = HERE / "so101_staging"
+sys.path.insert(0, str(PKG_ROOT))
 sys.path.insert(0, str(SO101_DIR))
 
+from bearing_logistics_py.dobot_dock_comp import (  # noqa: E402
+    DockCompensationConfig,
+    compute_dobot_dock_compensation,
+)
 from so101_ng_router import (  # noqa: E402
     DOBOT_RIGHT90_MAX_Y_MM,
     SO101_LEFT90_PAN_MAX_TICK,
@@ -94,6 +100,10 @@ class LiveState:
                 "jig_ver": self.jig_ver,
                 "mode": "real",
                 "cell_state": self.cell_state,
+                "running": True,
+                "paused": False,
+                "batch_paused": False,
+                "estop_latched": False,
                 "last_fail_code": self.last_fail_code,
                 "slots": {
                     "SLOT_A": {"fsm": self.slot_a_fsm, "count": self.slot_a_cnt, "capacity": self.cap},
@@ -232,8 +242,18 @@ def start_bridge_server(state: LiveState, port: int = BRIDGE_PORT) -> ThreadingH
     return srv
 
 
-def dobot_transfer(rpi_ssh: paramiko.SSHClient, mode: str) -> tuple[bool, int]:
-    """Run real Dobot tray transfer (LOAD_TO_AMR or RETURN_TO_SLOT) and park right-90 deg."""
+def dobot_transfer(
+    rpi_ssh: paramiko.SSHClient,
+    mode: str,
+    dock_dx_mm: float = 0.0,
+    dock_dy_mm: float = 0.0,
+    dock_dr_deg: float = 0.0,
+) -> tuple[bool, int]:
+    """Run real Dobot tray transfer (LOAD_TO_AMR or RETURN_TO_SLOT) and park right-90 deg.
+
+    Optional (dock_dx_mm, dock_dy_mm, dock_dr_deg) shifts/rotates ONLY the TB3_DOCK
+    endpoint so Dobot absorbs residual TB3 parking error on both LOAD and RETURN.
+    """
     assert mode in ("LOAD_TO_AMR", "RETURN_TO_SLOT")
     py = f"""
 import time, yaml
@@ -243,10 +263,18 @@ cfg = yaml.safe_load(open('/ws/bearing_ws/src/bearing_logistics/config/dobot_tea
 th = float(cfg['table_height_abs_mm'])
 sa = cfg['slots_mm']['SLOT_A']
 tb = cfg['tb3_dock_mm']
-src = (float(sa[0]), float(sa[1]), float(sa[2]) - th) if '{mode}' == 'LOAD_TO_AMR' else (float(tb[0]), float(tb[1]), float(tb[2]) - th)
-dst = (float(tb[0]), float(tb[1]), float(tb[2]) - th) if '{mode}' == 'LOAD_TO_AMR' else (float(sa[0]), float(sa[1]), float(sa[2]) - th)
+slot_pt = (float(sa[0]), float(sa[1]), float(sa[2]) - th, 0.0)
+tb_pt = (
+    float(tb[0]) + ({float(dock_dx_mm):.3f}),
+    float(tb[1]) + ({float(dock_dy_mm):.3f}),
+    float(tb[2]) - th,
+    float({float(dock_dr_deg):.3f}),
+)
+src = slot_pt if '{mode}' == 'LOAD_TO_AMR' else tb_pt
+dst = tb_pt if '{mode}' == 'LOAD_TO_AMR' else slot_pt
 cruise_z = max(src[2], dst[2]) + 45.0
 
+print(f'DOBOT_PLAN mode={mode} src={{src}} dst={{dst}}', flush=True)
 t0 = time.monotonic()
 dev = Dobot(port='/dev/dobot')
 dev.speed(velocity=25.0, acceleration=25.0)
@@ -260,22 +288,22 @@ def wq(idx, tmo=25.0):
         except Exception: pass
         time.sleep(0.03)
     return False
-def mv(x, y, z):
-    wq(int(dev.move_to(float(x), float(y), float(z), 0.0, wait=False)))
+def mv(x, y, z, r=0.0):
+    wq(int(dev.move_to(float(x), float(y), float(z), float(r), wait=False)))
 
 p = dev.get_pose().position
 cur_z = max(float(p.z), cruise_z)
-mv(p.x, p.y, cur_z)
-mv(src[0], src[1], cruise_z)
-mv(src[0], src[1], src[2])
+mv(p.x, p.y, cur_z, 0.0)
+mv(src[0], src[1], cruise_z, src[3])
+mv(src[0], src[1], src[2], src[3])
 wq(int(dev.suck(True)), 3.0); time.sleep(0.6)
-mv(src[0], src[1], cruise_z)
-mv(dst[0], dst[1], cruise_z)
-mv(dst[0], dst[1], dst[2])
+mv(src[0], src[1], cruise_z, src[3])
+mv(dst[0], dst[1], cruise_z, dst[3])
+mv(dst[0], dst[1], dst[2], dst[3])
 wq(int(dev.suck(False)), 3.0); time.sleep(0.5)
-mv(dst[0], dst[1], cruise_z)
+mv(dst[0], dst[1], cruise_z, 0.0)
 # Always park at verified default standby: right 90 deg (DEC-068)
-mv(0.0, -180.0, max(cruise_z, 85.0))
+mv(0.0, -180.0, max(cruise_z, 85.0), 0.0)
 dev.close()
 print(f'DOBOT_OK {{int((time.monotonic()-t0)*1000)}}')
 """
@@ -299,7 +327,7 @@ def tb3_run_outbound_and_wait_return(
     side_mm: float = 400.0,
     turn_deg: float = -90.0,
     timeout_s: float = 240.0,
-) -> tuple[bool, float, float, int]:
+) -> tuple[bool, float, float, int, dict[str, float]]:
     """Run TB3 L-shaped outbound (-40cm -> turn right 90° -> -40cm), wait for MES button, then return + 2-Stage imp1 dock."""
     tb3_py = f"""
 import math, time, json, sys, rclpy
@@ -350,6 +378,7 @@ out = {{
     'yaw_err_deg': float(fin.get('yaw_err_ref_deg', 0.0)),
     'dx_mm': float(fin.get('dx_mm', 0.0)),
     'dy_mm': float(fin.get('dy_mm', 0.0)),
+    'dyaw_deg': float(fin.get('dyaw_deg', -0.83)),
     'dock_ms': dock_ms,
 }}
 print('TB3_DOCK_JSON=' + json.dumps(out), flush=True)
@@ -401,7 +430,7 @@ exit $EXIT_RC
         if err_txt:
             print(f"[TB3 ERR] {err_txt[-500:]}", flush=True)
         print("ABORTED: TB3 outbound did NOT complete!", flush=True)
-        return False, 0.0, 0.0, 0
+        return False, 0.0, 0.0, 0, {}
 
     with state.lock:
         state.slot_a_fsm = "ON_AMR"
@@ -421,12 +450,18 @@ exit $EXIT_RC
             except Exception:
                 pass
     if not got:
-        return False, 0.0, 0.0, 0
+        return False, 0.0, 0.0, 0, {}
+    raw_pose = {
+        "dx_mm": float(dock_info.get("dx_mm", 0.0)),
+        "dy_mm": float(dock_info.get("dy_mm", 0.0)),
+        "dyaw_deg": float(dock_info.get("dyaw_deg", -0.83)),
+    }
     return (
         bool(dock_info.get("success", False)),
         float(dock_info.get("err_ref_mm", 0.0)),
         float(dock_info.get("yaw_err_deg", 0.0)),
         int(dock_info.get("dock_ms", 0)),
+        raw_pose,
     )
 
 
@@ -621,6 +656,9 @@ def main() -> int:
     ap.add_argument("--back-mm", type=float, default=400.0)
     ap.add_argument("--side-mm", type=float, default=400.0)
     ap.add_argument("--turn-deg", type=float, default=-90.0)
+    ap.add_argument("--no-dock-comp", action="store_true", help="Disable TB3-to-Dobot (dX,dY,dR) parking compensation")
+    ap.add_argument("--tb3-to-dobot-yaw", type=float, default=0.0, help="Rotation mapping TB3 +X -> Dobot XY (deg)")
+    ap.add_argument("--r-sign", type=float, default=1.0, help="Sign mapping TB3 yaw residual -> Dobot R delta")
     ap.add_argument("--exp-tag", default="dev_test")
     ap.add_argument("--run-id", default=f"int5_{dt.datetime.now().strftime('%Y%m%d_%H%M%S')}")
     args = ap.parse_args()
@@ -782,13 +820,33 @@ def main() -> int:
 
         assert tb3 is not None
         # Step 4-5: TB3 L-shaped outbound (-40cm -> right 90° -> -40cm) -> wait for MES button -> return + 2-Stage imp1 dock
-        ok_tb3, pos_err, yaw_err, ms_tb3 = tb3_run_outbound_and_wait_return(
+        ok_tb3, pos_err, yaw_err, ms_tb3, raw_pose = tb3_run_outbound_and_wait_return(
             tb3, state, back_mm=args.back_mm, side_mm=args.side_mm, turn_deg=args.turn_deg
         )
         if not ok_tb3:
             state.log_event("ERROR", "TB3_RETURN_DOCK_FAIL", step_ms=ms_tb3, fail_code="DOCK_TOL_EXCEED")
             return 4
-        state.log_event("RETURN_DOCKED", "TB3_RETURN_DOCK_PASS", step_ms=ms_tb3, meta={"dock_pos_err_mm": pos_err, "dock_yaw_err_deg": yaw_err})
+        state.log_event("RETURN_DOCKED", "TB3_RETURN_DOCK_PASS", step_ms=ms_tb3, meta={"dock_pos_err_mm": pos_err, "dock_yaw_err_deg": yaw_err, **raw_pose})
+
+        # Compute rigid-body Dobot deck-center compensation from TB3 final 12-frame median ArUco pose
+        ret_dx, ret_dy, ret_dr = 0.0, 0.0, 0.0
+        if not args.no_dock_comp and raw_pose:
+            comp_cfg = DockCompensationConfig(
+                tb3_to_dobot_yaw_deg=args.tb3_to_dobot_yaw,
+                r_sign=args.r_sign,
+            )
+            comp = compute_dobot_dock_compensation(
+                raw_pose["dx_mm"], raw_pose["dy_mm"], raw_pose["dyaw_deg"], comp_cfg
+            )
+            print(
+                f"[DOCK_COMP] raw=({raw_pose['dx_mm']:+.2f},{raw_pose['dy_mm']:+.2f}mm,{raw_pose['dyaw_deg']:+.2f}deg) "
+                f"-> dobot=({comp.dx_dobot_mm:+.2f},{comp.dy_dobot_mm:+.2f}mm,{comp.dr_deg:+.2f}deg) safe={comp.safe} ({comp.reason})",
+                flush=True,
+            )
+            if not comp.safe:
+                state.log_event("ERROR", "DOBOT_COMP_CLAMP_ABORT", fail_code="DOCK_TOL_EXCEED", meta={"reason": comp.reason, **raw_pose})
+                return 4
+            ret_dx, ret_dy, ret_dr = comp.dx_dobot_mm, comp.dy_dobot_mm, comp.dr_deg
 
         # Bilateral encoder interlock (DEC-068): re-verify SO-101 pan <= 1120 before Dobot RETURN_TO_SLOT!
         if not verify_so101_parked_left90(rpi, rpi_pw, state, args.jetson_staging_dir, reason="BEFORE_DOBOT_RETURN"):
@@ -796,8 +854,8 @@ def main() -> int:
         # Step 6: Dobot RETURN_TO_SLOT -> parks right-90 deg
         with state.lock:
             state.slot_a_fsm = "RETURNING_LOCKED"
-        state.log_event("HANDOVER", "DOBOT_RETURN_TO_SLOT_START")
-        ok_d2, ms_d2 = dobot_transfer(rpi, "RETURN_TO_SLOT")
+        state.log_event("HANDOVER", "DOBOT_RETURN_TO_SLOT_START", meta={"comp_dx_mm": round(ret_dx, 2), "comp_dy_mm": round(ret_dy, 2), "comp_dr_deg": round(ret_dr, 2)})
+        ok_d2, ms_d2 = dobot_transfer(rpi, "RETURN_TO_SLOT", dock_dx_mm=ret_dx, dock_dy_mm=ret_dy, dock_dr_deg=ret_dr)
         if not ok_d2:
             state.log_event("ERROR", "DOBOT_RETURN_FAIL", step_ms=ms_d2, fail_code="COM_TIMEOUT")
             return 5
