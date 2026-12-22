@@ -10,6 +10,8 @@
 Examples:
   python3 so101_run_pocket.py SLOT_A_P0
   python3 so101_run_pocket.py SLOT_A_P0 SLOT_A_P2 SLOT_A_P3 SLOT_B_P3 --no-pick --grip-tick 2208
+  python3 so101_run_pocket.py NG_ZONE --hover-only --park-left90
+  python3 so101_run_pocket.py NG_ZONE --park-left90
 """
 
 from __future__ import annotations
@@ -26,7 +28,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from so101_jog_teach import STSBus, load_calib
 from so101_jump_hover_test import move_sync_settled, sync_write_timed
-from so101_movel_anchor import CALIB_PATH, IK_JSON_PATH, SO101Kinematics, URDF_PATH
+from so101_movel_anchor import CALIB_PATH, IK_JSON_PATH, SO101Kinematics, TEACH_JSON_PATH, URDF_PATH
+from so101_ng_router import (
+    SO101_LEFT90_PAN_MAX_TICK,
+    SO101_LEFT90_STANDBY_TICKS,
+    check_so101_left90_safe,
+    normalize_target_name,
+    resolve_ng_poses,
+)
 
 
 def trim_deadband(
@@ -66,7 +75,7 @@ def trim_deadband(
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("pockets", nargs="+", help="SLOT_A_P0..P5 or SLOT_B_P0..P5")
+    ap.add_argument("pockets", nargs="+", help="SLOT_A_P0..P5, SLOT_B_P0..P5, or NG_ZONE (alias: NG)")
     ap.add_argument("--speed", type=int, default=200)
     ap.add_argument("--acc", type=int, default=20)
     ap.add_argument("--safe-z-mm", type=float, default=75.0)
@@ -75,8 +84,11 @@ def main() -> int:
     ap.add_argument("--grip-open-pick", type=int, default=None, help="Gripper open tick for conveyor pick (default: meta.grip_open_pick or 2340)")
     ap.add_argument("--grip-open-release", type=int, default=None, help="Minimal gripper open tick for tray release (default: meta.grip_open_release or 2280)")
     ap.add_argument("--no-pick", action="store_true", help="Skip conveyor pick; Jump directly into PLACE for dry verification")
+    ap.add_argument("--hover-only", action="store_true", help="Stop at APPROACH pose without descending to PLACE or releasing gripper")
+    ap.add_argument("--park-left90", action="store_true", help="End at DEC-068 LEFT90 standby and verify encoder pan <= 1120")
     ap.add_argument("--grip-tick", type=int, default=None, help="Override gripper tick during --no-pick (default: grip_close)")
     ap.add_argument("--ik-json", default=IK_JSON_PATH)
+    ap.add_argument("--teach-json", default=TEACH_JSON_PATH, help="Fallback teach JSON for NG_APPROACH / NG_ZONE poses")
     ap.add_argument("--calib", default=CALIB_PATH)
     ap.add_argument("--urdf", default=URDF_PATH)
     args = ap.parse_args()
@@ -91,10 +103,31 @@ def main() -> int:
     g_close = int(data["meta"]["grip_close"])
     g_dry = int(args.grip_tick) if args.grip_tick is not None else g_close
 
-    pockets = [x.upper() for x in args.pockets]
+    pockets = [normalize_target_name(x) for x in args.pockets]
+    ng_poses: tuple[list[int], list[int], str] | None = None
+    if "NG_ZONE" in pockets:
+        teach_poses = None
+        if os.path.exists(args.teach_json):
+            teach_data = json.load(open(args.teach_json, encoding="utf-8"))
+            teach_poses = teach_data.get("poses", teach_data)
+        try:
+            ng_poses = resolve_ng_poses(p, teach_poses)
+            print(f"NG_ZONE source: {ng_poses[2]}", flush=True)
+        except (KeyError, ValueError) as exc:
+            print(f"ABORT: {exc}", flush=True)
+            return 3
+
     for pk in pockets:
+        if pk == "NG_ZONE":
+            continue
         if f"{pk}_PLACE" not in p:
             raise SystemExit(f"Unknown pocket: {pk}")
+
+    def get_pair(pk: str) -> tuple[list[int], list[int]]:
+        if pk == "NG_ZONE":
+            assert ng_poses is not None
+            return ng_poses[0], ng_poses[1]
+        return p[f"{pk}_APPROACH"], p[f"{pk}_PLACE"]
 
     def wg(pose, g: int) -> list[int]:
         out = list(pose)
@@ -102,8 +135,12 @@ def main() -> int:
         return out
 
     def solve_high(pk: str, g: int) -> list[int]:
-        qa = kin.ticks_to_q(p[f"{pk}_APPROACH"][:5])
+        app_pose, _ = get_pair(pk)
+        qa = kin.ticks_to_q(app_pose[:5])
         xyz = kin.fk(qa)[:3, 3].copy()
+        # Keep taught NG_APPROACH directly if it is already at or above SAFE_Z
+        if pk == "NG_ZONE" and xyz[2] >= safe_z_m - 0.005:
+            return wg(app_pose, g)
         xyz[2] = safe_z_m
         qh, err, _ = kin.solve_ik(xyz, qa, 0.0)
         if err > 2.0:
@@ -192,28 +229,54 @@ def main() -> int:
             else:
                 g_work = g_dry
 
+            app_pose, place_pose = get_pair(pk)
             tk_hi = solve_high(pk, g_work)
             if not step(bus, f"{pk}_HIGH Z={args.safe_z_mm:.0f}", tk_hi, dwell=0.12):
                 return 2
-            if not step(bus, f"{pk}_APPROACH (+25)", wg(p[f"{pk}_APPROACH"], g_work), check_err=True, dwell=0.20, do_trim=True, trim_rounds=6, trim_max_tk=24):
-                return 2
-            if not step(bus, f"{pk}_PLACE", wg(p[f"{pk}_PLACE"], g_work), check_err=True, dwell=args.pause, do_trim=True, trim_rounds=4, trim_max_tk=10):
+            if not step(
+                bus,
+                f"{pk}_APPROACH (+25)",
+                wg(app_pose, g_work),
+                check_err=True,
+                dwell=args.pause if args.hover_only else 0.20,
+                do_trim=True,
+                trim_rounds=6,
+                trim_max_tk=24,
+            ):
                 return 2
 
-            if not args.no_pick:
-                if not step(bus, "GRIP_OPEN (release)", wg(p[f"{pk}_PLACE"], g_open_rel), dwell=0.55):
-                    return 2
-                g_lift = g_open_rel
+            if args.hover_only:
+                g_lift = g_work
             else:
-                g_lift = g_dry
+                if not step(bus, f"{pk}_PLACE", wg(place_pose, g_work), check_err=True, dwell=args.pause, do_trim=True, trim_rounds=4, trim_max_tk=10):
+                    return 2
 
-            if not step(bus, f"{pk}_LIFT (+25)", wg(p[f"{pk}_APPROACH"], g_lift), dwell=0.12):
-                return 2
+                if not args.no_pick:
+                    if not step(bus, "GRIP_OPEN (release)", wg(place_pose, g_open_rel), dwell=0.55):
+                        return 2
+                    g_lift = g_open_rel
+                else:
+                    g_lift = g_dry
+
+                if not step(bus, f"{pk}_LIFT (+25)", wg(app_pose, g_lift), dwell=0.12):
+                    return 2
+
             if not step(bus, f"{pk}_UP Z={args.safe_z_mm:.0f}", solve_high(pk, g_lift), dwell=0.12):
                 return 2
 
         if not step(bus, "TRANSIT_HIGH (end)", wg(p["TRANSIT_HIGH"], g_idle), dwell=0.15):
             return 2
+        if args.park_left90:
+            if not step(bus, "PARK_LEFT90 (DEC-068)", SO101_LEFT90_STANDBY_TICKS, dwell=0.15):
+                return 2
+            cur_end = [bus.read_pos(sid) for sid in ids]
+            if not check_so101_left90_safe(cur_end):
+                print(
+                    f"ABORT: LEFT90 verify failed! pos={cur_end} (need pan <= {SO101_LEFT90_PAN_MAX_TICK})",
+                    flush=True,
+                )
+                return 3
+            print(f"SO101_PARKED_LEFT90_VERIFIED pos={cur_end}", flush=True)
         print(f"DONE {pockets} in {time.monotonic()-t_all:.2f}s", flush=True)
         return 0
     finally:

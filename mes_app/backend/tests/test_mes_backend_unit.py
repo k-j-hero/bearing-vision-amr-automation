@@ -373,3 +373,22 @@ def test_run_ingest_row_enforces_cycle_batch_nulls() -> None:
         RunIngestRow(**base, record_type="BATCH", place_err_mm=0.0)
 
 
+def test_event_ingest_row_accepts_normal_event() -> None:
+    from app.models import EventIngestRow
+
+    ev = EventIngestRow(
+        source_line_hash="b" * 32,
+        recorded_at="2026-12-22T19:00:00+09:00",
+        run_id="r_ev_check",
+        exp_tag="dev_test",
+        jig_ver="v2_suction_real",
+        mode="real",
+        state="IDLE",
+        event="NG_DROP_COMPLETE",
+        step_ms=120,
+        fail_code="NONE",
+        meta={"target_slot": "NG_ZONE", "pocket_idx": -1},
+    )
+    assert ev.event == "NG_DROP_COMPLETE"
+
+

@@ -1803,3 +1803,28 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
   7. `bearing_ws/src/bearing_logistics/scripts/run_real_5node_integrated_test.py`: `/bridge/health`에 `ros_master_alive: true` 추가, `log_run()` 비적용 컬럼 `None` 전송으로 정합화.
   8. `docs/bringup/HANDOFF_20261223.md`: 내일(12/23) 타 PC Antigravity 즉시 인수인계 문서 생성.
 - **검증 상태**: Windows 셸에 Python 실행기 부재로 단위 테스트 실실행 미수행 → 내일(12/23) WSL/Ubuntu에서 `pytest`(MES·`bearing_logistics`), `npm run build`, `colcon build` 실행 필수.
+
+
+## 2026-12-22 · 파트 B · SO-101 `NG_ZONE` 불량·이종 품번 투하 분기 선구현
+
+- **현상(근거)**: 정식 ROS 2 FSM(`cycle_fsm.py`)에는 `NG_ZONE` 분기가 존재하나, 실물 스테이징(`so101_run_pocket.py`)은 `SLOT_A/B_P0..P5`만 허용했고 통합 스크립트(`run_real_5node_integrated_test.py`)도 `verdict=="NG"` 또는 이종 품번(`606ZZ`/`608ZZ`) 분기 없이 항상 `OK`로 `--pocket`에 적재했다. 또한 `so101_12pockets_ik_real.json`에는 `NG_ZONE`/`NG_APPROACH` 실물 티칭 좌표가 아직 없다.
+- **조치(이유)**:
+  1. `bearing_ws/src/bearing_logistics/scripts/so101_staging/so101_ng_router.py` 신규 추가: `cycle_fsm.py` 및 `AGENTS.md §5.1·§5.4` 규약과 동일한 순수 Python 라우팅(`PLACE_OK` / `PLACE_NG` / `SKIP_NO_PART` / `ABORT_FAULT`), `NG_APPROACH`/`NG_ZONE`(및 `NG_ZONE_APPROACH`/`NG_ZONE_PLACE`) 조회 가드(**미티칭 시 임의 추정 좌표 구동 금지 · `KeyError` 즉시 차단**), `DEC-068 LEFT90`(`pan <= 1120`) 확인 헬퍼.
+  2. `so101_run_pocket.py` 확장: `NG_ZONE`(별칭 `NG`) 지원, `--teach-json` 폴백 조회, `--hover-only`(상공 정지 육안 확인), `--park-left90`(종료 시 `LEFT90` 퇴피 및 엔코더 검증). 미티칭 시 시리얼 오픈 전 `RC=3`으로 안전 중단.
+  3. `run_real_5node_integrated_test.py` 확장: `--target-part`/`--part-type`/`--verdict`/`--fail-code`/`--inspect-json` 입력으로 `route_inspect_target()` 분기 적용. `SKIP_NO_PART`는 미구동·로그 미오염 종료, `PLACE_NG`는 슬롯 카운트·Dobot/TB3 미기동 및 `CYCLE/NG/fail_code=NONE/place_err_mm=None` 기록(`--ng-hover-only`는 `ng_total`/`runs.csv` 미오염), `park_so101_left90()` 공통 헬퍼 추출.
+  4. `bearing_ws/src/bearing_logistics/test/test_so101_ng_router.py` 단위 테스트 추가.
+  5. `docs/bringup/HANDOFF_20261223.md`에 내일 실물 `NG_ZONE` 30초 티칭 및 `--hover-only` 검증 절차 반영.
+- **검증 상태**: Windows 호스트 Python 실행기 부재로 `pytest` 실실행 미수행 → 내일(12/23) WSL/Ubuntu에서 `pytest bearing_ws/src/bearing_logistics/test/test_so101_ng_router.py` 실행 및 Jetson 실물 티칭·`--hover-only` 검증 필수.
+
+## 2026-12-22 · 파트 B · 디지털 트윈 v2 + 양방향 읽기 전용 인터록 + MES 오클릭 가드 + 문서 동기화 공지
+
+- **디지털 트윈 v2 (`bearing_ws/src/bearing_logistics/scripts/digital_twin/index.html`)**:
+  - 버그 수정: Dobot `attach` 시 `J1` 추종 90° 트레이 회전 제거(`world` 프레임 유지 + `srcYaw→dstYaw` 보간), D435i/Innomaker `body.lookAt()` → 로컬 `Matrix4.makeBasis(right, up, -forward)` 정렬, `POCKET_OFFSETS` X 부호 반전 수정(`71.0mm → A 1.27~2.94mm / B 2.84~4.46mm`), 컨베이어 `CONV_PICK` 실측 FK 정합(`[191.4, -21.1, 231.4]mm`).
+  - 고도화: `Corridor Mutex` 3D 박스, 실시간 `SO-101 pan <= 1120` / `Dobot Y <= -140mm` 게이트, `Gazebo 구 HOME(+90°)` 경고, `NG_ZONE` 추정 미리보기, `NO_PART` 스킵, `12/22 task-5659` 충돌 재현, 계약 로그 티커(`CYCLE`/`BATCH` `null`).
+  - 검증: `node --check` **`JS_SYNTAX_OK`**, `http://127.0.0.1:8787/` `HTTP 200`.
+- **양방향 읽기 전용 하드웨어 엔코더 인터록 (`run_real_5node_integrated_test.py`, `so101_ng_router.py`, `test_so101_ng_router.py`)**:
+  - `verify_so101_parked_left90()`: `Dobot LOAD_TO_AMR` (`--skip-so101` 포함) 및 `RETURN_TO_SLOT` 직전에 SFTP 읽기 전용 스크립트로 `pan <= 1120` 확인, 실패 시 `RC=6` 차단.
+  - `verify_dobot_parked_right90()`: `SO-101 PLACE_OK`/`PLACE_NG` 직전에 `Dobot Y <= -140.0mm` 확인, 실패 시 `RC=8` 차단.
+- **MES `ON_AMR` 오클릭 가드 (`mes_app/frontend/src/App.vue`)**: `confirmResetSlotGuard()` 추가로 `ON_AMR` 상태에서 `RESET_SLOT` 실행 시 슬롯 이름 직접 입력 요구 (`task-5711` 재발 방지).
+- **스펙 문서 공지 (`docs/00·02·03·06·08`)**: 기존 Gazebo/설계 이력을 보존하면서 상단에 `DEC-068`/`DEC-069` 실물 확정 변경 공지(`suction_tray_v2`, `607ZZ`, 2-카메라, 물리버튼 미사용, `RIGHT90`/`LEFT90` 인터록) 추가.
+- **검증 상태**: Windows 호스트 Python 실행기 부재로 `pytest` / `npm run build` 미실행 → 내일(12/23) Ubuntu/WSL에서 실행 확인 필수.
