@@ -34,6 +34,8 @@ python3 -m bearing_workcell.field_twin --view-domain 92 \
     --config "$config" --survey "$survey" --belt-listen "$observer"
 ```
 
+젯슨이 중앙 RPi와 USB로만 연결되면 Wi-Fi 노트북은 `/so101/joint_states`를 직접 받지 못한다. 중앙 RPi의 ROS 환경에서 [joint_relay.py](bearing_workcell/joint_relay.py) 파일 하나를 실행하면 `/twin/so101_joint_states`로 넘겨준다. 화면은 두 토픽을 모두 구독하고, 측정 시각이 더 새로운 값만 쓴다.
+
 ## 표시와 한계
 
 | 화면 | 입력과 해석 |

@@ -23,6 +23,7 @@ MARKER = '/amr/marker_pose'
 DOBOT_STATES, SUCTION, ODOM = '/dobot/joint_states', '/dobot/suction_active', '/odom'
 SLOTS = ('SLOT_A', 'SLOT_B')
 ARM_NODES = ('bearing_field_vision', 'bearing_ik_cell')
+BEYOND_URDF = .15           # rad. The folded park and travel poses pass the drawing's limits a little
 SLOT_STATES = ('READY_EMPTY', 'LOADING', 'FULL_WAIT', 'HANDOVER_LOCKED', 'ON_AMR', 'RETURNING_LOCKED')
 
 
@@ -78,7 +79,7 @@ class Observations:
                 or len(msg.position) != len(ARM) or set(msg.name) != set(ARM)):
             return
         angles = [msg.position[msg.name.index(name)] for name in ARM]
-        if not all(lo <= q <= hi for q, (lo, hi) in zip(angles, self.bounds, strict=True)):
+        if not all(lo-BEYOND_URDF <= q <= hi+BEYOND_URDF for q, (lo, hi) in zip(angles, self.bounds, strict=True)):
             return
         stamp = msg.header.stamp
         self.accept('arm', stamp.sec*10**9+stamp.nanosec, angles, timeout('camera_frame'))
@@ -161,6 +162,7 @@ def observe(pipe, viewer, listen):
     from rclpy.qos import qos_profile_sensor_data
     from sensor_msgs.msg import JointState
     from std_msgs.msg import Bool, String
+    from .joint_relay import LATEST, NODE, RELAY
 
     state = Observations()
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
@@ -178,6 +180,8 @@ def observe(pipe, viewer, listen):
                 return accept
 
             node.create_subscription(JointState, STATES, only(STATES, ARM_NODES, state.joints), 1)
+            # On Wi-Fi the Jetson is out of reach and the central Pi passes the same samples on.
+            node.create_subscription(JointState, RELAY, only(RELAY, (NODE,), state.joints), LATEST)
             node.create_subscription(JointState, DOBOT_STATES, only(DOBOT_STATES, ('dobot_handover',), state.dobot), 1)
             node.create_subscription(Bool, SUCTION, only(SUCTION, ('dobot_handover',), state.suction),
                                      QoSProfile(depth=1))

@@ -28,7 +28,8 @@ BELT_CLEAR, TRAY_CLEAR = .085, .055        # TCP height while travelling
 PARK = (.030, .165, .085)                  # between the two trays
 BELT_ROI = (895, 440, 1075, 715)           # px. The belt moved toward the arm on 2026-12-22
 GRIPPER_FRAME = (-.011, -.00002, .00587)   # URDF gripper_frame seen from our TCP, team IK reference
-NG_SPOTS = [(-.02, -.02), (.02, -.02), (-.02, .02), (.02, .02)]    # around ng_zone
+# From ng_zone, away from the brick that stands on purpose at its +X side (x about 0.265 m).
+NG_SPOTS = [(-.06, -.02), (-.02, -.02), (-.06, .02), (-.02, .02)]
 NG_DROP = .006                             # released this far above the table
 START_REACH = 60                           # ticks (5 deg) from the folded park at torque on
 SPEED, ACC = 500, 25                       # simulated drive. 300 exceeds 15 s at A6 and B3
