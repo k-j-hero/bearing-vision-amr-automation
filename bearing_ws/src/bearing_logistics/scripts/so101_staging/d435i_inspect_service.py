@@ -34,7 +34,11 @@ from bearing_size_classifier import (
 HERE = os.path.dirname(os.path.abspath(__file__))
 CAM_CFG_PATH = os.path.join(HERE, "camera_config.json")
 BELT_CALIB_PATH = os.path.join(HERE, "belt_calib.json")
-DEFAULT_DEFECT_MODEL = os.path.join(HERE, "bearing_defect_v8s_v2_224.pt")
+DEFAULT_DEFECT_MODEL = (
+    os.path.join(HERE, "bearing_defect_v8s_v3_224.pt")
+    if os.path.exists(os.path.join(HERE, "bearing_defect_v8s_v3_224.pt"))
+    else os.path.join(HERE, "bearing_defect_v8s_v2_224.pt")
+)
 
 # Verified SO-101 base_link CONV_PICK anchor (m) from so101_12pockets_ik.json
 CONV_PICK_BASE_M = (0.0298, 0.1953, 0.0513)
@@ -62,7 +66,7 @@ class D435iInspectService(Node):
             glare_thresh=self.glare_thresh,
         )
 
-        # Stage 2: YOLOv8s-cls v2 surface-defect classifier on Jetson GPU
+        # Stage 2: YOLOv8s-cls v3 (noise-robust GAIN=64) surface-defect classifier on Jetson GPU
         self._defect_model = None
         self._defect_idx = 0
         self._load_defect_model(os.environ.get("DEFECT_MODEL_PATH", DEFAULT_DEFECT_MODEL))

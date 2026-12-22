@@ -320,6 +320,58 @@ print(f'DOBOT_OK {{int((time.monotonic()-t0)*1000)}}')
     return False, 0
 
 
+def measure_tb3_dock_pose_readonly(
+    tb3_ssh: paramiko.SSHClient, n_samples: int = 12, timeout_s: float = 18.0
+) -> dict[str, float] | None:
+    """Read-only 12-frame median /amr/marker_pose from parked TB3 before Dobot LOAD_TO_AMR."""
+    sh = f"""
+source /opt/ros/humble/setup.bash
+source ~/turtlebot3_ws/install/setup.bash
+source ~/bearing_tb3/bearing_ws/install/setup.bash
+export TURTLEBOT3_MODEL=waffle_pi ROS_DOMAIN_ID=99 ROS_LOCALHOST_ONLY=1
+CALIB=~/bearing_tb3/bearing_ws/src/bearing_logistics/config/tb3_front_camera_calib.yaml
+ros2 run camera_ros camera_node --ros-args -p width:=640 -p height:=480 >/tmp/cam_pre.log 2>&1 &
+CPID=$!
+ros2 run bearing_logistics aruco_dock_detector_node.py --ros-args \\
+  -p image_topic:=/camera/image_raw -p camera_info_topic:=/camera/camera_info \\
+  -p calibration_yaml:=$CALIB -p marker_id:=10 -p marker_size_m:=0.050 \\
+  -p target_dx_m:=0.19808 >/tmp/det_pre.log 2>&1 &
+DPID=$!
+sleep 2.2
+timeout 6 python3 -u -c "
+import rclpy, math, json, statistics
+from rclpy.node import Node
+from geometry_msgs.msg import PoseStamped
+rclpy.init()
+n = Node('meas_pre_load')
+xs, ys, ws = [], [], []
+def cb(m):
+    q = m.pose.orientation
+    yaw = math.degrees(math.atan2(2*(q.w*q.z + q.x*q.y), 1 - 2*(q.y*q.y + q.z*q.z)))
+    xs.append(m.pose.position.x * 1000.0)
+    ys.append(m.pose.position.y * 1000.0)
+    ws.append(yaw)
+n.create_subscription(PoseStamped, '/amr/marker_pose', cb, 10)
+while len(xs) < {int(n_samples)}:
+    rclpy.spin_once(n, timeout_sec=0.1)
+print('PRE_LOAD_POSE=' + json.dumps({{'dx_mm': round(statistics.median(xs),2), 'dy_mm': round(statistics.median(ys),2), 'dyaw_deg': round(statistics.median(ws),2), 'n': len(xs)}}))
+n.destroy_node(); rclpy.shutdown()
+"
+kill $DPID $CPID 2>/dev/null || true
+sleep 0.4
+kill -9 $DPID $CPID 2>/dev/null || true
+"""
+    try:
+        _, out, _ = tb3_ssh.exec_command(sh, timeout=timeout_s)
+        txt = out.read().decode().strip()
+        for ln in txt.splitlines():
+            if ln.startswith("PRE_LOAD_POSE="):
+                return json.loads(ln.split("=", 1)[1])
+    except Exception as exc:
+        print(f"[PRE_LOAD_COMP WARN] TB3 pose read failed: {exc}", flush=True)
+    return None
+
+
 def tb3_run_outbound_and_wait_return(
     tb3_ssh: paramiko.SSHClient,
     state: LiveState,
@@ -803,14 +855,34 @@ def main() -> int:
             state.push()
 
         if not args.skip_load:
+            load_dx, load_dy, load_dr = 0.0, 0.0, 0.0
+            if not args.no_dock_comp and tb3 is not None:
+                pre_pose = measure_tb3_dock_pose_readonly(tb3)
+                if pre_pose is not None:
+                    comp_cfg = DockCompensationConfig(
+                        tb3_to_dobot_yaw_deg=args.tb3_to_dobot_yaw,
+                        r_sign=args.r_sign,
+                    )
+                    lcomp = compute_dobot_dock_compensation(
+                        pre_pose["dx_mm"], pre_pose["dy_mm"], pre_pose["dyaw_deg"], comp_cfg
+                    )
+                    print(
+                        f"[DOCK_COMP LOAD] raw=({pre_pose['dx_mm']:+.2f},{pre_pose['dy_mm']:+.2f}mm,{pre_pose['dyaw_deg']:+.2f}deg) "
+                        f"-> dobot=({lcomp.dx_dobot_mm:+.2f},{lcomp.dy_dobot_mm:+.2f}mm,{lcomp.dr_deg:+.2f}deg) safe={lcomp.safe} ({lcomp.reason})",
+                        flush=True,
+                    )
+                    if not lcomp.safe:
+                        state.log_event("ERROR", "DOBOT_LOAD_COMP_CLAMP_ABORT", fail_code="DOCK_TOL_EXCEED", meta={"reason": lcomp.reason, **pre_pose})
+                        return 4
+                    load_dx, load_dy, load_dr = lcomp.dx_dobot_mm, lcomp.dy_dobot_mm, lcomp.dr_deg
             # Bilateral encoder interlock (DEC-068): verify SO-101 pan <= 1120 even when --skip-so101!
             if not verify_so101_parked_left90(rpi, rpi_pw, state, args.jetson_staging_dir, reason="BEFORE_DOBOT_LOAD"):
                 return 6
             # Step 3: Dobot LOAD_TO_AMR -> parks right-90 deg
             with state.lock:
                 state.slot_a_fsm = "HANDOVER_LOCKED"
-            state.log_event("HANDOVER", "DOBOT_LOAD_TO_AMR_START")
-            ok_d1, ms_d1 = dobot_transfer(rpi, "LOAD_TO_AMR")
+            state.log_event("HANDOVER", "DOBOT_LOAD_TO_AMR_START", meta={"comp_dx_mm": round(load_dx, 2), "comp_dy_mm": round(load_dy, 2), "comp_dr_deg": round(load_dr, 2)})
+            ok_d1, ms_d1 = dobot_transfer(rpi, "LOAD_TO_AMR", dock_dx_mm=load_dx, dock_dy_mm=load_dy, dock_dr_deg=load_dr)
             if not ok_d1:
                 state.log_event("ERROR", "DOBOT_LOAD_FAIL", step_ms=ms_d1, fail_code="COM_TIMEOUT")
                 return 3
