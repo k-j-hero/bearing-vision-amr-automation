@@ -64,7 +64,9 @@
     -81.59865918940251
   ],
   "poly_max_residual_mm": 0.342,
-  "u_pick_target": 965.0,
+  "u_pick_target": 982.0,
+  "v_pick_target": 328.5,
+  "grip_open_pick": 2500,
   "stop_tol_mm": 1.0,
   "jaw_closed_center_px": {
     "u": 1010.0,
@@ -78,7 +80,7 @@
     "dv": -18.0,
     "bearing_height_mm": 7.0
   },
-  "u_top_ref_px": 1020.0,
-  "v_top_ref_px": 339.5,
-  "status": "parallax_calibrated_pending_live_retest"
+  "u_top_ref_px": 982.0,
+  "v_top_ref_px": 328.5,
+  "status": "verified_pass_live_task4806"
 }

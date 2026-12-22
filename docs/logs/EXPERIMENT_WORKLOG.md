@@ -829,6 +829,11 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
   - 닫힌 집게(`grip_close=2164`) 실측 중심 `(u_jaw=1010, v_jaw=357.5)` (왼쪽 고정 턱 안쪽 `u=976`, 오른쪽 이동 턱 안쪽 `u=1044`) 대비 기존 목표 `965`가 **`45px(10.4mm)` 왼쪽**에 치우쳐 있었음을 확인.
   - 베어링 높이(`7mm`) 시차(`u_top-u_bot≈+10px`, `v_top-v_bot≈-18px`) 반영 시 **`u_top_ref=1020.0, v_top_ref=339.5`** 산출 (`d435i_belt_calib_real.json` 반영, 재검증 대기).
   - 픽업 하강 중 베어링 스침 방지: `grip_open_pick=2460` + `DYN_CONV_APP(+42) → MID(+18)` 수직 정지·`trim` 적용(`task-4709`, 육안 하강 간섭 0건 확인).
+  - **최종 픽업 정지선 실물 확정 (`task-4756 → 4771 → 4785 → 4795 → 4806`)**:
+    - `u_pick=1020.0` (아래턱 접촉) → `995.0` (아주 살짝 스침) → **`982.0 px`** (무간섭 완벽 합격!).
+    - `v_pick=339.5` (오른쪽 치우침) → `317.8` (반대 접촉) → **`328.5 px`** (정중앙!).
+    - `APP(+44mm → +36mm)`: `wrist_flex` 리밋 해소로 `APP err 7.97mm →` **`0.38 ~ 1.19mm`**.
+    - **`task-4806` 최종 실측**: 컨베이어 **`u=980.33` (`rem=+0.38mm`, `glare=0.06%`)**, `DYN_CONV_PICK err=` **`0.45mm` (`d=[0, 2, -1, -1, -1]`)**, `grip_open_pick=2500`, `MID(+22mm)` — **사용자 육안 "완벽해 합격" 확정**.
 - **전 장비 코드·설정 공유 번들**: `bearing_ws/src/bearing_logistics/scripts/conveyor_staging/` (`141` 전체), `scripts/so101_staging/` (`Jetson` + 뷰어/E2E, 비밀번호 환경변수화), `config/real_cell_135_live.yaml`, `config/so101_my_follower_arm_calib.json`, `scripts/so101_staging/README_REAL_BRINGUP.md`.
 
 

@@ -146,8 +146,8 @@ dx = float(np.clip({dx_mm}, -18.0, 18.0)) / 1000.0
 dy = float(np.clip({dy_mm}, -18.0, 18.0)) / 1000.0
 dz = float(np.clip({pick_dz_mm}, -10.0, 15.0)) / 1000.0
 p_dyn = p_cp0 + np.array([dx, dy, dz])
-p_dyn_mid = p_dyn + np.array([0.0, 0.0, 0.018])
-p_dyn_app = p_dyn + np.array([0.0, 0.0, 0.042])
+p_dyn_mid = p_dyn + np.array([0.0, 0.0, 0.022])
+p_dyn_app = p_dyn + np.array([0.0, 0.0, 0.036])
 q_dyn_pick, e_pk, _ = kin.solve_ik(p_dyn, q_cp0, jaw_yr)
 q_dyn_mid, e_md, _ = kin.solve_ik(p_dyn_mid, q_dyn_pick, jaw_yr)
 q_dyn_app, e_ap, _ = kin.solve_ik(p_dyn_app, q_dyn_mid, jaw_yr)
@@ -189,15 +189,15 @@ bus = STSBus("/dev/so101")
 try:
     step("TRANSIT_HIGH", tk_th, dwell=0.20)
     # Trim deadband BEFORE descending so jaws are 100% centered straight above the bearing!
-    step("DYN_CONV_APP (+42)", tk_ap, dwell=0.20, do_trim=True, t_rounds=5, t_max=20, check=True)
+    step("DYN_CONV_APP (+36)", tk_ap, dwell=0.20, do_trim=True, t_rounds=6, t_max=28, check=True)
     if {hover_only}:
-        step("DYN_CONV_HOVER (+18)", tk_md, dwell=2.0, do_trim=True, t_rounds=4, t_max=16, check=True)
+        step("DYN_CONV_HOVER (+22)", tk_md, dwell=2.0, do_trim=True, t_rounds=6, t_max=28, check=True)
     elif {pick_only}:
-        step("DYN_CONV_MID (+18)", tk_md, dwell=0.15, do_trim=True, t_rounds=4, t_max=16, check=True)
+        step("DYN_CONV_MID (+22)", tk_md, dwell=0.15, do_trim=True, t_rounds=6, t_max=28, check=True)
         step("DYN_CONV_PICK", tk_pk, dwell=0.20, do_trim=True, t_rounds=5, t_max=18, check=True)
         step("GRIP_CLOSE", tk_cl, dwell=0.55)
         step("DYN_CONV_LIFT_MID", tk_md_cl, dwell=0.15)
-        step("DYN_CONV_LIFT (+42)", tk_lift, dwell=1.50)
+        step("DYN_CONV_LIFT (+36)", tk_lift, dwell=1.50)
         # Put bearing gently back on the belt for easy repeat practice!
         step("DYN_CONV_RETURN_MID", tk_md_cl, dwell=0.15)
         step("DYN_CONV_RETURN", tk_cl, dwell=0.20)
@@ -205,7 +205,7 @@ try:
         step("DYN_CONV_CLEAR_MID", tk_md, dwell=0.15)
         step("DYN_CONV_CLEAR", tk_ap, dwell=0.15)
     else:
-        step("DYN_CONV_MID (+18)", tk_md, dwell=0.15, do_trim=True, t_rounds=4, t_max=16, check=True)
+        step("DYN_CONV_MID (+22)", tk_md, dwell=0.15, do_trim=True, t_rounds=6, t_max=28, check=True)
         step("DYN_CONV_PICK", tk_pk, dwell=0.20, do_trim=True, t_rounds=5, t_max=18, check=True)
         step("GRIP_CLOSE", tk_cl, dwell=0.55)
         step("DYN_CONV_LIFT_MID", tk_md_cl, dwell=0.12)
@@ -239,11 +239,11 @@ finally:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--pocket", default="SLOT_A_P0")
-    ap.add_argument("--u-pick", type=float, default=1020.0)
-    ap.add_argument("--v-pick", type=float, default=339.5)
+    ap.add_argument("--u-pick", type=float, default=982.0)
+    ap.add_argument("--v-pick", type=float, default=328.5)
     ap.add_argument("--mm-per-px", type=float, default=0.230)
     ap.add_argument("--speed", type=int, default=180)
-    ap.add_argument("--grip-open-pick", type=int, default=2460)
+    ap.add_argument("--grip-open-pick", type=int, default=2500)
     ap.add_argument("--pick-dz-mm", type=float, default=0.0)
     ap.add_argument("--hover-only", action="store_true")
     ap.add_argument("--pick-only", action="store_true", help="Practice conveyor stop + dynamic 2D pick + lift + return to belt")
