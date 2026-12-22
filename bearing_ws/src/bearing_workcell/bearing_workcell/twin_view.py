@@ -21,6 +21,7 @@ from .twin_cell import DOBOT, DROP, HIDDEN, REACH, Objects, add_models, cup, fre
 LIGHTS = ('idle', 'moving', 'fault', 'done', 'online', 'estop', 'count_a', 'count_b', 'marker_seen')
 JOINTS = (*ARM, 'table_mount', *LIGHTS)
 LIFT = .014
+BEYOND_URDF = .15           # rad. The folded park and travel poses pass the drawing's limits a little
 LAMP_XY = {}
 
 
@@ -44,7 +45,7 @@ def indicators(space):
             shape(link, 'strip_'+str(i), (0, 0, -i*LIFT), (.009, .011), color, False)
 
 
-def scene(directory, yaw, namespace):
+def scene(directory, yaw, namespace, *, look=False, camera=False):
     root = ET.fromstring(world(True, directory, '608ZZ', suction=False, route_fixture=True, route_feed=True))
     root.set('version', '1.7')
     space = root.find('world')
@@ -66,6 +67,11 @@ def scene(directory, yaw, namespace):
     # them in place while joint readback still agrees. Show or hide whole models instead.
     tag(arm, 'pose', vec((0, 0, -1, 0, 0, 0)))
     tag(ET.SubElement(arm, 'link', name='display_root'), 'gravity', 'false')
+    # The real arm parks a little past the drawing's limits. Gazebo would stop short of it.
+    for name in ARM:
+        limit = arm.find(f"joint[@name='{name}']/axis/limit")
+        for key, sign in (('lower', -1), ('upper', 1)):
+            limit.find(key).text = str(float(limit.findtext(key))+sign*BEYOND_URDF)
     mount = arm.find("joint[@name='table_mount']")
     mount.find('parent').text = 'display_root'
     x, y, z = OFFSETS['so101_base']
@@ -83,6 +89,9 @@ def scene(directory, yaw, namespace):
             for name in ARM:
                 tag(element, 'joint_name', name)
     add_models(root, directory, namespace)
+    if look:
+        from . import field_look
+        field_look.dress(root, namespace, camera)
     return ET.tostring(root, encoding='unicode')
 
 
@@ -118,7 +127,9 @@ def receive(channel, last):
 
 @contextmanager
 def child(*cmd):
-    proc = subprocess.Popen(cmd, start_new_session=True)
+    # pip's OpenCV points Qt at its own plugins on import. gzclient cannot load them and exits.
+    env = {k: v for k, v in os.environ.items() if not k.startswith('QT_QPA_')}
+    proc = subprocess.Popen(cmd, start_new_session=True, env=env)
     try:
         yield proc
     finally:
@@ -133,7 +144,7 @@ def child(*cmd):
 
 class Movers:
     """Send object poses and check them against Gazebo's own model states."""
-    def __init__(self, node, namespace, yaw):
+    def __init__(self, node, namespace, yaw, rest=None):
         from gazebo_msgs.msg import LinkStates, ModelStates
         from gazebo_msgs.srv import SetEntityState
         from sensor_msgs.msg import JointState
@@ -144,7 +155,7 @@ class Movers:
         self.client = node.create_client(SetEntityState, namespace+'/set_entity_state')
         self.dobot = node.create_publisher(JointTrajectory, namespace+'/dobot/set_joint_trajectory', 1)
         node.create_subscription(ModelStates, namespace+'/model_states', self.models, 1)
-        self.yaw, self.tips = yaw, []
+        self.yaw, self.tips, self.rest = yaw, [], rest
         node.create_subscription(LinkStates, namespace+'/link_states', self.links, 1)
         node.create_subscription(JointState, namespace+'/dobot/joint_states', self.joints, 1)
 
@@ -183,7 +194,10 @@ class Movers:
 
     def update(self, state, now):
         from trajectory_msgs.msg import JointTrajectoryPoint
-        poses = self.objects.update(state, now)
+        lamps = self.rest.lamps(state, HIDDEN) if self.rest else {}
+        if self.rest:
+            state = self.rest.fill(state)
+        poses = {**self.objects.update(state, now), **lamps}
         shown = dict(zip(JOINTS, display(state), strict=True))
         poses['so101'] = (0., 0., shown['table_mount']-1., 0.)
         for name, (x, y) in LAMP_XY.items():
@@ -212,14 +226,30 @@ class Movers:
             self.arms = [*self.arms[-5:], list(state['dobot'])]
 
 
+def save(path, data):
+    """Replace the picture in one step, so a reader never sees half a frame."""
+    if data.startswith(b'\xff\xd8'):
+        part = path.with_name('.'+path.name+'.part')
+        part.write_bytes(data)
+        part.replace(path)
+
+
 def render(node, channel, server, client, args, namespace):
     import rclpy
-    from sensor_msgs.msg import JointState
+    from rclpy.qos import qos_profile_sensor_data
+    from sensor_msgs.msg import CompressedImage, JointState
     from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
     actual = None
     recent = []
-    movers = Movers(node, namespace, args.yaw)
+    rest = None
+    if args.look:
+        from .field_look import Rest
+        rest = Rest(args.arm_start)
+    movers = Movers(node, namespace, args.yaw, rest)
+    if args.picture:
+        node.create_subscription(CompressedImage, namespace+'/look/image_raw/compressed',
+                                 lambda msg: save(args.picture, bytes(msg.data)), qos_profile_sensor_data)
     next_check = monotonic()+2
 
     def feedback(msg):
@@ -249,8 +279,8 @@ def render(node, channel, server, client, args, namespace):
             if now-max(started, incoming[0]) > timeout('pick_place_action'):
                 raise TimeoutError('Observer process lost')
             state = incoming[1] if now-incoming[0] < BENCH['poll_ms']*3/1000 else {}
-        target = display(state)[:len(ARM)]
         movers.update(state, now)
+        target = display(rest.fill(state) if rest else state)[:len(ARM)]
         if now >= next_check:
             next_check = now+5
             worst = sorted(movers.checked.items(), key=lambda kv: -kv[1])[:3]
@@ -302,6 +332,9 @@ def main():
     parser.add_argument('--demo', action='store_true')
     parser.add_argument('--offsets', type=json.loads)
     parser.add_argument('--headless', action='store_true')
+    parser.add_argument('--look', action='store_true')
+    parser.add_argument('--picture', type=Path)
+    parser.add_argument('--arm-start', type=json.loads)
     args = parser.parse_args()
     if os.getenv('ROS_LOCALHOST_ONLY') != '1' or int(os.environ['ROS_DOMAIN_ID']) == NET['ros_domain_id']:
         parser.error('The visualizer requires an isolated localhost domain')
@@ -313,7 +346,7 @@ def main():
     with socket.socket(fileno=args.fd) as channel, TemporaryDirectory(prefix='cell-view-') as tmp:
         channel.setblocking(False)
         path = Path(tmp)/'observer.world'
-        path.write_text(scene(Path(tmp), args.yaw, namespace))
+        path.write_text(scene(Path(tmp), args.yaw, namespace, look=args.look, camera=bool(args.picture)))
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             os.environ['GAZEBO_MASTER_URI'] = 'http://127.0.0.1:'+str(sock.getsockname()[1])

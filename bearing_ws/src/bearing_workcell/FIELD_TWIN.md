@@ -36,6 +36,23 @@ python3 -m bearing_workcell.field_twin --view-domain 92 \
 
 젯슨이 중앙 RPi와 USB로만 연결되면 Wi-Fi 노트북은 `/so101/joint_states`를 직접 받지 못한다. 중앙 RPi의 ROS 환경에서 [joint_relay.py](bearing_workcell/joint_relay.py) 파일 하나를 실행하면 `/twin/so101_joint_states`로 넘겨준다. 화면은 두 토픽을 모두 구독하고, 측정 시각이 더 새로운 값만 쓴다.
 
+## 현장 사진과 같은 모습으로 보기
+
+`--look`을 붙이면 벽돌 작업대, 흰 상판, 컨베이어, 카메라 기둥과 TB3 통로를 2026-12-21 사진대로 그린다. 로봇, 트레이와 베어링은 위와 같은 실물 신호로 움직인다.
+
+```bash
+bash src/bearing_workcell/scripts/field_view twin --nominal --look --view-domain 92     # 실물 신호
+bash src/bearing_workcell/scripts/field_view twin --demo-cell --look --view-domain 92   # 모의 공정
+```
+
+- `--picture 파일.jpg`는 전경을 1280×720 JPEG로 계속 갱신한다. 대시보드가 이 파일을 읽는다. `--headless`와 함께 쓸 수 있다.
+- 신호가 없는 로봇은 숨기지 않고 마지막 자세나 대기 자세로 세워 둔다. **옆의 초록 표시가 켜진 로봇만 실물 신호로 움직인다.**
+- `--arm-start 틱6개`는 첫 실물 신호가 오기 전까지 소암을 세워 둘 자세다. 멈춘 소암에서 읽은 값을 넣는다. 읽은 순간의 자세일 뿐이므로 초록 표시는 켜지지 않는다.
+- `--dobot-page http://127.0.0.1:18090/api/status`는 파트 B의 두봇 조작 웹 화면에서 관절값을 0.25초마다 읽는다. 중앙 8090 포트를 SSH로 넘겨받아 쓴다. 상태 조회만 부르며, 다른 주소는 두봇을 움직이므로 거절한다. 웹 화면이 이동 중에는 답하지 않아 **이동이 끝난 뒤 자세가 바뀐다.** 홈을 잡기 전의 불가능한 자세는 버린다.
+- `--tb3-docked`는 TB3를 실제로 도킹 자리에 세운 뒤 붙인다. 처음 받은 `/odom`을 도킹 위치로 보고 마커 없이 바로 따라간다. 마커가 보이면 그 위치로 다시 맞춘다.
+- 도킹 마커를 받지 못해도 중앙이 `TRAY_LOADED`를 보고하면 TB3가 도킹 위치에 있다고 보고 `/odom`을 따른다. 이때 위치는 도킹 허용 오차만큼 다를 수 있다.
+- 배치는 [config/field_look.json](config/field_look.json)에 있다. 소암 위치는 실물에서 성공한 12칸 자세를 사진 속 트레이에 맞춰 구했고 평균 2.8 mm 어긋난다. 소암을 다시 고정해 12칸을 새로 티칭하면 이 값도 다시 구해야 한다.
+
 ## 표시와 한계
 
 | 화면 | 입력과 해석 |

@@ -3,18 +3,21 @@ import argparse
 from contextlib import contextmanager
 from datetime import datetime
 import json
-from math import atan2, degrees, hypot, isfinite
+from math import atan2, cos, degrees, hypot, isfinite, pi, radians, sin
 import os
 from pathlib import Path
 import socket
 import subprocess
 import sys
-from time import monotonic, time_ns
+from threading import Thread
+from time import monotonic, sleep, time_ns
+import urllib.request
 
 from .field_arm import _bounds
 from .settings import ARM, BENCH, CFG, NET, OFFSETS, STATES, timeout
 from .twin_belt import decode, endpoint
-from .twin_cell import DOBOT, Odometry, demo
+from .twin_cell import DOBOT, FORE, REAR, Odometry, demo
+from .twin_view import BEYOND_URDF
 
 PERIOD = BENCH['poll_ms'] / 1000
 FRAME = 'so101_base_link'
@@ -23,7 +26,6 @@ MARKER = '/amr/marker_pose'
 DOBOT_STATES, SUCTION, ODOM = '/dobot/joint_states', '/dobot/suction_active', '/odom'
 SLOTS = ('SLOT_A', 'SLOT_B')
 ARM_NODES = ('bearing_field_vision', 'bearing_ik_cell')
-BEYOND_URDF = .15           # rad. The folded park and travel poses pass the drawing's limits a little
 SLOT_STATES = ('READY_EMPTY', 'LOADING', 'FULL_WAIT', 'HANDOVER_LOCKED', 'ON_AMR', 'RETURNING_LOCKED')
 
 
@@ -63,10 +65,11 @@ def joint_stream(node, arm, *, idle_read=None):
 
 class Observations:
     """Independently expire observations on source wall time and local monotonic time."""
-    def __init__(self):
+    def __init__(self, docked=False):
         self.values = {}
         self.bounds = _bounds()
         self.odometry = Odometry()
+        self.docked = docked        # the operator says the TB3 stands at the dock when its odometry starts
 
     def accept(self, key, stamp, value, ttl):
         age = (time_ns()-stamp) / 1e9
@@ -147,13 +150,43 @@ class Observations:
     def snapshot(self):
         now = monotonic()
         rows = {key: value for key, (_, end, value) in self.values.items() if now < end}
-        base = self.odometry.base(rows.pop('odom', None), rows.get('marker'))
+        marker = rows.get('marker')
+        if marker is None and self.odometry.anchor is None and (
+                self.docked or rows.get('cell', ('', ''))[1] == 'TRAY_LOADED'):
+            marker = [0., 0., 0.]           # loaded means docked, within the docking tolerance
+        base = self.odometry.base(rows.pop('odom', None), marker)
         if base:
             rows['tb3'] = base
         return rows
 
 
-def observe(pipe, viewer, listen):
+def dobot_page(url, keep, period=.25):
+    """Joint angles from the Dobot teaching page of part B, which owns the serial port.
+
+    Only its status address is read: the page moves the arm from other GET addresses. It answers
+    after a motion ends, so ask one question at a time and never pile up requests.
+    """
+    if not url.endswith('/api/status'):
+        raise ValueError('Only the status address of the Dobot page may be read')
+    while True:
+        try:
+            with urllib.request.urlopen(url, timeout=25) as reply:
+                row = json.loads(reply.read(8192))['pose']
+            keep.update(stamp=time_ns(), joints=page_joints(row))
+        except (OSError, ValueError, KeyError, TypeError):
+            sleep(1)
+        sleep(period)
+
+
+def page_joints(row):
+    """Firmware degrees to the drawn joints, or None for a pose the arm cannot take (not homed yet)."""
+    a, b, c = (radians(float(row[k])) for k in ('j1', 'j2', 'j3'))
+    if not all(map(isfinite, (a, b, c))) or REAR*sin(b)+FORE*cos(c) < .06:
+        return None
+    return [a, b, pi/2+c-b, -c]
+
+
+def observe(pipe, viewer, listen, page=None, docked=False):
     import rclpy
     from geometry_msgs.msg import PoseStamped
     from rclpy.qos import DurabilityPolicy, QoSProfile
@@ -164,7 +197,9 @@ def observe(pipe, viewer, listen):
     from std_msgs.msg import Bool, String
     from .joint_relay import LATEST, NODE, RELAY
 
-    state = Observations()
+    state, seen = Observations(docked), {}
+    if page:
+        Thread(target=dobot_page, args=(page, seen), daemon=True).start()
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
         if listen:
             udp.bind(listen)
@@ -203,6 +238,8 @@ def observe(pipe, viewer, listen):
                         except BlockingIOError:
                             break
                         state.belt(data, peer[0])
+                if seen.get('joints'):
+                    state.accept('dobot', seen['stamp'], seen['joints'], timeout('camera_frame'))
                 payload = json.dumps([monotonic(), state.snapshot()], allow_nan=False).encode()
                 try:
                     pipe.send(payload)
@@ -269,18 +306,38 @@ def viewer_env(domain):
     return env
 
 
+def ticks(text):
+    values = [int(v) for v in text.split(',')]
+    if len(values) != len(ARM) or not all(lo-BEYOND_URDF <= (v-2048)*2*pi/4096 <= hi+BEYOND_URDF
+                                          for v, (lo, hi) in zip(values, _bounds())):
+        raise ValueError('Expected six encoder ticks inside the joint limits')
+    return values
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--view-domain', required=True, type=int, help='Unused localhost ROS domain')
     parser.add_argument('--headless', action='store_true')
     parser.add_argument('--config', type=Path, help='Same commissioned config.yaml as Jetson')
     parser.add_argument('--belt-listen', type=endpoint, metavar='IP:PORT')
+    parser.add_argument('--look', action='store_true', help='The photographed brick bench instead of the plain one')
+    parser.add_argument('--picture', type=Path, metavar='JPG', help='With --look, keep the overview in this file')
+    parser.add_argument('--tb3-docked', action='store_true',
+                        help='The TB3 stands at the dock now: follow /odom from there without a marker')
+    parser.add_argument('--dobot-page', metavar='URL', help='.../api/status of the Dobot teaching page')
+    parser.add_argument('--arm-start', type=ticks, metavar='T1,..,T6',
+                        help='With --look, encoder ticks to stand at until the first live sample')
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--demo', action='store_true', help='Synthetic display self-test, no field subscriptions')
     mode.add_argument('--demo-cell', action='store_true', help='Synthetic process story, no field subscriptions')
     mode.add_argument('--nominal', action='store_true', help='Live data drawn at the configured, unsurveyed positions')
     mode.add_argument('--survey', type=Path, help='Survey JSON from the field installation')
     args = parser.parse_args(argv)
+    if args.look and not (args.nominal or args.demo_cell) or (args.picture or args.arm_start) and not args.look:
+        parser.error('--look goes with --nominal or --demo-cell, --picture and --arm-start with --look')
+    if args.look:
+        from . import field_look
+        field_look.apply()
     try:
         env = viewer_env(args.view_domain)
         if args.demo or args.demo_cell:
@@ -310,13 +367,19 @@ def main(argv=None):
             cmd.extend(['--offsets', json.dumps(OFFSETS, allow_nan=False)])
         if args.headless:
             cmd.append('--headless')
+        if args.look:
+            cmd.append('--look')
+        if args.picture:
+            cmd.extend(['--picture', str(args.picture.resolve())])
+        if args.arm_start:
+            cmd.extend(['--arm-start', json.dumps(args.arm_start)])
         with subprocess.Popen(cmd, env=env, pass_fds=[receiver.fileno()]) as viewer:
             receiver.close()
             try:
                 if args.demo_cell:
                     play(sender, viewer)
                 elif not args.demo:
-                    observe(sender, viewer, args.belt_listen)
+                    observe(sender, viewer, args.belt_listen, args.dobot_page, args.tb3_docked)
                 else:
                     viewer.wait()
             except KeyboardInterrupt:

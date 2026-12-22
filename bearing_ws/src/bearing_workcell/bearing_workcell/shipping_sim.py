@@ -166,6 +166,8 @@ def view(eye, target):
 def wide(lines):
     """Camera position and target that show every line."""
     n = lines-1
+    if lines == 3:      # from the door corner: fills a 16:9 picture and no line hides another
+        return (5850., -6100., 4650.), (1350., 1750., 520.)
     return (2300.-700*n, -5000.-1100*n, 3000.+1500*n), (1150.+50*n, 1100.*n, 480.-60*n)
 
 
@@ -187,8 +189,9 @@ class Plant:
         try:
             for i in range(lines):
                 self.lines.append(Line(self, i+1, trays_per_box, boxes_per_pallet, real=live and i == 0))
-            # Everything enabled except the reference-frame arrows (FLAG_ROBODK_REFERENCES_VISIBLE).
-            self.rdk.setFlagsRoboDK(0xFFFF & ~0x4000)
+            # Everything enabled except the reference-frame arrows and the item tree, which covers the scene
+            # (FLAG_ROBODK_REFERENCES_VISIBLE, FLAG_ROBODK_TREE_VISIBLE); main() brings the tree back.
+            self.rdk.setFlagsRoboDK(0xFFFF & ~0x4000 & ~0x2000)
             self.rdk.Command('ShowText', 0)     # item names clutter the scene; main() restores this
             self.rdk.setViewPose(self.m.Mat(view(*wide(lines))))
         except BaseException:
@@ -742,7 +745,7 @@ def main(argv=None):
                         help='Synthetic trays with these bearing counts')
     parser.add_argument('--study', type=lambda v: [float(n) for n in v.split(',')], metavar='60,30,20',
                         help='Throughput for these tray intervals in seconds, no animation')
-    parser.add_argument('--tour', action='store_true', help='Move the camera and hide the item tree')
+    parser.add_argument('--tour', action='store_true', help='Move the camera')
     parser.add_argument('--lines', type=int, default=1, choices=range(1, 5), help='Lines, each with its own TB3')
     parser.add_argument('--interval', type=float, default=30.,
                         help='Seconds between trays on the virtual lines while line 1 follows the real TB3')
@@ -780,6 +783,7 @@ def main(argv=None):
         pass
     finally:
         plant.rdk.Command('ShowText', 1)
+        plant.rdk.setFlagsRoboDK(0xFFFF & ~0x4000)
         plant.rdk.Render(True)
         if args.tour:
             plant.rdk.Command('Tree', 'Visible')
