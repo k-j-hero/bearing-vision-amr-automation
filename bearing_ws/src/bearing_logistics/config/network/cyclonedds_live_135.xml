@@ -4,8 +4,7 @@
   <Domain id="any">
     <General>
       <Interfaces>
-        <NetworkInterface name="usb1" priority="default" multicast="default" />
-        <NetworkInterface name="wlan0" priority="default" multicast="default" />
+        <NetworkInterface address="192.168.110.135" priority="default" multicast="default" />
       </Interfaces>
       <AllowMulticast>false</AllowMulticast>
       <MaxMessageSize>65500B</MaxMessageSize>
@@ -13,9 +12,8 @@
     <Discovery>
       <ParticipantIndex>auto</ParticipantIndex>
       <Peers>
-        <Peer address="192.168.110.135" /> <!-- ③ Master RPi5 (wlan0) -->
-        <Peer address="192.168.55.100" />  <!-- ③ Master RPi5 (usb1 -> Jetson) -->
-        <Peer address="192.168.55.1" />    <!-- ② Jetson Orin Nano (USB-C) -->
+        <Peer address="192.168.110.135" /> <!-- ③ Master RPi5 (fixed Wi-Fi) -->
+        <Peer address="192.168.55.1" />    <!-- ② Jetson Orin Nano (via USB-C) -->
         <Peer address="192.168.110.172" /> <!-- ⑤ TB3 Waffle Pi -->
         <Peer address="192.168.110.105" /> <!-- ① Laptop (debug/dev) -->
       </Peers>

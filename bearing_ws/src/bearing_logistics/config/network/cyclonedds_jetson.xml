@@ -4,7 +4,7 @@
   <Domain id="any">
     <General>
       <Interfaces>
-        <NetworkInterface name="l4tbr0" priority="default" multicast="default" />
+        <NetworkInterface address="192.168.55.1" priority="default" multicast="default" />
       </Interfaces>
       <AllowMulticast>false</AllowMulticast>
       <MaxMessageSize>65500B</MaxMessageSize>
@@ -12,8 +12,9 @@
     <Discovery>
       <ParticipantIndex>auto</ParticipantIndex>
       <Peers>
-        <Peer address="192.168.55.1" />   <!-- ② Jetson Orin Nano -->
-        <Peer address="192.168.55.100" /> <!-- ③ Master RPi5 (usb1) -->
+        <Peer address="192.168.55.1" />    <!-- ② Jetson Orin Nano -->
+        <Peer address="192.168.110.135" /> <!-- ③ Master RPi5 (fixed Wi-Fi, via USB-C) -->
+        <Peer address="192.168.55.100" />  <!-- ③ Master RPi5 (usb1 fallback) -->
       </Peers>
     </Discovery>
   </Domain>
