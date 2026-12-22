@@ -8,6 +8,18 @@
 
 도메인 42에서 두 장치가 각각 34회 왕복 응답을 받았다. 중앙 Pi와 젯슨 사이의 ROS 2는 USB를 사용했다. Wi-Fi ROS 2 상대와의 통신, 실제 장비 기동 및 재부팅 후 자동 적용은 검증하지 않았다. 중앙 Docker의 기본 경로는 /ws/bearing_ws/src/bearing_logistics/config/network/cyclonedds_live.xml이다. 현재 기본 파일에는 젯슨 USB 주소가 없다.
 
+## 정정 · 무선 장비가 있으면 pi-wifi.xml을 쓴다
+
+pi-dual.xml은 중앙과 젯슨 사이에서만 쓸 수 있다. 실제 중앙에서 이 설정으로 100건을 보냈지만 무선 노트북은 0건을 받았다. 무선 장비가 중앙의 USB 주소로 응답하려 하기 때문이다.
+
+[pi-wifi.xml](pi-wifi.xml)은 무선 주소만 지정한다. 젯슨에는 중앙의 무선 주소로 가는 경로가 하나 필요하다. 재부팅하면 사라지는 임시 명령은 다음과 같다.
+
+```bash
+sudo ip route add 192.168.110.135 via 192.168.55.100
+```
+
+노트북 안에 만든 가상 네트워크에서 젯슨, 중앙, 무선 노트북의 통신을 확인했다. 실제 젯슨에서는 아직 시험하지 않았다.
+
 ## 중앙 Pi의 Modbus 오류와 수정 제안
 
 설치된 PyModbus 3.16.3에서 ModbusClientMixin.write_register() got an unexpected keyword argument 'slave'를 재현했다. 중앙 Pi의 ~/bearing_ws/src/bearing_logistics/bearing_logistics_py/modbus_client.py에서 ModbusTcpConveyorClient._write_cmd와 _read_status 두 곳이 대상이다. 이 버전에서는 write_register와 read_holding_registers 호출에 device_id=self.unit_id를 넘긴다. 이전 버전도 지원한다면 설치 버전의 함수 서명에 맞춰 인자를 선택한다. 쓰기가 실패했을 때 다른 인자로 명령을 재전송하는 방식은 피한다.

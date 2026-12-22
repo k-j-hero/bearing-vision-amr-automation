@@ -11,9 +11,24 @@ esac
 shift
 args=("$@"); set --
 source /opt/ros/humble/setup.bash
+# CycloneDDS is unpacked inside the repository on laptops where it is not installed system-wide.
+runtime="$work/../.vscode/ros-runtime/opt/ros/humble"
+if [ ! -e /opt/ros/humble/lib/librmw_cyclonedds_cpp.so ] && [ -e "$runtime/lib/librmw_cyclonedds_cpp.so" ]; then
+  export AMENT_PREFIX_PATH="$runtime:$AMENT_PREFIX_PATH"
+  export LD_LIBRARY_PATH="$runtime/lib:$runtime/lib/x86_64-linux-gnu:$LD_LIBRARY_PATH"
+fi
 source "$work/install/local_setup.bash"
 if [ -f "$HOME/turtlebot3_ws/install/local_setup.bash" ]; then source "$HOME/turtlebot3_ws/install/local_setup.bash"; fi
 if [ -f "$work/../.venv/bin/activate" ]; then source "$work/../.venv/bin/activate"; fi
-export PYTHONPATH="$here:$PYTHONPATH" ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-42}"
+export PYTHONPATH="$here:$PYTHONPATH" ROS_DOMAIN_ID="${FIELD_DOMAIN:-42}"  # not the shell's own domain
 export RMW_IMPLEMENTATION="${RMW_IMPLEMENTATION:-rmw_cyclonedds_cpp}"
+# The field network has no multicast: ask the central Pi and the TB3 directly.
+if [ -z "${CYCLONEDDS_URI:-}" ] && [ "${ROS_LOCALHOST_ONLY:-0}" != 1 ]; then
+  # Name the interface: with two networks up, CycloneDDS may pick the wrong one.
+  peers=""; first=${FIELD_PEERS:-192.168.110.135}; first=${first%% *}
+  own=$(ip -4 route get "$first" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+  if [ -z "$own" ]; then echo "No network route to $first" >&2; exit 1; fi
+  for ip in ${FIELD_PEERS:-192.168.110.135 192.168.110.172}; do peers+="<Peer address=\"$ip\"/>"; done
+  export CYCLONEDDS_URI="<CycloneDDS><Domain id=\"any\"><General><Interfaces><NetworkInterface address=\"$own\"/></Interfaces><AllowMulticast>false</AllowMulticast></General><Discovery><ParticipantIndex>auto</ParticipantIndex><Peers>$peers</Peers></Discovery></Domain></CycloneDDS>"
+fi
 exec python3 -m "bearing_workcell.$module" "${args[@]}"

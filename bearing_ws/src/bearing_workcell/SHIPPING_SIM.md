@@ -45,6 +45,9 @@ bash src/bearing_workcell/scripts/field_view ship --study 60,30,20,15       # �
 
 ## 시작 조건과 한계
 
+- `field_view`는 중앙(.135)과 TB3(.172)에 직접 접속을 요청하므로 중앙의 피어 목록에 이 노트북이 없어도 된다. 주소가 바뀌면 `FIELD_PEERS="주소 주소"`로 지정한다. ROS 도메인은 셸 설정과 관계없이 42를 쓰고, 시험할 때만 `FIELD_DOMAIN`으로 바꾼다.
+- 중앙에 젯슨 USB가 꽂혀 있으면 중앙이 USB 쪽 네트워크만 써서 무선으로는 신호가 오지 않는다. 중앙에 [pi-wifi.xml](field_handoff/20261222/network/pi-wifi.xml)을 적용해야 한다.
+- CycloneDDS가 시스템에 없으면 저장소의 `.vscode/ros-runtime`을 쓴다.
 - 중앙의 `amr_state`가 `TRAY_LOADED`에서 `MOVING_NEXT`로 바뀌면 도착으로 본다. 복귀 도킹 재시도나 중간에 켠 경우는 세지 않는다. 베어링 수는 중앙이 보고한 슬롯 수량이다.
 - 가상 TB3의 위치와 속도는 실제 주행과 다르다. 실물 하역 대기(기본 5초)보다 가상 작업이 길면 도착한 트레이를 차례로 처리한다.
 - 포장·출하 시간과 수량은 시뮬레이션 값이다. 실험 기록에 쓰지 않는다.
