@@ -1,4 +1,7 @@
-"""SO-101 single-turn STS3215 adapter. No auto-discovery, torque or EEPROM writes."""
+"""SO-101 single-turn STS3215 adapter. No auto-discovery or EEPROM writes.
+
+Torque is switched on in one place only: FieldArm.take_hold, at the present position.
+"""
 import argparse
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass
@@ -20,6 +23,7 @@ _SYNC_WRITE = 0x83
 _BROADCAST = 0xFE
 _FIRST, _LAST = 3, 66
 _GOAL = 42
+_TORQUE, _ACC = 40, 41
 
 
 class ArmFault(RuntimeError):
@@ -198,6 +202,11 @@ class _Bus:
                                                zip(_ids(ids), ticks, speeds, strict=True))
         self._send(_packet(_BROADCAST, _SYNC_WRITE, data), end)
 
+    def _bytes(self, ids, address, value, end):
+        """One byte to the same register of every motor. No acknowledgement: read back."""
+        data = bytes([address, 1]) + b''.join(bytes([i, value]) for i in _ids(ids))
+        self._send(_packet(_BROADCAST, _SYNC_WRITE, data), end)
+
 
 def _bounds():
     urdf = model()
@@ -346,6 +355,38 @@ class FieldArm:
             if not _settled(states, self.axes, ticks):
                 raise ArmFault('Confirm a stationary arm at taught clearance before startup')
             return angles
+
+    def take_hold(self, clear_ticks, reach, acceleration):
+        """Torque on where the arm already rests. Sends no other position.
+
+        The operator folds the arm by hand first. Every body axis must be within reach ticks
+        of the clear pose, so the first planned segment starts where it was checked.
+        """
+        with self._exclusive():
+            states, _ = self._sample(monotonic()+_period())
+            if any(s.moving for s in states):
+                raise ArmFault('Arm is moving. Hold it still and start again')
+            away = {n: s.tick-t for n, s, t in zip(ARM[:-1], states, clear_ticks)}
+            if max(map(abs, away.values())) > reach:
+                raise ArmFault(f'Fold the arm to the start pose first. Ticks away: {away}')
+            ticks = tuple(s.tick for s in states)
+            end = monotonic()+_period()
+            self._bus._bytes(self.ids, _ACC, acceleration, end)
+            self._bus._positions(self.ids, ticks, end, [20]*len(ticks))
+            ready, _ = self._sample(monotonic()+_period())
+            if (any(s.goal != t or s.goal_time or s.acceleration != acceleration for s, t in zip(ready, ticks))
+                    or max(abs(s.tick-t) for s, t in zip(ready[:-1], ticks)) > 10):
+                raise ArmFault('Start values not accepted, or the arm moved. Torque was not requested')
+            self._bus._bytes(self.ids, _TORQUE, 1, monotonic()+_period())
+            until = monotonic()+1.
+            while True:
+                states, angles = self._sample(monotonic()+_period())
+                if all(s.torque for s in states) and _settled(states, self.axes, ticks):
+                    _check_drive(states, self.axes)
+                    return angles
+                if monotonic() > until:
+                    raise ArmFault('Arm did not settle after torque on')
+                self._stopped.wait(_period())
 
     def _hold(self):
         # A new healthy sample is mandatory. Never reuse the last commanded endpoint.

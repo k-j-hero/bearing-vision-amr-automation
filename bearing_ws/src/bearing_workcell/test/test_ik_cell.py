@@ -135,9 +135,49 @@ def test_axes_arrive_together(fit):
         arm.move([a.angle(v) for a, v in zip(fit.axes, t.park)], deadline=monotonic()+5, speed=1000)
 
 
-def test_taught_mode_refuses_the_real_arm():
-    with pytest.raises(SystemExit):
-        C.main(['serve', 'x', '--servo', 'x', '--camera-model', 'x', '--camera', 'x', '--taught', 'x', '--real'])
+def test_real_arm_refuses_still_images():
+    base = ['serve', 'x', '--servo', 'x', '--camera-model', 'x', '--taught', 'x', '--real', '--camera']
+    for cameras in (['a.jpg', '--belt-camera', 'c.json'], ['/dev/video0', '--belt-camera', 'b.png']):
+        with pytest.raises(SystemExit):
+            C.main(base+cameras)
+
+
+@pytest.mark.parametrize('spot', range(4))
+def test_reject_path_is_clear_and_lands_in_the_drawn_area(fit, spot):
+    t = C.Taught(ROOT/'so101_field/data/pockets12.json', fit.axes)
+    with pytest.raises(C.CellError):
+        t.plan('NG_ZONE', spot)                 # nothing until the spots are calculated
+    t.reach_ng(fit)
+    walls = np.array([fit.tcp(t.pockets[s][i]['seat'])[0] for s, i in POCKETS])
+    previous = t.park
+    for n, (stage, q, *_) in enumerate(t.plan('NG_ZONE', spot)):
+        assert all(a.min_tick <= v <= a.max_tick for a, v in zip(fit.axes, q))
+        assert max(abs(np.array(q)-previous)) <= 1400
+        path = np.array([fit.tcp(np.array(previous)+(np.array(q)-previous)*f)[0] for f in np.linspace(0, 1, 40)])
+        if n >= 6:                              # after the pick: over a tray only well above its walls
+            near = np.min(np.linalg.norm(path[:, None, :2]-walls[None, :, :2], axis=2), axis=1) < .045
+            assert np.all(path[near, 2] > walls[:, 2].max()+.030)
+        if stage in ('LOWER', 'RAISE') and q != [*t.reject[spot]['high'], t.jaw['release']]:
+            assert max(np.hypot(*(path[:, :2]-path[-1, :2]).T)) < .006
+        previous = q
+    # Distances survive the frame change: the drawing has ng_zone this far from both trays.
+    drawn = np.array([C.pocket_xy(TRAYS, s, i) for s, i in POCKETS])
+    want = np.linalg.norm(drawn-(np.array(C.OFFSETS['ng_zone'][:2])+C.NG_SPOTS[spot]), axis=1)
+    got = np.linalg.norm(walls[:, :2]-fit.tcp(t.reject[spot]['seat'])[0][:2], axis=1)
+    assert np.max(np.abs(got-want)) < .012
+    with pytest.raises(C.CellError):
+        t.plan('NG_ZONE', 4)                    # full: never stack
+
+
+def test_reject_motion_completes(fit):
+    t = C.Taught(ROOT/'so101_field/data/pockets12.json', fit.axes)
+    t.reach_ng(fit)
+    arm = C.sim_arm(fit, t.park, lambda: True, friction=12, part=2208)
+    arm._estop = False
+    t.widen(arm)
+    phases = []
+    C.run(arm, t.plan('NG_ZONE', 0, (-1.4, 0.)), lambda p, _: phases.append(p), float('inf'), 700)
+    assert phases == ['APPROACH_PICK', 'GRASP', 'MOVE_PLACE', 'RELEASE'] and not arm.interrupted
 
 
 def test_no_total_limit_but_a_stuck_axis_still_stops(fit, monkeypatch):

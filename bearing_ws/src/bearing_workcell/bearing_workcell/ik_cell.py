@@ -3,6 +3,7 @@
 A bench alternative to field_host's taught routes, covering all twelve pockets. `fit` turns
 hand-guided poses into joint zeros and a base position. `serve` runs a simulated serial bus
 unless --real is given. There is no defect inspection here: use exp_tag dev_test only.
+NG_ZONE goals (wrong size, or NG from another inspector) go to four marked spots.
 """
 import argparse
 from dataclasses import dataclass
@@ -27,6 +28,9 @@ BELT_CLEAR, TRAY_CLEAR = .085, .055        # TCP height while travelling
 PARK = (.030, .165, .085)                  # between the two trays
 BELT_ROI = (895, 440, 1075, 715)           # px. The belt moved toward the arm on 2026-12-22
 GRIPPER_FRAME = (-.011, -.00002, .00587)   # URDF gripper_frame seen from our TCP, team IK reference
+NG_SPOTS = [(-.02, -.02), (.02, -.02), (-.02, .02), (.02, .02)]    # around ng_zone
+NG_DROP = .006                             # released this far above the table
+START_REACH = 60                           # ticks (5 deg) from the folded park at torque on
 SPEED, ACC = 500, 25                       # simulated drive. 300 exceeds 15 s at A6 and B3
 
 
@@ -323,6 +327,7 @@ class Taught:
         self.axes, self.speed, self.jaw, self.pick = axes, d['speed'], d['jaw'], d['pick']
         self.transit, self.belt, self.pockets = d['transit'], d['belt'], d['pockets']
         self.park = [*d['park'], self.jaw['release']]    # folded toward the belt, clear of both trays
+        self.acceleration, self.reject = d['acceleration'], []
 
     def widen(self, arm):
         """Shoulder lift and wrist flex up to the measured servo stops.
@@ -375,11 +380,36 @@ class Taught:
             raise CellError('JIG_GRASP_FAIL', f'No pick pose at {dx:+.1f}, {dy:+.1f} mm')
         return np.rint(q/STEP+2048).astype(int).tolist()
 
+    def reach_ng(self, fit, shift_mm=(0., 0., 0.)):
+        """Poses for the reject spots, never tried on the bench.
+
+        The taught arm frame is turned and moved against the drawing. Fit that on the twelve
+        pockets, then place the drawing's ng_zone with it. Height follows the reach, like the seats.
+        """
+        names = [(s, i) for s in self.pockets for i in range(6)]
+        seats = np.array([fit.tcp(self.pockets[s][i]['seat'])[0] for s, i in names])
+        drawn = np.array([pocket_xy(design_trays(), s, i) for s, i in names])
+        a, b = drawn-drawn.mean(0), seats[:, :2]-seats[:, :2].mean(0)
+        u, _, v = np.linalg.svd(a.T @ b)
+        turn = v.T @ np.diag([1, np.linalg.det(v.T @ u.T)]) @ u.T
+        far = np.hypot(*(seats[:, :2]-fit.base).T)
+        lift = np.polyfit(far, seats[:, 2]-SEAT_Z-GRIP_H, 1)
+        zone, shift = np.array(OFFSETS['ng_zone'][:2]), np.array(shift_mm)/1000
+        for spot in NG_SPOTS:
+            x, y = turn @ (zone+spot+shift[:2]-drawn.mean(0))+seats[:, :2].mean(0)
+            z = np.polyval(lift, hypot(x-fit.base[0], y-fit.base[1]))+GRIP_H+NG_DROP+shift[2]
+            seat, above, high = (fit.solve(x, y, h, 0, 10)[:5] for h in (z, z+.025, max(z+.025, .075)))
+            self.reject.append(dict(seat=seat, above=above, high=high, team='NG'))
+
+    def place(self, slot, idx):
+        table = {**self.pockets, 'NG_ZONE': self.reject}.get(slot, [])
+        if not 0 <= idx < len(table):
+            raise CellError('JIG_GRASP_FAIL', f'No free place {slot}/{idx}')
+        return table[idx]
+
     def plan(self, slot, idx, offset=(0., 0.)):
-        if slot not in self.pockets or not 0 <= idx < 6:
-            raise CellError('JIG_GRASP_FAIL', f'No pocket {slot}/{idx}')
+        p = self.place(slot, idx)
         wide, hold, free = (self.jaw[k] for k in ('pick', 'hold', 'release'))
-        p = self.pockets[slot][idx]
         pick, mid, over = (self.shifted(*offset, z) for z in (0., self.pick['mid_mm'], self.pick['above_mm']))
         return [('ABOVE', [*over, wide], (6, 28)), ('DESCEND', [*mid, wide], (6, 28)),
                 ('DESCEND', [*pick, wide], (5, 18)), ('GRASP', [*pick, hold]),
@@ -533,6 +563,8 @@ def serve(args):
     taught = Taught(args.taught, fit.axes) if args.taught else None
     if taught and args.speed:
         taught.speed = args.speed
+    if taught:
+        taught.reach_ng(fit, args.ng_shift_mm)
     park = taught.park if taught else fit.solve(*PARK, fit.jaw_open, 40)
     belt = Camera(args.belt_camera) if taught else None
     rclpy.init()
@@ -545,9 +577,13 @@ def serve(args):
     def permit():
         d = state['data']
         return (monotonic()-state['at'] < 2.5 and not d.get('estop_latched', True)
-                and d.get('cell_state') in ('PICK', 'PLACE_OK') and d.get('corridor_locked_by') == 'SO101')
+                and d.get('cell_state') in ('PICK', 'PLACE_OK', 'PLACE_NG') and d.get('corridor_locked_by') == 'SO101')
 
-    if args.real:
+    if args.real and taught:
+        arm = FieldArm(fit.axes, mode='real', permit=permit)
+        taught.widen(arm)
+        arm.take_hold(park, START_REACH, taught.acceleration)
+    elif args.real:
         if not all(v <= args.max_error_mm for v in json.loads(Path(args.fit).read_text())['held_out_mm'].values()):
             raise SystemExit('Held-out calibration error is above the limit')
         arm = FieldArm(fit.axes, mode='real', permit=permit)
@@ -562,6 +598,10 @@ def serve(args):
 
     def on_state(msg):
         state.update(data=json.loads(msg.data), at=monotonic())
+        # The master publishes /cell/emergency_stop only on a change. Before the first one,
+        # its state heartbeat says the same. An actual stop message always wins.
+        if arm._estop is None and state['data'].get('estop_latched') is False:
+            arm._estop = False
     node.create_subscription(String, '/cell/state', on_state, qos)
     node.create_subscription(Bool, '/cell/emergency_stop', arm.emergency, qos)
 
@@ -597,7 +637,7 @@ def serve(args):
     node.create_service(InspectPart, '/cell/inspect', inspect)
 
     class Pick(PickServer):
-        accepts = staticmethod(lambda g: routed_goal(g) and g.target_slot != 'NG_ZONE')
+        accepts = staticmethod(lambda g: routed_goal(g) and (g.target_slot != 'NG_ZONE' or taught is not None))
         total_limit = taught is None    # the proven speed needs over 20 s for one pocket
 
         def execute_goal(self, goal, feedback):
@@ -607,17 +647,23 @@ def serve(args):
             until = monotonic()+1.       # /cell/state PICK may arrive just after the goal
             while not permit() and monotonic() < until:
                 sleep(.02)
+            reject = goal.target_slot == 'NG_ZONE'
             try:
                 if taught:
-                    steps = taught.plan(goal.target_slot, goal.pocket_idx, memory['offset'])
-                    log.info(f'{goal.target_slot}/{goal.pocket_idx} = team '
-                             + taught.pockets[goal.target_slot][goal.pocket_idx]['team'])
+                    # The master owns the count. Clear the NG area before a new run.
+                    idx = state['data'].get('counters', {}).get('ng_total', 0) if reject else goal.pocket_idx
+                    steps = taught.plan(goal.target_slot, idx, memory['offset'])
+                    log.info(f'{goal.target_slot}/{idx} = team '+taught.place(goal.target_slot, idx)['team'])
                 else:
                     _, steps = plan(fit, trays, answer, goal.target_slot, goal.pocket_idx)
                 with port:
                     run(arm, steps, feedback, arm.deadline, taught.speed if taught else None)
                 if not args.real:
                     log.info('SIMULATED ARM: placement not measured')
+                    return 0.
+                if reject:              # nothing to measure there, but the belt must be empty
+                    if find_ring(belt.read()) is not None:
+                        raise PickFailure('JIG_GRASP_FAIL', 'A bearing is still on the belt')
                     return 0.
                 error = placed_error(memory['image'], camera.read(), view,
                                      pocket_xy(trays, goal.target_slot, goal.pocket_idx))
@@ -668,13 +714,15 @@ def main(argv=None):
     s.add_argument('--camera', required=True, help='V4L2 device or a still image')
     s.add_argument('--real', action='store_true')
     s.add_argument('--max-error-mm', type=float, default=5.)
-    s.add_argument('--taught', type=Path, help='Bench-proven pocket table. Simulated arm only for now')
+    s.add_argument('--taught', type=Path, help='Bench-proven pocket table')
     s.add_argument('--belt-camera', help='With --taught: team D435i settings JSON or a still image')
     s.add_argument('--speed', type=int, help='Ticks/s with --taught. Default: the proven speed')
+    s.add_argument('--ng-shift-mm', type=float, nargs=3, default=(0., 0., 0.), metavar=('X', 'Y', 'Z'),
+                   help='With --taught: bench correction of the calculated reject spots')
     args = ap.parse_args(argv)
-    if args.cmd == 'serve' and args.taught and args.real:
-        # Never run on hardware yet. The start (torque on at the folded park) is not written either.
-        ap.error('--taught has not been prepared for the real arm')
+    if args.cmd == 'serve' and args.real and any(
+            c and Path(c).suffix.lower() in ('.jpg', '.png') for c in (args.camera, args.belt_camera)):
+        ap.error('--real needs live cameras, not still images')
     if args.cmd == 'serve' and args.taught and not args.belt_camera:
         ap.error('--taught needs --belt-camera')
     if args.cmd == 'serve':

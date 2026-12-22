@@ -382,3 +382,65 @@ def test_readiness_faults_latch_without_writing(driver, wire, address, value):
     with pytest.raises(arm.ArmFault):
         driver.read_ready([0.]*6)
     assert driver.interrupted and not wire.output
+
+
+class LooseDouble(SerialDouble):
+    """Torque off. Obeys the one-byte and timed writes; optionally sags or ignores torque."""
+    def __init__(self, axes, sag=0, deaf=False):
+        super().__init__(axes)
+        self.sag, self.deaf, self.log = sag, deaf, []
+        for r in self.registers.values():
+            r[40], r[41] = 0, 0
+            struct.pack_into('<HHH', r, 42, 1500, 0, 0)         # stale goal far away
+            struct.pack_into('<H', r, 56, 2010)
+
+    def write(self, packet):
+        if packet[4] == 2:
+            return super().write(packet)
+        address, size = packet[5:7]
+        rows = [packet[k:k+size+1] for k in range(7, len(packet)-1, size+1)]
+        assert packet[2] == 254 and packet[4] == 131 and tuple(r[0] for r in rows) == self.ids
+        self.log.append((address, [bytes(r[1:]) for r in rows]))
+        for row in rows:
+            r = self.registers[row[0]]
+            if address != 40 or not self.deaf:
+                r[address:address+size] = row[1:]
+            if address == 42 and self.sag:
+                struct.pack_into('<H', r, 56, 2010+self.sag)
+        return len(packet)
+
+
+def loose(axes, monkeypatch, **kw):
+    fake = LooseDouble(axes, **kw)
+    monkeypatch.setattr(arm._Bus, 'open', lambda: arm._Bus(fake))
+    return fake, arm.FieldArm(axes, mode='real', permit=lambda: True)
+
+
+def test_torque_on_only_at_the_present_position(axes, monkeypatch):
+    fake, robot = loose(axes, monkeypatch)
+    robot.take_hold([2000]*6, 60, 7)
+    assert [a for a, _ in fake.log] == [41, 42, 40]             # torque last
+    assert all(struct.unpack('<HHH', row) == (2010, 0, 20) for row in fake.log[1][1])
+    assert not robot.interrupted
+    robot.close()
+
+
+def test_no_write_when_the_arm_is_not_folded(axes, monkeypatch):
+    fake, robot = loose(axes, monkeypatch)
+    with pytest.raises(arm.ArmFault, match='Fold the arm'):
+        robot.take_hold([2000, 1900, 2000, 2000, 2000, 2000], 60, 7)
+    assert not fake.log
+
+
+def test_no_torque_when_the_arm_sags_before_it(axes, monkeypatch):
+    fake, robot = loose(axes, monkeypatch, sag=11)
+    with pytest.raises(arm.ArmFault, match='Torque was not requested'):
+        robot.take_hold([2000]*6, 60, 7)
+    assert 40 not in [a for a, _ in fake.log]
+
+
+def test_ignored_torque_request_is_a_fault(axes, monkeypatch):
+    _, robot = loose(axes, monkeypatch, deaf=True)
+    with pytest.raises(arm.ArmFault, match='did not settle'):
+        robot.take_hold([2000]*6, 60, 7)
+    assert robot.interrupted
