@@ -26,6 +26,10 @@ def positive(name, value, *, integer=False):
     return value
 
 
+# Team bench run 2026-12-22: no stall from 500 to 2000 Hz, 9950 pulses in 6.23 s, 12 s limit.
+MAX_HZ, MAX_STEP_S = 2000, 12
+
+
 @dataclass(frozen=True)
 class Profile:
     """A measured, fixed-direction trapezoid. Time in seconds, frequency in Hz."""
@@ -53,8 +57,8 @@ class Profile:
         start = positive('start_hz', field['start_hz'])
         cruise = positive('cruise_hz', field['cruise_hz'])
         ramp = positive('ramp_pulses', field['ramp_pulses'], integer=True)
-        if (not start <= cruise <= cap <= 500 or 2*ramp >= count or
-                count >= deadline*cruise or io > 1 or deadline > 5):
+        if (not start <= cruise <= cap <= MAX_HZ or 2*ramp >= count or
+                count >= deadline*cruise or io > 1 or deadline > MAX_STEP_S):
             raise ValueError('Outside the field conveyor timing envelope')
         minimum = positive('min_phase_us', field['min_phase_us']) / 1e6
         if minimum > 0.5 / cruise:

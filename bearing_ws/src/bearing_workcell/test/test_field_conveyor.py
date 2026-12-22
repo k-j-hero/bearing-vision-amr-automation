@@ -76,15 +76,21 @@ def test_profile(config, measured):
 
 
 def test_frequency_ceiling(config, measured):
-    assert config['conveyor']['max_step_freq_hz'] == 500
-    profile = field.Profile.load(config, dict(measured, cruise_hz=500))
-    assert min(profile.periods()) == pytest.approx(1 / 500)
-    assert field.Profile.load(config, measured).cruise == measured['cruise_hz']
+    # Team values: real_cell_135_live.yaml and conveyor_calib.json, 200 mm in 6.228 s.
+    config['conveyor'].update(step_pulses=9950, max_step_freq_hz=2000)
+    config['timeouts_ms']['conveyor_step'] = 12000
+    live = dict(measured, confirmed_step_pulses=9950, start_hz=333, cruise_hz=2000, ramp_pulses=500)
+    profile = field.Profile.load(config, live)
+    assert min(profile.periods()) == pytest.approx(1 / 2000)
+    assert 4.9 < profile.nominal_seconds() < 6.3
     with pytest.raises(ValueError):
-        field.Profile.load(config, dict(measured, cruise_hz=500, min_phase_us=1001))
+        field.Profile.load(config, dict(live, min_phase_us=251))
+    config['timeouts_ms']['conveyor_step'] = 12001
+    with pytest.raises(ValueError):
+        field.Profile.load(config, live)
 
 
-@pytest.mark.parametrize('cap,cruise', [(350, 351), (500, 501), (501, 501)])
+@pytest.mark.parametrize('cap,cruise', [(350, 351), (2000, 2001), (2001, 2001)])
 def test_reject_frequency_over_limit(config, measured, cap, cruise):
     config['conveyor']['max_step_freq_hz'] = cap
     with pytest.raises(ValueError):
