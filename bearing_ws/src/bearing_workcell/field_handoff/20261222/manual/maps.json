@@ -1,0 +1,103 @@
+{
+  "shared_pick": {
+    "radius_px": null,
+    "max_delta_tick": null,
+    "observations": []
+  },
+  "A1": {
+    "pick": "shared_pick",
+    "place": {
+      "radius_px": null,
+      "max_delta_tick": null,
+      "observations": []
+    }
+  },
+  "A2": {
+    "pick": "shared_pick",
+    "place": {
+      "radius_px": null,
+      "max_delta_tick": null,
+      "observations": []
+    }
+  },
+  "A3": {
+    "pick": "shared_pick",
+    "place": {
+      "radius_px": null,
+      "max_delta_tick": null,
+      "observations": []
+    }
+  },
+  "A4": {
+    "pick": "shared_pick",
+    "place": {
+      "radius_px": null,
+      "max_delta_tick": null,
+      "observations": []
+    }
+  },
+  "A5": {
+    "pick": "shared_pick",
+    "place": {
+      "radius_px": null,
+      "max_delta_tick": null,
+      "observations": []
+    }
+  },
+  "A6": {
+    "pick": "shared_pick",
+    "place": {
+      "radius_px": null,
+      "max_delta_tick": null,
+      "observations": []
+    }
+  },
+  "B1": {
+    "pick": "shared_pick",
+    "place": {
+      "radius_px": null,
+      "max_delta_tick": null,
+      "observations": []
+    }
+  },
+  "B2": {
+    "pick": "shared_pick",
+    "place": {
+      "radius_px": null,
+      "max_delta_tick": null,
+      "observations": []
+    }
+  },
+  "B3": {
+    "pick": "shared_pick",
+    "place": {
+      "radius_px": null,
+      "max_delta_tick": null,
+      "observations": []
+    }
+  },
+  "B4": {
+    "pick": "shared_pick",
+    "place": {
+      "radius_px": null,
+      "max_delta_tick": null,
+      "observations": []
+    }
+  },
+  "B5": {
+    "pick": "shared_pick",
+    "place": {
+      "radius_px": null,
+      "max_delta_tick": null,
+      "observations": []
+    }
+  },
+  "B6": {
+    "pick": "shared_pick",
+    "place": {
+      "radius_px": null,
+      "max_delta_tick": null,
+      "observations": []
+    }
+  }
+}

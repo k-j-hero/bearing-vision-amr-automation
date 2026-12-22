@@ -1,0 +1,149 @@
+{
+  "version": 1,
+  "reviewed_for_automatic_motion": false,
+  "protected_cell_verified": false,
+  "protected_loading_verified": false,
+  "feeder_isolated": false,
+  "camera": "/dev/v4l/by-id/usb-Innomaker_Innomaker-U20CAM-720P_SN0001-video-index0",
+  "relay": {
+    "chip": null,
+    "offset": null,
+    "active_level": null
+  },
+  "match_min": 0.8,
+  "class_gap": 0.1,
+  "stable_px": 0.55,
+  "drift_px": 0.6,
+  "seat_px": 0.5,
+  "empty_mae": 12,
+  "step_interval_s": 0.04,
+  "supply_timeout_s": 60,
+  "cycle_timeout_s": 300,
+  "regions": {
+    "marker": [
+      [
+        560,
+        448
+      ],
+      [
+        645,
+        529
+      ],
+      [
+        647,
+        449
+      ],
+      [
+        560,
+        529
+      ]
+    ],
+    "base": [
+      [
+        918,
+        265
+      ],
+      [
+        1013,
+        329
+      ],
+      [
+        1042,
+        330
+      ]
+    ],
+    "pick": [
+      975,
+      503
+    ],
+    "A": [
+      [
+        570,
+        249
+      ],
+      [
+        789,
+        247
+      ],
+      [
+        570,
+        397
+      ],
+      [
+        796,
+        397
+      ]
+    ],
+    "B": [
+      [
+        582,
+        66
+      ],
+      [
+        777,
+        63
+      ],
+      [
+        584,
+        179
+      ],
+      [
+        781,
+        181
+      ]
+    ],
+    "pockets": {
+      "A1": [
+        620,
+        362
+      ],
+      "A2": [
+        683,
+        365
+      ],
+      "A3": [
+        746,
+        364
+      ],
+      "A4": [
+        623,
+        278
+      ],
+      "A5": [
+        685,
+        278
+      ],
+      "A6": [
+        746,
+        277
+      ],
+      "B1": [
+        629,
+        157
+      ],
+      "B2": [
+        683,
+        157
+      ],
+      "B3": [
+        737,
+        157
+      ],
+      "B4": [
+        631,
+        91
+      ],
+      "B5": [
+        685,
+        91
+      ],
+      "B6": [
+        740,
+        91
+      ]
+    }
+  },
+  "sha256": {},
+  "protected_tray_exchange_verified": false,
+  "tray_reload_timeout_s": 180
+}

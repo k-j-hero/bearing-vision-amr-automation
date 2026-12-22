@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "reviewed_for_automatic_motion": false,
+  "protected_cell_verified": false,
+  "feeder_isolated": false,
+  "camera": "/dev/v4l/by-id/usb-Innomaker_Innomaker-U20CAM-720P_SN0001-video-index0",
+  "relay": {
+    "chip": null,
+    "offset": null,
+    "active_level": null
+  },
+  "match_min": 0.8,
+  "class_gap": 0.1,
+  "stable_px": 0.55,
+  "drift_px": 0.6,
+  "seat_px": 0.5,
+  "empty_mae": 12,
+  "step_interval_s": 0.04,
+  "supply_timeout_s": 60,
+  "cycle_timeout_s": 300,
+  "regions": {
+    "marker": [
+      [
+        560,
+        448
+      ],
+      [
+        645,
+        529
+      ],
+      [
+        647,
+        449
+      ],
+      [
+        560,
+        529
+      ]
+    ],
+    "base": [
+      [
+        918,
+        265
+      ],
+      [
+        1013,
+        329
+      ],
+      [
+        1042,
+        330
+      ]
+    ],
+    "pick": [
+      979,
+      497
+    ],
+    "A": [
+      [
+        570,
+        249
+      ],
+      [
+        789,
+        247
+      ],
+      [
+        570,
+        397
+      ],
+      [
+        796,
+        397
+      ]
+    ],
+    "pockets": {
+      "A1": [
+        620,
+        362
+      ]
+    }
+  },
+  "sha256": {},
+  "a1_only": true
+}

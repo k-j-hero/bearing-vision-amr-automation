@@ -185,15 +185,26 @@ def probe(bus):
 
 
 def monitor(bus, label):
-    print("읽기 전용. 과거 빈 집게 자세와의 차이는 참고용입니다. 구동 목표가 아닙니다.")
+    print("읽기 전용. 과거 빈 집게 자세와의 차이는 참고용입니다. Enter로 종료.")
     print("순서", *AXES)
-    print("환산 후 최소 여유", min(margins(converted(label))), "틱. Enter로 종료")
+    reference = converted(label)
     while True:
-        q = sample(bus)
-        diff = [x - y for x, y in zip(q, converted(label))]
+        require(not any(values(bus, "Status")), "모터 상태 오류")
+        # Show out-of-range feedback so the operator can find a valid teaching pose.
+        # The teaching and movement paths still enforce check().
+        q = values(bus, "Present_Position")
+        require(all(0 <= tick < 4096 for tick in q), "단회전 관절값 오류")
+        diff = [actual - expected for actual, expected in zip(q, reference, strict=True)]
         m = margins(q)
+        details = []
+        for axis, tick, margin in zip(AXES, q, m, strict=True):
+            if margin < GUARD:
+                low = CAL[axis]["range_min"] + GUARD
+                high = CAL[axis]["range_max"] - GUARD
+                details.append(f"{axis} {tick}틱 (교시 {low}~{high}틱)")
+        teaching = " / ".join(details) or f"교시 범위 충족, 최소 여유 {min(m)}틱"
         print(
-            f"\r{label} {q}  차이 {diff}  최소 {AXES[m.index(min(m))]} {min(m)}틱  부하 {values(bus, 'Present_Load')}     ",
+            f"\r{label} {q}  과거 대비 {diff}  {teaching}  부하 {values(bus, 'Present_Load')}     ",
             end="",
             flush=True,
         )
@@ -334,6 +345,7 @@ def teach(bus, label, out):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--jetson-local", action="store_true", help="read from the local Jetson bus")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for cmd in ("review", "probe", "monitor", "capture", "teach", "check", "step"):
         p = sub.add_parser(cmd)
@@ -347,6 +359,8 @@ def main():
     args = ap.parse_args()
     if args.cmd == "review":
         return review()
+    if args.jetson_local:
+        require(args.cmd != "step", "젯슨에서 수동 기록과 판독만 지원합니다")
     if args.cmd in ("check", "step"):
         raw = args.file.read_bytes()
         doc = json.loads(raw)
@@ -360,7 +374,10 @@ def main():
         with device() as bus:
             run(bus, doc, profile)
         return
-    with device() as bus:
+    open_bus = device
+    if args.jetson_local:
+        from jetson_bus import device as open_bus
+    with open_bus() as bus:
         if args.cmd == "probe":
             probe(bus)
         elif args.cmd == "monitor":

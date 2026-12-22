@@ -1,0 +1,2 @@
+[CONV] Modbus TCP listening on 127.0.0.1:39842 (mock=True, steps=9950, reg[0]=CMD, reg[1]=FB)
+[CONV] DONE 9950 steps in 1.504s

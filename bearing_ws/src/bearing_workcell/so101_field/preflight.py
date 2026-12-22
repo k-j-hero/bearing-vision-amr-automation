@@ -89,8 +89,8 @@ def check_motors(r, data, profiles, start):
     r.put("motor.ticks", "INFO", dict(zip(AXES, q)))
 
 
-def live_data():
-    with device() as bus:
+def live_data(open_bus=None):
+    with (open_bus or device)() as bus:
         q = stable(bus)
         result = {a: {"tick": v} for a, v in zip(AXES, q)}
         for k, name in [
@@ -167,7 +167,7 @@ def inspect_jobs(r, d, cfg):
     return routes, profiles
 
 
-def inspect_vision(r, d, cfg, routes, profiles, online):
+def inspect_vision(r, d, cfg, routes, profiles, online, *, manual_feed=False):
     import cv2 as cv
 
     from alignment import LocalMap, Tracker, check_box, corrected, load_cell
@@ -216,7 +216,8 @@ def inspect_vision(r, d, cfg, routes, profiles, online):
                 for label in POCKETS:
 
                     def observe(label=label):
-                        vec = acquire(cam, tracker, label, "before", lambda: None, 1.6)
+                        mode = "transfer" if manual_feed else "before"
+                        vec = acquire(cam, tracker, label, mode, lambda: None, 1.6)
                         if label in pairs and label in routes:
                             x, y = pairs[label]
                             pick, place = x.apply(vec[:2]), y.apply(vec[2:4])
@@ -224,6 +225,7 @@ def inspect_vision(r, d, cfg, routes, profiles, online):
                             r.put(
                                 "correction." + label,
                                 "INFO",
+                                {"place": place.tolist()} if manual_feed else
                                 {"pick": pick.tolist(), "place": place.tolist()},
                             )
                         return vec
@@ -237,7 +239,7 @@ def inspect_vision(r, d, cfg, routes, profiles, online):
         r.attempt("contract", lambda: load_cell(d))
 
 
-def run(d, online=False, snapshot=False):
+def run(d, online=False, snapshot=False, *, open_bus=None, manual_feed=False, repeat=False):
     r = Report()
     cfg = r.attempt("cell.json", lambda: load(d / "cell.json"))
     if not isinstance(cfg, dict):
@@ -255,7 +257,12 @@ def run(d, online=False, snapshot=False):
             },
         )
         r.put("motor.expected", "INFO", PORT)
-    for key in ["reviewed_for_automatic_motion", "protected_cell_verified", "feeder_isolated"]:
+    checks = ["reviewed_for_automatic_motion", "protected_cell_verified", "feeder_isolated"]
+    if manual_feed:
+        checks.append("protected_loading_verified")
+    if repeat:
+        checks.append("protected_tray_exchange_verified")
+    for key in checks:
         if cfg.get(key) is not True:
             r.block("cell." + key, "현장 확인 기록 없음")
 
@@ -269,6 +276,8 @@ def run(d, online=False, snapshot=False):
         )
         line = parse_relay(spec)
         if online:
+            require(open_bus is None or spec.get("type") != "jetson_gpio",
+                    "젯슨 직결 시험에서는 젯슨 SSH 방호 입력을 열지 않습니다")
             require(cfg.get("protected_cell_verified") is True, "미검증 방호 포트 개방 생략")
             with site_contact(line) as pin:
                 for _ in range(5):
@@ -279,13 +288,18 @@ def run(d, online=False, snapshot=False):
     r.attempt("relay", feedback)
     jobs = r.attempt("jobs", lambda: inspect_jobs(r, d, cfg))
     routes, profiles = jobs or ({}, {})
-    r.attempt("vision", lambda: inspect_vision(r, d, cfg, routes, profiles, online))
+    r.attempt(
+        "vision", lambda: inspect_vision(r, d, cfg, routes, profiles, online, manual_feed=manual_feed)
+    )
     if online:
-        if sys.version_info < (3, 12):
-            r.block("python", "현장 LeRobot 30da8e68은 Python 3.12 이상 필요")
-        for mod in ("lerobot.motors.feetech", "scservo_sdk", "serial"):
+        modules = ("bearing_workcell.field_arm", "serial")
+        if open_bus is None:
+            if sys.version_info < (3, 12):
+                r.block("python", "현장 LeRobot 30da8e68은 Python 3.12 이상 필요")
+            modules = ("lerobot.motors.feetech", "scservo_sdk", "serial")
+        for mod in modules:
             r.attempt("import." + mod, lambda mod=mod: importlib.import_module(mod))
-        data = r.attempt("motor.read", live_data)
+        data = r.attempt("motor.read", lambda: live_data(open_bus))
     elif snapshot:
         r.put("history", "INFO", "12월 21일 보관 표본임. 현재 장치 상태 아님")
         from archive_check import historical

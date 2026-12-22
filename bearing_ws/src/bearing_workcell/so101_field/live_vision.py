@@ -10,6 +10,9 @@ import numpy as np
 from so101 import POCKETS, require
 
 
+FRAME_WAIT_S = 0.6
+
+
 def gray(frame):
     require(frame is not None and frame.shape[:2] == (720, 1280), "1280x720 탑뷰 필요")
     return frame.copy() if frame.ndim == 2 else cv.cvtColor(frame, cv.COLOR_BGR2GRAY)
@@ -71,7 +74,7 @@ class Camera:
         require(pair is not None and 0 <= time.monotonic() - pair[1] < 0.35, "영상 정지 또는 만료")
         return pair
 
-    def next(self, after, timeout=0.6):
+    def next(self, after, timeout=FRAME_WAIT_S):
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             require(self.error is None, self.error or "카메라 오류")
@@ -106,6 +109,10 @@ def find(frame, tpl, xy, r=10):
     )
 
 
+class SupplyUnconfirmed(ValueError):
+    """The supply image has not yet resolved to one stable bearing."""
+
+
 class Tracker:
     def __init__(self, empty, full, config):
         # empty = empty trays + source loaded. full = all seated + empty source.
@@ -114,7 +121,8 @@ class Tracker:
         self.rois = config["regions"]
         self.cfg = config
         self.tpl = {}
-        for key in ("marker", "base", "A", "B"):
+        labels = ["A1"] if config.get("a1_only") is True else POCKETS
+        for key in ["marker", "base", "A"] + ([] if labels == ["A1"] else ["B"]):
             pts = self.rois[key]
             require(
                 len(pts) >= 3 and len(set(map(tuple, pts))) == len(pts),
@@ -130,7 +138,7 @@ class Tracker:
                 score, bias = find(self.empty, ref, xy)
                 require(score > 0.99, "기준점 오류")
                 self.tpl[key].append((xy, ref, bias))
-        require(set(self.rois["pockets"]) == set(POCKETS), "12개 포켓 필요")
+        require(set(self.rois["pockets"]) == set(labels), "시험 대상 포켓 목록 불일치")
         xy = list(self.rois["pockets"].values())
         require(
             all(
@@ -145,7 +153,7 @@ class Tracker:
                 np.linalg.norm(self.shift(self.full, key)) <= config["stable_px"],
                 "두 기준 영상 불일치 " + key,
             )
-        for label in POCKETS:
+        for label in labels:
             xy = self.rois["pockets"][label]
             self.occupancy(self.empty, label, np.zeros(2), False)
             self.occupancy(self.full, label, np.zeros(2), True)
@@ -166,18 +174,36 @@ class Tracker:
         )
         return mid
 
-    def source(self, frame, marker):
+    def source(self, frame, marker, *, subpixel=False):
         xy = self.rois["pick"]
         estimates = []
         for size in (25, 9):
             tpl = patch(self.empty, xy, size)
             score, d = find(frame, tpl, xy)
-            require(score >= self.cfg["match_min"], "공급 베어링 미확인")
-            estimates.append(d - find(self.empty, tpl, xy)[1])
-        require(
-            np.linalg.norm(estimates[0] - estimates[1]) <= self.cfg["stable_px"],
-            "외곽과 내경 불일치",
-        )
+            estimate = d - find(self.empty, tpl, xy)[1]
+            if (subpixel or self.cfg.get("a1_only") is True) and score < self.cfg["match_min"]:
+                # Sharp metal edges may be displaced by a fraction of a pixel.
+                # Require coincident peaks from the raw and filtered patches.
+                if score <= 0:
+                    raise SupplyUnconfirmed("공급 베어링 원본 특징 부족")
+                half = size + 10 + 3  # search margin and Gaussian kernel radius
+                smooth = cv.GaussianBlur(patch(frame, xy, half), (7, 7), 1)
+                base = cv.GaussianBlur(patch(self.empty, xy, half), (7, 7), 1)
+                center = [half, half]
+                target = patch(base, center, size)
+                score, shift = find(smooth, target, center)
+                filtered = shift - find(base, target, center)[1]
+                if np.linalg.norm(filtered - estimate) > self.cfg["stable_px"]:
+                    raise SupplyUnconfirmed("공급 베어링 원본과 필터 위치 불일치")
+                # Recheck the raw template at subpixel alignment with the original threshold.
+                aligned = cv.getRectSubPix(frame, (2 * size, 2 * size), tuple(xy + estimate - 0.5))
+                raw_score = cv.matchTemplate(aligned, tpl, cv.TM_CCOEFF_NORMED)[0, 0]
+                score = min(score, float(raw_score))
+            if score < self.cfg["match_min"]:
+                raise SupplyUnconfirmed("공급 베어링 미확인")
+            estimates.append(estimate)
+        if np.linalg.norm(estimates[0] - estimates[1]) > self.cfg["stable_px"]:
+            raise SupplyUnconfirmed("외곽과 내경 불일치")
         return np.mean(estimates, axis=0)
 
     def absent(self, frame, marker):
@@ -206,18 +232,43 @@ class Tracker:
         bias = find((self.empty, self.full)[j], templates[j], xy)[1]
         require(np.linalg.norm(d - bias - shift) <= self.cfg["seat_px"], label + " 포켓 중심 편차")
 
+    def reload(self, frame, marker, base):
+        # The trays can be absent or partly loaded while they are being exchanged.
+        try:
+            trays = {slot: self.shift(frame, slot) for slot in "AB"}
+            for pocket in POCKETS:
+                self.occupancy(frame, pocket, trays[pocket[0]], False)
+        except ValueError:
+            return None
+        if not self.absent(frame, marker):
+            return None
+        return np.r_[base - marker, trays["A"] - base, trays["B"] - base]
+
     def observe(self, frame, label, mode):
         marker = self.shift(frame, "marker")
         require(np.linalg.norm(marker) <= self.cfg["stable_px"], "카메라 기준 이동")
         base = self.shift(frame, "base")
+        if mode == "reload":
+            return self.reload(frame, marker, base)
         tray = self.shift(frame, label[0])
-        self.occupancy(frame, label, tray, mode == "seated")
+        if mode == "all_seated":
+            other_slot = "A" if label[0] == "B" else "B"
+            by_slot = {label[0]: tray, other_slot: self.shift(frame, other_slot)}
+            for pocket in POCKETS:
+                self.occupancy(frame, pocket, by_slot[pocket[0]], True)
+        else:
+            self.occupancy(frame, label, tray, mode == "seated")
         source = np.zeros(2)
-        if mode == "before":
+        if mode in ("before", "manual_supply"):
             if self.absent(frame, marker):
                 return None
-            source = self.source(frame, marker) - base
-        elif mode == "seated":
+            try:
+                source = self.source(frame, marker, subpixel=mode == "manual_supply") - base
+            except SupplyUnconfirmed:
+                if mode != "manual_supply":
+                    raise
+                return None
+        elif mode in ("seated", "all_seated"):
             require(self.absent(frame, marker), "회수 후 공급부 비어 있지 않음")
         return np.r_[source, tray - base, base - marker, tray - marker]
 
@@ -229,20 +280,33 @@ def acquire(cam, tracker, label, mode, watch, timeout):
     data = []
     while time.monotonic() < until:
         watch()
-        seq, stamp, frame = cam.next(seq)
+        remaining = until - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            seq, stamp, frame = cam.next(seq, min(FRAME_WAIT_S, remaining))
+        except TimeoutError:
+            if time.monotonic() >= until:
+                break
+            raise
+        if time.monotonic() >= until:
+            break
         vec = tracker.observe(frame, label, mode)
         watch()
-        require(time.monotonic() - stamp < 0.35, "영상 처리 지연")
+        now = time.monotonic()
+        if now >= until:
+            break
+        require(now - stamp < 0.35, "영상 처리 지연")
         if vec is None:
             data.clear()
             continue
         data.append(vec)
         if len(data) == 3:
             result = np.median(data, axis=0)
-            require(
-                np.max(np.linalg.norm((np.array(data) - result).reshape(-1, 2), axis=1))
-                <= tracker.cfg["stable_px"],
-                "관측 위치 불안정",
-            )
-            return result
+            deviation = np.linalg.norm((np.array(data) - result).reshape(-1, 2), axis=1)
+            if deviation.max() <= tracker.cfg["stable_px"]:
+                return result
+            if mode not in ("manual_supply", "reload"):
+                raise ValueError("관측 위치 불안정")
+            data.pop(0)
     raise TimeoutError("공급 또는 관측 시간 초과")

@@ -1,0 +1,9 @@
+PyModbus 3.16.3
+write_register (self, address: 'int', value: 'int', *, device_id: 'int' = 1, no_response_expected: 'bool' = False) -> 'T'
+slave got an unexpected keyword argument 'slave'
+device_id 인자 전달 가능
+read_holding_registers (self, address: 'int', *, count: 'int' = 1, device_id: 'int' = 1, no_response_expected: 'bool' = False) -> 'T'
+slave got an unexpected keyword argument 'slave'
+device_id 인자 전달 가능
+master 왕복 응답 238
+수신 시각 차이 ms (통신 지연 포함) -3.776579 -3.485264 -3.174907

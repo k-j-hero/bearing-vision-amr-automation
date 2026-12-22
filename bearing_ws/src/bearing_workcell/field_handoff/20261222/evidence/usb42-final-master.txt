@@ -1,0 +1,3 @@
+master ROS 2 domain / 42 direct via USB, confirmed replies 34
+['bearing_link_master', 'bearing_link_jetson']
+local minus peer timestamp on receipt in ms min,median,max 3.679225 4.525526 7.746518

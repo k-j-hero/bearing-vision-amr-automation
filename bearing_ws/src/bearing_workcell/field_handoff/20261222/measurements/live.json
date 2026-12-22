@@ -1,0 +1,344 @@
+{
+  "calibration": {
+    "shoulder_pan": {
+      "id": 1,
+      "drive_mode": 0,
+      "homing_offset": -1859,
+      "range_min": 660,
+      "range_max": 3396
+    },
+    "shoulder_lift": {
+      "id": 2,
+      "drive_mode": 0,
+      "homing_offset": -1959,
+      "range_min": 840,
+      "range_max": 3216
+    },
+    "elbow_flex": {
+      "id": 3,
+      "drive_mode": 0,
+      "homing_offset": -1035,
+      "range_min": 852,
+      "range_max": 3080
+    },
+    "wrist_flex": {
+      "id": 4,
+      "drive_mode": 0,
+      "homing_offset": -1396,
+      "range_min": 855,
+      "range_max": 3196
+    },
+    "wrist_roll": {
+      "id": 5,
+      "drive_mode": 0,
+      "homing_offset": -918,
+      "range_min": 0,
+      "range_max": 4095
+    },
+    "gripper": {
+      "id": 6,
+      "drive_mode": 0,
+      "homing_offset": 1253,
+      "range_min": 2024,
+      "range_max": 3534
+    }
+  },
+  "samples": [
+    {
+      "shoulder_pan": {
+        "motor_id": 1,
+        "tick": 1042,
+        "goal": 0,
+        "moving": false,
+        "torque": false,
+        "speed": 0,
+        "acceleration": 0,
+        "goal_time": 0,
+        "homing_raw": 3907,
+        "low": 660,
+        "high": 3396
+      },
+      "shoulder_lift": {
+        "motor_id": 2,
+        "tick": 1432,
+        "goal": 0,
+        "moving": false,
+        "torque": false,
+        "speed": 0,
+        "acceleration": 0,
+        "goal_time": 0,
+        "homing_raw": 4007,
+        "low": 840,
+        "high": 3216
+      },
+      "elbow_flex": {
+        "motor_id": 3,
+        "tick": 2546,
+        "goal": 0,
+        "moving": false,
+        "torque": false,
+        "speed": 0,
+        "acceleration": 0,
+        "goal_time": 0,
+        "homing_raw": 3083,
+        "low": 852,
+        "high": 3080
+      },
+      "wrist_flex": {
+        "motor_id": 4,
+        "tick": 2801,
+        "goal": 0,
+        "moving": false,
+        "torque": false,
+        "speed": 0,
+        "acceleration": 0,
+        "goal_time": 0,
+        "homing_raw": 3444,
+        "low": 855,
+        "high": 3196
+      },
+      "wrist_roll": {
+        "motor_id": 5,
+        "tick": 2044,
+        "goal": 0,
+        "moving": false,
+        "torque": false,
+        "speed": 0,
+        "acceleration": 0,
+        "goal_time": 0,
+        "homing_raw": 2966,
+        "low": 0,
+        "high": 4095
+      },
+      "gripper": {
+        "motor_id": 6,
+        "tick": 2179,
+        "goal": 0,
+        "moving": false,
+        "torque": false,
+        "speed": 0,
+        "acceleration": 0,
+        "goal_time": 0,
+        "homing_raw": 1253,
+        "low": 2024,
+        "high": 3534
+      }
+    },
+    {
+      "shoulder_pan": {
+        "motor_id": 1,
+        "tick": 1042,
+        "goal": 0,
+        "moving": false,
+        "torque": false,
+        "speed": 0,
+        "acceleration": 0,
+        "goal_time": 0,
+        "homing_raw": 3907,
+        "low": 660,
+        "high": 3396
+      },
+      "shoulder_lift": {
+        "motor_id": 2,
+        "tick": 1432,
+        "goal": 0,
+        "moving": false,
+        "torque": false,
+        "speed": 0,
+        "acceleration": 0,
+        "goal_time": 0,
+        "homing_raw": 4007,
+        "low": 840,
+        "high": 3216
+      },
+      "elbow_flex": {
+        "motor_id": 3,
+        "tick": 2546,
+        "goal": 0,
+        "moving": false,
+        "torque": false,
+        "speed": 0,
+        "acceleration": 0,
+        "goal_time": 0,
+        "homing_raw": 3083,
+        "low": 852,
+        "high": 3080
+      },
+      "wrist_flex": {
+        "motor_id": 4,
+        "tick": 2801,
+        "goal": 0,
+        "moving": false,
+        "torque": false,
+        "speed": 0,
+        "acceleration": 0,
+        "goal_time": 0,
+        "homing_raw": 3444,
+        "low": 855,
+        "high": 3196
+      },
+      "wrist_roll": {
+        "motor_id": 5,
+        "tick": 2044,
+        "goal": 0,
+        "moving": false,
+        "torque": false,
+        "speed": 0,
+        "acceleration": 0,
+        "goal_time": 0,
+        "homing_raw": 2966,
+        "low": 0,
+        "high": 4095
+      },
+      "gripper": {
+        "motor_id": 6,
+        "tick": 2179,
+        "goal": 0,
+        "moving": false,
+        "torque": false,
+        "speed": 0,
+        "acceleration": 0,
+        "goal_time": 0,
+        "homing_raw": 1253,
+        "low": 2024,
+        "high": 3534
+      }
+    },
+    {
+      "shoulder_pan": {
+        "motor_id": 1,
+        "tick": 1042,
+        "goal": 0,
+        "moving": false,
+        "torque": false,
+        "speed": 0,
+        "acceleration": 0,
+        "goal_time": 0,
+        "homing_raw": 3907,
+        "low": 660,
+        "high": 3396
+      },
+      "shoulder_lift": {
+        "motor_id": 2,
+        "tick": 1432,
+        "goal": 0,
+        "moving": false,
+        "torque": false,
+        "speed": 0,
+        "acceleration": 0,
+        "goal_time": 0,
+        "homing_raw": 4007,
+        "low": 840,
+        "high": 3216
+      },
+      "elbow_flex": {
+        "motor_id": 3,
+        "tick": 2546,
+        "goal": 0,
+        "moving": false,
+        "torque": false,
+        "speed": 0,
+        "acceleration": 0,
+        "goal_time": 0,
+        "homing_raw": 3083,
+        "low": 852,
+        "high": 3080
+      },
+      "wrist_flex": {
+        "motor_id": 4,
+        "tick": 2801,
+        "goal": 0,
+        "moving": false,
+        "torque": false,
+        "speed": 0,
+        "acceleration": 0,
+        "goal_time": 0,
+        "homing_raw": 3444,
+        "low": 855,
+        "high": 3196
+      },
+      "wrist_roll": {
+        "motor_id": 5,
+        "tick": 2044,
+        "goal": 0,
+        "moving": false,
+        "torque": false,
+        "speed": 0,
+        "acceleration": 0,
+        "goal_time": 0,
+        "homing_raw": 2966,
+        "low": 0,
+        "high": 4095
+      },
+      "gripper": {
+        "motor_id": 6,
+        "tick": 2179,
+        "goal": 0,
+        "moving": false,
+        "torque": false,
+        "speed": 0,
+        "acceleration": 0,
+        "goal_time": 0,
+        "homing_raw": 1253,
+        "low": 2024,
+        "high": 3534
+      }
+    }
+  ],
+  "vision": [
+    {
+      "marker_shift_px": [
+        -0.029296716314849647,
+        -1.94829136134536
+      ],
+      "observed_pick_a1_px": [
+        [
+          978.7299959639106,
+          508.82135797745605
+        ],
+        [
+          619.9903621107966,
+          362.03006814165866
+        ]
+      ]
+    },
+    {
+      "marker_shift_px": [
+        -0.030240134018059805,
+        -1.9445091237925247
+      ],
+      "observed_pick_a1_px": [
+        [
+          978.7571925425793,
+          508.85427445144353
+        ],
+        [
+          619.9823939596743,
+          362.0422679870664
+        ]
+      ]
+    },
+    {
+      "marker_shift_px": [
+        -0.02902124394462824,
+        -1.953227255668411
+      ],
+      "observed_pick_a1_px": [
+        [
+          978.7296757801006,
+          508.8630817108358
+        ],
+        [
+          619.9761273501118,
+          362.028021504125
+        ]
+      ]
+    }
+  ],
+  "relay": {
+    "chip": null,
+    "offset": null,
+    "active_level": null
+  },
+  "target_writes": 0
+}

@@ -1,0 +1,6 @@
+live PICK and empty A1 pixels [978.62 509.22] [619.95 362.39]
+live PICK and empty A1 pixels [978.64 509.21] [619.95 362.35]
+live PICK and empty A1 pixels [978.62 509.23] [619.95 362.33]
+Innomaker estimate mm [193.28 -34.73] Test classification 608ZZ OK assumed
+A1 goal verified: bearing_interfaces.action.PickPlace_Goal(part_type='608ZZ', verdict='OK', target_slot='SLOT_A', pocket_idx=0, pick_x_m=0.19328264892101288, pick_y_m=-0.03472719341516495, pick_z_m=0.06700000166893005, pick_mode='DETERMINISTIC')
+SIMULATED response. No serial access or placement measurement.

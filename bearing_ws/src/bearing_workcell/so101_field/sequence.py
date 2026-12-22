@@ -22,9 +22,9 @@ from so101 import (
 from supervised import advance, check_profile, ready
 
 
-def load_job(folder):
+def load_job(folder, *, a1_only=False):
     job = []
-    for label in POCKETS:
+    for label in (["A1"] if a1_only else POCKETS):
         raw = (folder / (label + ".json")).read_bytes()
         route = json.loads(raw)
         validate(route, label)

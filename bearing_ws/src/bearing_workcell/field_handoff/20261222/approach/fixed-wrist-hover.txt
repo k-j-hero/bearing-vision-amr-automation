@@ -1,0 +1,5 @@
+start nominal world mm [158.8, -7.74, 88.87]
+height mm 88.87 solved 40 height above nominal board mm 28.87 axis excursions ticks [116, 246, 176, 0, 0] radial mm [181.6, 197.9] min joint margin 266 max FK error mm 0.0 target mm [191.44, -31.54, 88.87]
+height mm 90.0 solved 40 height above nominal board mm 30.0 axis excursions ticks [116, 240, 175, 0, 0] radial mm [181.6, 197.9] min joint margin 266 max FK error mm 0.0 target mm [191.44, -31.54, 90.0]
+height mm 95.0 solved 40 height above nominal board mm 35.0 axis excursions ticks [116, 215, 170, 0, 0] radial mm [181.6, 197.9] min joint margin 266 max FK error mm 0.0 target mm [191.44, -31.54, 95.0]
+Offline first-hover-only comparison. No executable motor goals.

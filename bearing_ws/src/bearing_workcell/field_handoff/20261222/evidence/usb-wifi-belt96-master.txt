@@ -1,0 +1,10 @@
+pymodbus 3.16.3 isolated loopback only
+Original client: ModbusClientMixin.write_register() got an unexpected keyword argument 'slave'
+Services: ['/bearing_link_check/inspect', '/bearing_link_check/pick_place/_action/cancel_goal', '/bearing_link_check/pick_place/_action/get_result', '/bearing_link_check/pick_place/_action/send_goal']
+[('/bearing_link_check/inspect', ['bearing_interfaces/srv/InspectPart']), ('/bearing_link_check/pick_place/_action/cancel_goal', ['action_msgs/srv/CancelGoal']), ('/bearing_link_check/pick_place/_action/get_result', ['bearing_interfaces/action/PickPlace_GetResult']), ('/bearing_link_check/pick_place/_action/send_goal', ['bearing_interfaces/action/PickPlace_SendGoal'])]
+start (True, 'Cell started')
+mock conveyor completed via Modbus in ms 1879
+Mock conveyance, simulated placement; isolated domain 96
+Result CYCLE_OK stages ['IDLE', 'INSPECT', 'PICK', 'PLACE_OK', 'IDLE', 'IDLE'] feed count 1
+{'SLOT_A': {'fsm': 'LOADING', 'count': 1, 'capacity': 6}, 'SLOT_B': {'fsm': 'READY_EMPTY', 'count': 0, 'capacity': 6}}
+paused True

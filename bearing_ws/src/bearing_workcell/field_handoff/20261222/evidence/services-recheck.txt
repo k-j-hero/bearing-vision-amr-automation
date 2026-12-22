@@ -1,0 +1,18 @@
+2026-12-22 10:34:56
+192.168.110.105 8000 [Errno 111] Connection refused
+192.168.110.141 5020 [Errno 111] Connection refused
+Conveyor Pi
+2026-12-22T10:34:56,966502169+09:00
+State Recv-Q Send-Q Local Address:Port Peer Address:PortProcess
+=== 4-Phase Req/Ack Self-Test (MockDriver) ===
+[CONV] DONE 9950 steps in 1.504s
+[CONV] CMD=2 (continuous) reserved -> FAULT
+SELF_TEST PASS: IDLE(0) -> MOVING(1) -> DONE(3, latched) -> IDLE(0) -> FAULT(2) -> IDLE(0)
+Central Pi
+State Recv-Q Send-Q Local Address:Port Peer Address:Port
+144:        resp = client.write_register(address=REG_CMD, value=value, slave=self.unit_id)
+150:        resp = client.read_holding_registers(address=REG_STATUS, count=1, slave=self.unit_id)
+PID                 COMMAND
+1740                sleep
+Laptop
+State Recv-Q Send-Q Local Address:Port Peer Address:PortProcess

@@ -167,6 +167,10 @@ class _Bus:
         _remaining(end)
 
     def sample(self, ids, end):
+        return tuple(state for state, _ in self.sample_frames(ids, end))
+
+    def sample_frames(self, ids, end):
+        """Retain the verified register block for standalone load monitoring."""
         count = _LAST - _FIRST + 1
         states = []
         self.port.reset_input_buffer()
@@ -180,7 +184,8 @@ class _Bus:
                 raise _link_error(f'Invalid or missing reply from motor {motor_id}')
             if reply[4]:
                 raise ArmFault(f'Motor {motor_id} error 0x{reply[4]:02x}')
-            states.append(_status(motor_id, reply[5:-1]))
+            payload = reply[5:-1]
+            states.append((_status(motor_id, payload), payload))
         return tuple(states)
 
     def _positions(self, ids, ticks, end):

@@ -1,9 +1,12 @@
 """In-memory software tests, never open any Linux device."""
 
+import io
 import json
 import tempfile
 import time
 import unittest
+from contextlib import nullcontext, redirect_stdout
+from itertools import chain
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,7 +14,7 @@ import cv2 as cv
 import numpy as np
 
 from alignment import corrected, digest, field_files, load_cell
-from automatic import Runtime
+from automatic import Runtime, check_repeat, session
 from live_vision import Camera, Tracker
 from so101 import AXES, POCKETS
 from test_lab import Fake, example
@@ -219,30 +222,50 @@ class LiveTests(unittest.TestCase):
             unit.batch(job)
         self.assertEqual(len(servo.writes), 3)
 
+    def batch_frames(self, cfg, lost_at_end=None, *, manual_feed=False):
+        current = self.empty.copy()
+        if manual_feed:
+            waiting = current.copy()
+            waiting[410:490, 720:800] = self.full[410:490, 720:800]
+            for _ in range(36):
+                yield waiting
+            yield waiting
+            uncertain = waiting.copy()
+            uncertain[410:490, 720:800] = 240
+            yield uncertain
+        else:
+            for _ in range(36):
+                yield current
+        for p in POCKETS:
+            # A2 is supplied after two consecutive empty-source frames.
+            if p == "A2":
+                waiting = current.copy()
+                waiting[410:490, 720:800] = self.full[410:490, 720:800]
+                yield waiting
+                yield waiting
+            for _ in range(6):
+                yield current
+            x, y = cfg["regions"]["pockets"][p]
+            current = current.copy()
+            current[y - 17 : y + 17, x - 17 : x + 17] = self.full[
+                y - 17 : y + 17, x - 17 : x + 17
+            ]
+            if p == POCKETS[-1] and lost_at_end is not None:
+                x, y = cfg["regions"]["pockets"][lost_at_end]
+                current[y - 17 : y + 17, x - 17 : x + 17] = self.empty[
+                    y - 17 : y + 17, x - 17 : x + 17
+                ]
+            current[410:490, 720:800] = self.full[410:490, 720:800]
+            for _ in range(3):
+                yield current
+            current = current.copy()
+            current[410:490, 720:800] = self.empty[410:490, 720:800]
+
     def test_12_measured_cycles(self):
         cfg, tr, job = self.job()
         servo = Servos()
         log = []
-
-        def frames():
-            current = self.empty.copy()
-            for _ in range(36):
-                yield current
-            for p in POCKETS:
-                for _ in range(6):
-                    yield current
-                x, y = cfg["regions"]["pockets"][p]
-                current = current.copy()
-                current[y - 17 : y + 17, x - 17 : x + 17] = self.full[
-                    y - 17 : y + 17, x - 17 : x + 17
-                ]
-                current[410:490, 720:800] = self.full[410:490, 720:800]
-                for _ in range(3):
-                    yield current
-                current = current.copy()
-                current[410:490, 720:800] = self.empty[410:490, 720:800]
-
-        cam = Source(frames())
+        cam = Source(self.batch_frames(cfg))
         cam.frame = self.empty
         unit = Runtime(servo, cam, tr, cfg, lambda: None, lambda event, **k: log.append((event, k)))
         with patch("time.sleep"):
@@ -251,6 +274,129 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(min(q["gripper"] for q in servo.writes), 2180)
         self.assertEqual(len([k for ev, k in log if ev == "reached"]), 132)
         self.assertEqual(log[-1][0], "complete")
+
+    def test_manual_supply_waits_then_fills_in_order(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            fixtures(folder)
+            cfg_file = folder / "cell.json"
+            cfg = json.loads(cfg_file.read_text())
+            cfg["protected_loading_verified"] = True
+            cfg_file.write_text(json.dumps(cfg))
+            loaded = load_cell(folder)
+            bus = Servos()
+            frames = self.batch_frames(cfg, manual_feed=True)
+            # Both the preliminary check and the check after confirmation see an empty source.
+            prefix = [next(frames) for _ in range(36)]
+            cam = Source(chain(prefix, prefix, frames))
+            cam.frame = prefix[0]
+            next_frame = cam.next
+
+            def monitored_frame(*args):
+                if cam.seq < 74:
+                    self.assertFalse(bus.writes)
+                return next_frame(*args)
+
+            cam.next = monitored_frame
+
+            def confirm(prompt):
+                self.assertIn("RUN MANUAL FEED", prompt)
+                self.assertFalse(bus.writes)
+                return "RUN MANUAL FEED"
+
+            output = io.StringIO()
+            with (
+                patch("automatic.Camera", return_value=nullcontext(cam)),
+                patch("automatic.site_contact", return_value=nullcontext(lambda: True)),
+                patch("sys.stdin.isatty", return_value=True),
+                patch("builtins.input", side_effect=confirm),
+                patch.object(output, "isatty", return_value=True),
+                patch("time.sleep"),
+                redirect_stdout(output),
+            ):
+                session(folder, loaded, run=True,
+                        open_bus=lambda: nullcontext(bus), manual_feed=True)
+            records = [json.loads(line) for line in output.getvalue().splitlines()
+                       if line.startswith("{")]
+            events = [(record.pop("event"), record) for record in records]
+            for _, record in events:
+                del record["t_ns"]
+        checkpoints = [
+            (event, d["pocket"]) for event, d in events
+            if event in {"waiting_for_bearing", "confirmed"}
+        ]
+        self.assertEqual(checkpoints, [
+            (event, pocket) for pocket in POCKETS for event in ("waiting_for_bearing", "confirmed")
+        ])
+        self.assertEqual(events[-1], ("complete", {"count": 12}))
+
+    def test_manual_supply_rejects_unverified_loading_access(self):
+        cfg, tracker, job = self.job()
+        with patch("automatic.monitored_relay") as relay:
+            with self.assertRaisesRegex(ValueError, "투입구 검증"):
+                session(None, (cfg, tracker, job), run=True, manual_feed=True)
+            relay.assert_not_called()
+
+    def test_repeat_waits_without_writes_until_both_trays_are_empty(self):
+        cfg, tracker, job = self.job()
+        cfg.update(protected_tray_exchange_verified=True, tray_reload_timeout_s=60)
+        servo = Servos()
+        empty = self.empty.copy()
+        empty[410:490, 720:800] = self.full[410:490, 720:800]
+        partial = self.full.copy()
+        for pocket in POCKETS[:6]:
+            x, y = cfg["regions"]["pockets"][pocket]
+            partial[y-17:y+17, x-17:x+17] = empty[y-17:y+17, x-17:x+17]
+        events = []
+
+        class Finished(Exception):
+            pass
+
+        def frames():
+            yield from self.batch_frames(cfg, manual_feed=True)
+            last_write = len(servo.writes)
+            # Both full, only one empty, and two empty frames are each insufficient.
+            for frame in (self.full, partial, empty, empty, partial, empty, empty, empty):
+                self.assertEqual(len(servo.writes), last_write)
+                yield frame
+            yield from self.batch_frames(cfg, manual_feed=True)
+
+        def log(event, **details):
+            events.append((event, details))
+            if event == "complete" and sum(e == "complete" for e, _ in events) == 2:
+                raise Finished
+
+        cam = Source(frames())
+        cam.frame = empty
+        rt = Runtime(servo, cam, tracker, cfg, lambda: None, log, manual_feed=True)
+        review = []
+        with patch("time.sleep"), self.assertRaises(Finished):
+            rt.repeat(job, lambda: review.append(True))
+        self.assertEqual(review, [True])
+        self.assertEqual([d["pocket"] for e, d in events if e == "confirmed"], POCKETS * 2)
+        self.assertEqual(sum(e == "empty_trays_confirmed" for e, _ in events), 1)
+
+    def test_repeat_checks_boundary_before_first_goal(self):
+        cfg, _, job = self.job()
+        with self.assertRaisesRegex(ValueError, "트레이를 교환"):
+            check_repeat(cfg, job)
+        cfg.update(protected_tray_exchange_verified=True, tray_reload_timeout_s=60)
+        job[-1][0]["segments"]["RETURN"][-1] = job[0][0]["segments"]["START"][0].copy()
+        job[-1][0]["segments"]["RETURN"][-1][0] += 1
+        with self.assertRaisesRegex(ValueError, "B6 복귀점"):
+            check_repeat(cfg, job)
+
+    def test_batch_rejects_missing_earlier_bearing_at_final_check(self):
+        cfg, tr, job = self.job()
+        bus = Servos()
+        cam = Source(self.batch_frames(cfg, lost_at_end="A1"))
+        cam.frame = self.empty
+        events = []
+        rt = Runtime(bus, cam, tr, cfg, lambda: None, lambda event, **d: events.append((event, d)))
+        with patch("time.sleep"), self.assertRaisesRegex(ValueError, "A1.*점유"):
+            rt.batch(job)
+        self.assertEqual([d["pocket"] for ev, d in events if ev == "confirmed"], POCKETS[:-1])
+        self.assertNotIn("complete", [ev for ev, d in events])
 
     def test_seat_failure_blocks_next(self):
         cfg, tr, job = self.job()

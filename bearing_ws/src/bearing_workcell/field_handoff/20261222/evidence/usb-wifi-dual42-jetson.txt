@@ -1,0 +1,3 @@
+jetson ROS 2 domain / 42 direct via USB, confirmed replies 34
+['bearing_link_jetson']
+local minus peer timestamp on receipt in ms min,median,max 4.29895 4.658776 5.167345

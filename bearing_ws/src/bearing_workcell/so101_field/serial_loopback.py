@@ -1,4 +1,4 @@
-"""Linux PTY only. Exercise the installed LeRobot API, never a real serial port."""
+"""Exercise LeRobot or Jetson transport exclusively on a Linux PTY."""
 
 import os
 import pty
@@ -9,11 +9,12 @@ import tty
 from unittest.mock import patch
 
 import so101
-from so101 import AXES, ROOT, load, values
+from so101 import AXES, CAL, ROOT, load, values
 from supervised import move
 
 
-def run(full=False):
+def run(full=False, *, jetson_a1=False, jetson_manual=False, repeat=False):
+    jetson_manual = jetson_manual or repeat
     master, slave = pty.openpty()
     tty.setraw(slave)
     path = os.ttyname(slave)
@@ -23,12 +24,17 @@ def run(full=False):
     regs = {}
     for i, axis in enumerate(AXES, 1):
         raw = stored[axis]
+        calibration = CAL[axis]
+        offset = calibration["homing_offset"]
+        # Keep the synthetic snapshot valid for the active calibration, even
+        # when the historical readback file describes a different one.
+        raw["tick"] = min(max(raw["tick"], calibration["range_min"]), calibration["range_max"])
         regs[i] = bytearray(128)
         for j, v in [
             (3, 777),
-            (9, raw["low"]),
-            (11, raw["high"]),
-            (31, raw["homing_raw"]),
+            (9, calibration["range_min"]),
+            (11, calibration["range_max"]),
+            (31, offset if offset >= 0 else 2048 - offset),
             (56, raw["tick"]),
         ]:
             struct.pack_into("<H", regs[i], j, v)
@@ -78,7 +84,17 @@ def run(full=False):
 
         with ExitStack() as stack:
             with patch.object(so101, "PORT", path):
-                bus = stack.enter_context(so101.device())
+                if jetson_a1 or jetson_manual:
+                    import serial
+                    from bearing_workcell import field_arm
+                    from jetson_bus import JetsonBus
+
+                    port = stack.enter_context(serial.Serial(path, baudrate=field_arm._BAUD,
+                                                             timeout=field_arm._period()))
+                    bus = JetsonBus(field_arm._Bus(port), field_arm._period(), allow_goals=True)
+                    so101.identify(bus)
+                else:
+                    bus = stack.enter_context(so101.device())
                 import tempfile
                 from contextlib import nullcontext
                 from pathlib import Path
@@ -108,15 +124,28 @@ def run(full=False):
                 assert move(bus, last, target)
                 assert values(bus, "Present_Position") == target
             assert packets.count(131) == 1
-            if full:
+            if full or jetson_a1 or jetson_manual:
                 for a, x in enumerate(last, 1):
                     regs[a][41] = 10
                     regs[a][46] = 10
                     for j in (42, 56):
                         struct.pack_into("<H", regs[a], j, x)
-                from demo import simulate
+                if jetson_a1:
+                    from test_a1 import Trial
 
-                simulate(bus)
+                    trial = Trial()
+                    try:
+                        trial.setUp()
+                        events = trial.launch("RUN A1", trial.full, virtual_bus=bus)
+                        assert [e["pocket"] for e in events if e["event"] == "confirmed"] == ["A1"]
+                        assert events[-1]["count"] == 1 and events[-1]["event"] == "complete"
+                        print("PTY only. Jetson transport, one A1 cycle complete.")
+                    finally:
+                        trial.doCleanups()
+                else:
+                    from demo import simulate
+
+                    simulate(bus, manual_feed=jetson_manual, repeat=repeat)
         print("PTY only. Packet counts", {n: packets.count(n) for n in set(packets)})
     finally:
         stopped.set()
@@ -128,4 +157,9 @@ def run(full=False):
 if __name__ == "__main__":
     import sys
 
-    run("--batch" in sys.argv)
+    run(
+        "--batch" in sys.argv,
+        jetson_a1="--jetson-a1" in sys.argv,
+        jetson_manual="--jetson-manual" in sys.argv,
+        repeat="--jetson-repeat" in sys.argv,
+    )

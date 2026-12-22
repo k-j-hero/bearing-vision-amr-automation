@@ -1,0 +1,204 @@
+[
+  {
+    "code": "devices",
+    "state": "INFO",
+    "detail": {
+      "/dev/serial/by-id": [
+        "usb-1a86_USB_Single_Serial_5B14030035-if00"
+      ],
+      "/dev/v4l/by-id": [
+        "usb-Intel_R__RealSense_TM__Depth_Camera_435i_Intel_R__RealSense_TM__Depth_Camera_435i_302643060447-video-index1",
+        "usb-Intel_R__RealSense_TM__Depth_Camera_435i_Intel_R__RealSense_TM__Depth_Camera_435i_302643060447-video-index0",
+        "usb-Intel_R__RealSense_TM__Depth_Camera_435i_Intel_R__RealSense_TM__Depth_Camera_435i_302643060447-video-index3",
+        "usb-Intel_R__RealSense_TM__Depth_Camera_435i_Intel_R__RealSense_TM__Depth_Camera_435i_302643060447-video-index2",
+        "usb-Innomaker_Innomaker-U20CAM-720P_SN0001-video-index1",
+        "usb-Innomaker_Innomaker-U20CAM-720P_SN0001-video-index0"
+      ]
+    }
+  },
+  {
+    "code": "motor.expected",
+    "state": "INFO",
+    "detail": "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5B14030035-if00"
+  },
+  {
+    "code": "cell.reviewed_for_automatic_motion",
+    "state": "BLOCK",
+    "detail": "현장 확인 기록 없음"
+  },
+  {
+    "code": "cell.protected_cell_verified",
+    "state": "BLOCK",
+    "detail": "현장 확인 기록 없음"
+  },
+  {
+    "code": "cell.feeder_isolated",
+    "state": "BLOCK",
+    "detail": "현장 확인 기록 없음"
+  },
+  {
+    "code": "cell.protected_loading_verified",
+    "state": "BLOCK",
+    "detail": "현장 확인 기록 없음"
+  },
+  {
+    "code": "cell.protected_tray_exchange_verified",
+    "state": "BLOCK",
+    "detail": "현장 확인 기록 없음"
+  },
+  {
+    "code": "relay",
+    "state": "BLOCK",
+    "detail": "Verify permit GPIO device, line offset and active level"
+  },
+  {
+    "code": "route.missing",
+    "state": "BLOCK",
+    "detail": "실측 경로 없음 A1, A2, A3, A4, A5, A6, B1, B2, B3, B4, B5, B6"
+  },
+  {
+    "code": "route.review",
+    "state": "BLOCK",
+    "detail": "A1, A2, A3, A4, A5, A6, B1, B2, B3, B4, B5, B6 실물 접촉 범위 미검증"
+  },
+  {
+    "code": "files.hash",
+    "state": "BLOCK",
+    "detail": "자료 누락 또는 검토 해시 불일치 27/27"
+  },
+  {
+    "code": "maps.invalid",
+    "state": "BLOCK",
+    "detail": "A1, A2, A3, A4, A5, A6, B1, B2, B3, B4, B5, B6 축 보정 실측값 오류"
+  },
+  {
+    "code": "camera.references",
+    "state": "BLOCK",
+    "detail": "기준 영상 없음 empty.png, full.png"
+  },
+  {
+    "code": "camera.live",
+    "state": "INFO",
+    "detail": "(720, 1280) 새 영상 수신"
+  },
+  {
+    "code": "camera.pockets",
+    "state": "NOT_TESTED",
+    "detail": "기준 사진 및 카메라 설정 후 12개 대상 검사 가능"
+  },
+  {
+    "code": "motor.raw",
+    "state": "INFO",
+    "detail": {
+      "shoulder_pan": {
+        "tick": 1042,
+        "torque": 0,
+        "goal": 0,
+        "speed": 0,
+        "acceleration": 0,
+        "goal_time": 0,
+        "moving": 0,
+        "load": 0
+      },
+      "shoulder_lift": {
+        "tick": 1432,
+        "torque": 0,
+        "goal": 0,
+        "speed": 0,
+        "acceleration": 0,
+        "goal_time": 0,
+        "moving": 0,
+        "load": 0
+      },
+      "elbow_flex": {
+        "tick": 2546,
+        "torque": 0,
+        "goal": 0,
+        "speed": 0,
+        "acceleration": 0,
+        "goal_time": 0,
+        "moving": 0,
+        "load": 0
+      },
+      "wrist_flex": {
+        "tick": 2801,
+        "torque": 0,
+        "goal": 0,
+        "speed": 0,
+        "acceleration": 0,
+        "goal_time": 0,
+        "moving": 0,
+        "load": 0
+      },
+      "wrist_roll": {
+        "tick": 2044,
+        "torque": 0,
+        "goal": 0,
+        "speed": 0,
+        "acceleration": 0,
+        "goal_time": 0,
+        "moving": 0,
+        "load": 0
+      },
+      "gripper": {
+        "tick": 2179,
+        "torque": 0,
+        "goal": 0,
+        "speed": 0,
+        "acceleration": 0,
+        "goal_time": 0,
+        "moving": 0,
+        "load": 0
+      }
+    }
+  },
+  {
+    "code": "motor.torque",
+    "state": "BLOCK",
+    "detail": "토크 OFF shoulder_pan=0, shoulder_lift=0, elbow_flex=0, wrist_flex=0, wrist_roll=0, gripper=0"
+  },
+  {
+    "code": "motor.speed",
+    "state": "BLOCK",
+    "detail": "속도 레지스터 0 또는 음수 shoulder_pan=0, shoulder_lift=0, elbow_flex=0, wrist_flex=0, wrist_roll=0, gripper=0"
+  },
+  {
+    "code": "motor.acceleration",
+    "state": "BLOCK",
+    "detail": "현재 프로그램의 가속도 상한 밖 shoulder_pan=0, shoulder_lift=0, elbow_flex=0, wrist_flex=0, wrist_roll=0, gripper=0"
+  },
+  {
+    "code": "motor.hold",
+    "state": "BLOCK",
+    "detail": "현재 위치와 유지 목표 차이 최대 2801틱"
+  },
+  {
+    "code": "motor.ticks",
+    "state": "INFO",
+    "detail": {
+      "shoulder_pan": 1042,
+      "shoulder_lift": 1432,
+      "elbow_flex": 2546,
+      "wrist_flex": 2801,
+      "wrist_roll": 2044,
+      "gripper": 2179
+    }
+  },
+  {
+    "code": "motor.load",
+    "state": "INFO",
+    "detail": {
+      "shoulder_pan": 0,
+      "shoulder_lift": 0,
+      "elbow_flex": 0,
+      "wrist_flex": 0,
+      "wrist_roll": 0,
+      "gripper": 0
+    }
+  },
+  {
+    "code": "startup",
+    "state": "BLOCK",
+    "detail": "현장 자동 운전 검증이 완료되지 않았습니다"
+  }
+]

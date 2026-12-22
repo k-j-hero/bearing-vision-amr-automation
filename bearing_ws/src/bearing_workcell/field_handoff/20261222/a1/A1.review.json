@@ -1,0 +1,41 @@
+{
+  "pocket": "A1",
+  "route_sha256": null,
+  "independent_stop_tested": false,
+  "clearance_verified": false,
+  "grip_verified": false,
+  "start_supported": false,
+  "cell_exclusive": false,
+  "velocity_limit": {
+    "shoulder_pan": null,
+    "shoulder_lift": null,
+    "elbow_flex": null,
+    "wrist_flex": null,
+    "wrist_roll": null,
+    "gripper": null
+  },
+  "acceleration_limit": {
+    "shoulder_pan": null,
+    "shoulder_lift": null,
+    "elbow_flex": null,
+    "wrist_flex": null,
+    "wrist_roll": null,
+    "gripper": null
+  },
+  "contact": {
+    "verified_on_device": false,
+    "abs_load_max": {
+      "shoulder_pan": null,
+      "shoulder_lift": null,
+      "elbow_flex": null,
+      "wrist_flex": null,
+      "wrist_roll": null,
+      "gripper": null
+    },
+    "hold_min": null,
+    "open_max": null,
+    "touch_min": null,
+    "grip_min_tick": null,
+    "grip_max_tick": null
+  }
+}

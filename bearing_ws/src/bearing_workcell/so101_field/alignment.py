@@ -22,9 +22,9 @@ def digest(fn):
     return hashlib.sha256(fn.read_bytes()).hexdigest()
 
 
-def field_files():
+def field_files(*, a1_only=False):
     return ["empty.png", "full.png", "maps.json"] + [
-        p + ext for p in POCKETS for ext in (".json", ".review.json")
+        p + ext for p in (["A1"] if a1_only else POCKETS) for ext in (".json", ".review.json")
     ]
 
 
@@ -127,8 +127,18 @@ def check_box(doc, src, dst):
         prev = np.full(5, end)
 
 
-def load_cell(folder):
+def pocket_maps(maps, label):
+    pair = maps[label]
+    return (
+        LocalMap(maps["shared_pick"] if pair["pick"] == "shared_pick" else pair["pick"]),
+        LocalMap(pair["place"]),
+    )
+
+
+def load_cell(folder, *, a1_only=False):
     cfg = load(folder / "cell.json")
+    require(cfg.get("a1_only", False) is a1_only, "A1 단독 / 전체 시험 설정 불일치")
+    files = field_files(a1_only=a1_only)
     require(
         cfg["version"] == 1 and cfg["reviewed_for_automatic_motion"] is True,
         "현장 자동 운전 검증이 완료되지 않았습니다",
@@ -138,8 +148,8 @@ def load_cell(folder):
         "독립 방호 및 공급부 분리 확인 필요",
     )
     require(cfg["camera"].startswith("/dev/v4l/by-id/"), "고유 탑뷰 카메라 장치 경로 필요")
-    require(set(cfg["sha256"]) == set(field_files()), "검증 자료 목록 불일치")
-    for filename in field_files():
+    require(set(cfg["sha256"]) == set(files), "검증 자료 목록 불일치")
+    for filename in files:
         require(digest(folder / filename) == cfg["sha256"][filename], filename + " 검토 이후 변경")
     for key, lower, upper in [
         ("match_min", 0.7, 1),
@@ -155,7 +165,7 @@ def load_cell(folder):
         require(numeric(cfg[key], lower, upper), "검사 한계 오류 " + key)
     parse_relay(cfg["relay"])
     maps = load(folder / "maps.json")
-    job = load_job(folder)
+    job = load_job(folder, a1_only=a1_only)
     tracker = Tracker(
         cv.imread(str(folder / "empty.png"), 0), cv.imread(str(folder / "full.png"), 0), cfg
     )
@@ -165,17 +175,9 @@ def load_cell(folder):
         c = limits(profile)
         require(c is not None, "접촉 감시 필수 " + label)
         verify_envelope(doc, c)
-        pair = maps[label]
-        src, dst = (
-            LocalMap(
-                maps["shared_pick"]
-                if name == "pick" and pair[name] == "shared_pick"
-                else pair[name]
-            )
-            for name in ("pick", "place")
-        )
+        src, dst = pocket_maps(maps, label)
         check_box(doc, src, dst)
         result.append((doc, profile, src, dst))
-    for filename in field_files():
+    for filename in files:
         require(digest(folder / filename) == cfg["sha256"][filename], "검사 도중 자료 변경")
     return cfg, tracker, result

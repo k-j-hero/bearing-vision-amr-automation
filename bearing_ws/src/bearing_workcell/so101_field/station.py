@@ -20,17 +20,25 @@ def write(path, obj):
         json.dump(obj, fp, ensure_ascii=False, indent=2)
 
 
-def initialize(d):
+def initialize(d, *, a1_only=False, jetson_local=False):
     d.mkdir(parents=True, exist_ok=False)
     root = Path(__file__).resolve().parent
     cams = sorted(str(p) for p in Path("/dev/v4l/by-id").glob("*index0"))
     cfg = load(root / "cell.template.json")
     if len(cams) == 1:
         cfg["camera"] = cams[0]
+    if a1_only or jetson_local:
+        cfg["camera"] = next((p for p in cams if "Innomaker-U20CAM-720P_SN0001" in p), None)
+        cfg["relay"].pop("type")  # Direct Jetson GPIO, no SSH to itself.
+    if a1_only:
+        cfg["a1_only"] = True
+        regions = cfg["regions"]
+        regions["pockets"] = {"A1": regions["pockets"]["A1"]}
+        del regions["B"]
     write(d / "cell.json", cfg)
     spec = {"radius_px": None, "max_delta_tick": None, "observations": []}
     maps = {"shared_pick": spec}
-    for p in POCKETS:
+    for p in cfg["regions"]["pockets"]:
         maps[p] = {"pick": "shared_pick", "place": spec}
         profile = load(root / "profile.contact.template.json")
         profile["pocket"] = p
@@ -40,7 +48,7 @@ def initialize(d):
     print("미검토 양식 작성", d)
 
 
-def camera_ref(d, name):
+def camera_ref(d, name, *, validate=None):
     path = d / (name + ".png")
     require(not path.exists(), "기존 기준 사진이 있습니다.")
     cam_path = load(d / "cell.json")["camera"]
@@ -54,6 +62,8 @@ def camera_ref(d, name):
         max(float(np.mean(cv.absdiff(f, frames[0]))) for f in frames) < 6,
         "촬영 중 화면 변화가 큽니다.",
     )
+    if validate is not None:
+        validate(frames[-1])
     ok, encoded = cv.imencode(".png", frames[-1])
     require(ok, "기준 영상 저장 오류")
     with path.open("xb") as f:
@@ -61,14 +71,18 @@ def camera_ref(d, name):
     print(path)
 
 
+def labels(d):
+    return ["A1"] if load(d / "cell.json").get("a1_only") is True else POCKETS
+
+
 def review_hashes(d):
-    routes = {p: digest(d / (p + ".json")) for p in POCKETS}
-    for p in POCKETS:
+    routes = {p: digest(d / (p + ".json")) for p in labels(d)}
+    for p in routes:
         require(
             load(d / (p + ".review.json"))["route_sha256"] == routes[p],
             "경로와 확인 자료가 다릅니다. station.py route-hashes 로 검토 " + p,
         )
-    print(json.dumps({name: digest(d / name) for name in field_files()}, indent=2))
+    print(json.dumps({name: digest(d / name) for name in field_files(a1_only=len(routes) == 1)}, indent=2))
 
 
 def fit_file(path):
@@ -116,12 +130,14 @@ def main():
     ]:
         s = sub.add_parser(name)
         s.add_argument("path", type=Path)
+        if name == "init":
+            s.add_argument("--jetson-local", action="store_true")
         if name == "offset":
             s.add_argument("label", choices=POCKETS)
     a = ap.parse_args()
     d = a.path
     if a.cmd == "init":
-        return initialize(d)
+        return initialize(d, jetson_local=a.jetson_local)
     if a.cmd in ("empty", "full"):
         return camera_ref(d, a.cmd)
     if a.cmd == "fit":
@@ -129,7 +145,7 @@ def main():
     if a.cmd == "hashes":
         return review_hashes(d)
     if a.cmd == "route-hashes":
-        print(json.dumps({p: digest(d / (p + ".json")) for p in POCKETS}, indent=2))
+        print(json.dumps({p: digest(d / (p + ".json")) for p in labels(d)}, indent=2))
         return
     cfg = load(d / "cell.json")
     if a.cmd == "watch":

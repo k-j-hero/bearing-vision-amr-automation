@@ -1120,3 +1120,225 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
 - [실험 코드와 증빙](../../bearing_ws/src/bearing_workcell/so101_field/CHECK_FIRST.md) · Ubuntu WSL에서 Python 3.10과 3.12의 모의 시험을 각각 64건 통과했다. 53건에서 시작·취소·접점 통신 등 11건을 추가했다. 기존 판독 진단이 접점 누락에 가로막히던 동작을 분리했다.
 - Python 3.12, LeRobot 30da8e68, feetech-servo-sdk 1.0.0, Linux 가상 직렬 포트에서 판독 진단 패킷 67건 중 쓰기 0건을 확인했다. 합성 영상과 가상 부하에서 12칸 132단계를 완료했다. B6 선점, 접점 상실 및 확인 중 경로 변경 시 시작 전 중단을 확인했다. Jetson 응답은 로컬 프로세스와 파이프로 재현했다.
 - 실물 시험 0회. 현장 배선, 부하 구간, 카메라 보정, 12개 실측 경로, 해제·인출 간섭 및 재공급 연동은 남아 있다. 실제 성공률 및 정지거리 수치로 사용하지 않는다.
+
+## 2026-12-22 08시 00분~08시 03분 KST · 파트 A · Jetson 전용 Wi-Fi 및 SSH 복구
+
+- **20261221-NET01 · 실물 Ubuntu_setting 노트북과 Jetson Orin Nano Super, DEC-072** · 노트북 부팅 때 Wi-Fi device not ready 후 15초 뒤 07시 49분 16초 전용 AP 자동 기동. 08시 00분 접속 기기 0대, ping 0/2, SSH No route to host. 노트북 셸의 sudo는 no new privileges로 제한되어 systemctl로 08시 01분 31초 전용 AP만 재기동했으나 접속 기록 없음. USB 연결 뒤 ping 3/3, SSH로 젯슨 Wi-Fi 활성·전용망 신호 74·자동 연결 yes이나 disconnected 상태 확인. 자동 접속 실패 원인은 미확인.
+- **조치와 검증** · 일반 계정 nmcli는 Not authorized to control networking, 비대화형 sudo는 a password is required. USB SSH에서 사용자 관리자 인증을 거쳐 저장된 전용망 프로필 활성화. 08시 03분 11초 무선 인증 후 노트북→젯슨 ping 5/5 및 추가 5/5, 역방향 3/3. 별도 무선 SSH 로그인에서 양 끝 주소 10.42.55.1 및 10.42.55.2, 기종과 무선 연결 확인. 노트북 기본 경로 wlo1 유지. 장시간 안정성과 다음 부팅 자동 연결은 미검증.
+- **20261221-CLK01 · 미해결** · 노트북 2026-12-22 08시 03분 38초에 젯슨은 2025-02-21 14시 07분 54초 KST. 시각은 변경하지 않았다. 실험 기록 전 보정 및 재확인 필요.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261222/logs/jetson-link-lWfJnU/ 아래 before.log, retest.log, usb.log, wifi.log.
+
+## 2026-12-22 08시 04분 KST · 파트 A · Jetson 시스템 시각 및 부팅 RTC 재보정
+
+- **20261221-CLK01 · 현 세션 보정 완료** · 실물 Jetson Orin Nano Super, Ubuntu_setting 노트북. 08시 04분 28초 노트북 NTP 동기화 확인, 젯슨은 2025-02-21 14시 08분 44초 KST, 부팅 RTC인 rtc0은 1970-01-01 UTC, NTP 수신 0건. RTC 초기화 원인은 미확인. USB SSH와 jetson-handoff-20261219/jetson-admin.py --clock으로 관리자 인증 후 시스템 시각과 기본 RTC(UTC)를 보정했다. NTP 설정 유지.
+- **재검증** · 노트북−젯슨 보정 직후 −0.086 ms, 이후 3회 0.363 / 0.466 / 0.639 ms로 추정 오차 포함 50 ms 미만 모두 통과. 08시 04분 49초 무선 SSH에서 시스템 UTC와 RTC 모두 2026-12-21 23시 04분 49초 확인. 젯슨 NTPSynchronized=no이며 장기 유지·전원 재인가 후 보존은 미검증. 부팅 후와 시험 직전 재측정 필요.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261222/logs/jetson-clock-0804/ 아래 before.log, clock.log, after.log.
+
+## 2026-12-22 08시 07분 KST · 파트 A · A1~B6 자동 적재 재현과 완료 판정 수정
+
+- **20261222-ARM01 · 원격 인계와 12포켓 회귀** · Ubuntu 22.04 현장 노트북, feat/a-v3-field-validation을 165524a에서 00e1aad로 빠른 전진 적용. 12월 21일 검토 압축본 SHA-256과 백업 증빙을 대조했다. 마지막 빈 집게 A1 시도는 Jetson 연결 단절로 시작 자세 파일이 비어 있었다. 앞선 608ZZ 점검은 ROS 환경 없이 실행하면 ament_index_python 누락으로 시작 실패했다. Humble과 프로젝트 환경을 불러와 백업의 오프라인 진단을 다시 실행하니 기존 로그와 일치했다. A1 집기 0/3, 시작 관절 0/6, 축 보정·허가 설정 거부, 10 mm 상공의 손목 상한 초과 224~284틱 및 40 mm 상공 해 실패를 재현했다.
+- **수정과 재검증** · 모의에서 50 ms 제한의 A1 관측이 지연되어도 통과했고, 집게 대기 부하 5에서 B6 상한 4를 놓친 채 A1 시작 점검이 통과했다. B6가 채워졌지만 A1이 빈 영상에서도 완료가 기록됐다. 관측 기한과 포켓별 대기 부하 검사를 적용하고, B6 복귀 후 새 영상 3장 각각에서 12칸의 점유·중심을 확인한 뒤 완료하도록 수정했다. 세 회귀 재현이 수정 후 거부됐고, A2 공급을 지연한 정상 흐름을 포함해 Python 3.10 및 3.12에서 각각 67건 통과, 팀 팔·경로·허가·트레이 관련 시험 157건 통과.
+- **직렬 모의** · 첫 Python 3.12 임시 환경의 LeRobot 가져오기가 huggingface_hub 누락으로 실패했다. 임시 환경에서 의존성을 채우고 LeRobot 30da8e68과 feetech-servo-sdk 1.0.0으로 Linux PTY 시험을 재실행했다. 읽기 진단 67패킷 중 쓰기 0, 합성 영상에서 A1~B6 12포켓 132단계 완료. 실물 구동 0회. 실측 카메라 영상·보정표, 경로·부하·방호 조건과 실물 안착 검증이 남아 있다.
+- **20261221-BELT01 / 20261221-NET01 · 연결 확인** · 같은 노트북에서 컨베이어 Pi 5 ping 2/2. 비대화 SSH Permission denied 후 사용자 터미널 인증을 거쳐 로그인 및 Raspberry Pi 5 Model B Rev 1.0 확인. 이 작업의 최초 Jetson 전용망 조회는 ping 0/2 및 No route to host, USB 네트워크 장치는 보이지 않았다. Wi-Fi 설정이나 실물 출력은 이 작업에서 변경하지 않았다. 별도 채팅의 이후 연결 및 시각 복구는 위 항목 참조.
+- **증빙** · /tmp/bearing-a1-archive.HyEBKA/a1-preflight.log, 현장 백업의 so101/empty-a1/ 및 so101/post-recal-a1/, bearing_ws/src/bearing_workcell/so101_field/{CHECK_FIRST.md,test_preflight.py,test_live.py,serial_loopback.py}.
+
+## 2026-12-22 08시 18분 KST · 파트 A · Jetson 홈 디렉터리에서 SO-101 실행 파일 조회 실패
+
+- **20261222-ARM01 · 실행 경로 확인, A1 운전 보류** · Ubuntu_setting 노트북, 원본 feat/a-v3-field-validation 00e1aad 및 실물 Jetson A1 스테이징 a1-20261222-3xOkVO. 사용자 터미널에서 station.py, so101.py, start.py가 모두 `can't open file '/home/ssafy/…': [Errno 2] No such file or directory`로 실패했다. 원인은 홈에서 상대 경로로 실행한 것이다. 노트북의 ttyACM0은 NVIDIA L4T, Jetson의 ttyACM0은 1a86 SO-101이다. Jetson에서 사용자가 올린 UVC 장치 목록과 일치했고, 노트북과 Jetson의 실제 소스 디렉터리에서 세 CLI의 도움말이 모두 실행됐다. Jetson의 현장 설정은 소스 디렉터리의 상대 경로 cell 대신 스테이징 내부 logs/dev/so101_field/a1에 있다. 이 A1 폴더를 전체 자동 적재 오프라인 검사에 넣으면 `A1 단독 / 전체 시험 설정 불일치`로 종료 코드 2. Jetson 영상 가상환경에는 LeRobot이 없어 so101.py probe 대신 A1 실험의 Jetson 전용 판독 경로를 사용했다.
+- **재시험** · 기존 A1 설정의 임시 사본으로 무구동 scan 실시. 서보 6축 재보정 기록 일치, 토크 0/속도 0/가속도 0, 팔꿈치 3109틱·상한 여유 8틱. 카메라 프레임 수신 뒤 `탑뷰 기준 불일치 [620, 364] (0.321)`로 종료 코드 2. 영상 불일치 원인은 미확인. 실물 구동과 제어 설정 변경 없음. A1 기준 영상과 현장 구도를 다시 대조해야 한다.
+- **20261221-NET01 · 접속 방식** · Jetson Wi-Fi ping 1/1, 새 비대화 SSH는 Wi-Fi·USB 모두 Permission denied. 기존 인증 세션에서 읽기 점검 완료. 네트워크 설정 변경 없음.
+- **증빙** · Jetson ~/part-a-20261212/logs/dev/a1-20261222-3xOkVO/ 아래 bearing_ws/src/bearing_workcell/so101_field 및 logs/dev/so101_field/a1/cell.json. 노트북 ~/Downloads/Ubuntu_setting/output/field-20261222/so101-a1/usb.log의 장치 목록과 이 작업의 scan 출력.
+
+## 2026-12-22 08시 20분 KST · 파트 A · Jetson A1 탑뷰 마커 경계 오류와 공급 위치 재확인
+
+- **20261221-TRAY01 · 사용자 판독에서 마커 오류, 후속 9장 정상** · 실물 Jetson A1 스테이징 a1-20261222-3xOkVO 및 Ubuntu_setting 노트북. 사용자 scan 로그는 6축 판독 후 `탑뷰 기준 불일치 [603, 489] (-1.000)`으로 중단. live_vision.find의 -1은 검색 창 경계에서 최고 일치점이 나왔음을 뜻한다. 해당 오류 시점 원본은 없어 일시적 불일치의 원인 미확인. 같은 V4L2 경로와 Camera 코드로 08시 19분 프레임 9장을 수집했다. 전부 ID 0, 영상 중심 (603.0, 486.8) px, 보관된 scan 기준 (603.0, 488.8) 대비 약 2 px 위, 검색 창 내부의 일치도 0.983~0.984로 기준 0.94 통과. 기준 이미지 SHA-256은 노트북과 Jetson에서 일치했다.
+- **20261222-ARM01 · 현재 다음 차단 사유** · 9장과 후속 Jetson 실물 scan에서 `탑뷰 공급 베어링 미확인` 재현, scan 종료 코드 2. 현재 영상에서 갈색 공급 받침과 A1이 비어 있다. 서보 6축 보정 일치, 토크·목표 속도·가속도 0, 팔꿈치 여유 8틱. 원본 현장 자료 보호를 위해 재시험에 설정과 빈/안착 사진의 임시 사본을 사용했다. 카메라·축·임계값·기존 보정과 현장 배치는 변경하지 않았고 구동 명령은 전송하지 않았다. 다음 무구동 확인 장면은 공급 받침에 베어링 한 개, A1은 빈 상태다.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261222/logs/a1-marker-NLdc2k/ 아래 frames.zip, capture.log, compare.log, marker-comparison.png, retest.log.
+
+## 2026-12-22 08시 08분~08시 22분 KST · 파트 A · 젯슨 직결 A1 두 기준 사진과 판독 재시험
+
+- **20261221-NET01 / 20261222-ARM01 · 실물** · Ubuntu_setting 노트북, feat/a-v3-field-validation 00e1aad, Jetson Orin Nano와 탑뷰 Innomaker 1280×720 및 SO-101. USB SSH 최초 시간 초과 뒤 기존 전용망 세션으로 카메라·6축 판독, 이후 Broken pipe 및 ping 0/2. USB 연결 재인식 및 현장 SSH 인증 후 작업을 이어갔다. 와이파이 설정은 유지했다. 기본 Python의 serial 누락은 기존 비전 환경으로 해결했다. 이전 ROS 설치로 새 판독기를 열면 belt_surface_z_m 키가 없어 실패했다. 별도 A1 폴더에서 소스와 일치하는 설정을 사용해 재시험했다.
+- **실물 관측** · 첫 PICK (979.0, 496.8), A1 (620.2, 362.2) px. 공급부에 그대로 있는 동안 full은 A1 포켓 점유 판별 실패로 저장 거부. 손으로 아래쪽 트레이 왼쪽 아래 A1에 옮긴 뒤 V4L2 카메라 열기 실패 1회, 원인은 미확인. 점유 여부를 다시 확인하고 촬영에 성공했다. 빈 상태와 안착 상태 사진을 저장하고 새 영상 3장 각각에서 공급부 비움 및 A1 점유·중심을 확인했다. 소암 적재 결과가 아니다. 두 PNG의 젯슨·노트북 SHA-256 일치.
+- **20261221-TRAY01 · 앞선 별도 판독과 대조** · 안착 사진에서 기존 빈 포켓 템플릿 일치도 0.338로 거부를 재현했다. scan에 안착 상태 구분을 추가했다. 베어링이 갈색 판으로 돌아온 뒤 A1 점유 검사는 거부됐고 공급 검사는 원본 정수 픽셀 일치도 0.729 및 0.691로 미확인됐다. 초기 필터 보완도 후자에서 원본 특징 부족으로 정지했다. DEC-075 방식으로 원본을 정렬한 뒤 0.80 기준을 유지했다. 별도 채팅의 a1-marker-NLdc2k/frames.zip 9장을 재검사해 9/9에서 공급부 베어링 및 빈 A1을 확인했다. 별도 사진 3장도 공급 2장·안착 1장 구분, 반대 상태 3장 거부. 현장 offset 3회 연속 통과, 3장씩 관측해 집기 상대 차이 가로 −3.53~−3.49, 세로 +6.37~+6.38 px. 마지막 scan PICK (975.5, 503.2), A1 (620.2, 362.2) px.
+- **20261222-ARM01 · 남은 실물 조건** · 6축 ID·보정 일치, 토크·속도·가속도 설정 모두 0, 팔꿈치 3109틱으로 상한 여유 8틱. rehearse는 현장 자동 운전 검증 미완료로 종료 2. A1 실측 경로, 집기와 안착 보정표, 부하와 저속 유지 설정, 방호 입력·독립 정지·간섭 확인이 필요하다. 실물 목표 전송 0회, 토크·레지스터 설정 변경 없음.
+- **모의 및 증빙** · Python 3.10과 3.12 각 79건, 팀 field_arm 등 163건 통과. 노트북과 젯슨의 가상 직렬 A1 진단은 읽기 156패킷 중 쓰기 0, 이어서 가상 목표 71회 중 1회는 포트 시험이고 합성 A1 한 사이클 뒤 종료했다. 12칸 모의 132단계 완료. 현장 노트북 ~/Downloads/Ubuntu_setting/a1.sh 및 output/field-20261222/so101-a1/ 아래 usb.log, arm1.json, arm2.json, before/empty.png, full.png, full1~3.log, after.jpg, final.jpg, preview.jpg, scan6.log, frame-replay.log, offset-aligned.log, rehearse-final.log, jetson-pty-final.log, tests-final.log, py312-final.log, team.log. 젯슨 ~/part-a-20261212/logs/dev/a1-20261222-3xOkVO/logs/dev/so101_field/a1/.
+
+## 2026-12-22 08시 24분 KST · 파트 A · Jetson A1 설정 직접 실행 오류와 승인 조건 확인
+
+- **20261222-ARM01 · 설정 접근 오류 원인 확인, 승인 보류** · Jetson 실물 A1 스테이징 a1-20261222-3xOkVO. 사용자 터미널에서 cell.json 경로만 입력해 Bash가 파일을 명령으로 실행하려다 `Permission denied` 발생. 같은 계정으로 소유권 ssafy:ssafy, 모드 664, 읽기·쓰기 가능, 실행 불가 및 JSON 정상 판독을 확인했다. 파일 조회에 실행 권한이 필요하지 않다.
+- **설정 검증** · reviewed_for_automatic_motion, protected_cell_verified, feeder_isolated가 false이며 relay 세 필드가 null, sha256은 비어 있고 A1.json 실측 경로가 없다. A1.review.json의 독립 정지·간섭 여유·파지 검증도 false. 이 장비의 A1 전용 오프라인 load_cell 검사에서 `현장 자동 운전 검증이 완료되지 않았습니다`를 재현했다. 권한과 승인값을 변경하지 않았고 구동 명령 없음. 실측 경로와 방호·독립 정지·파지 검증 뒤 상태를 반영해야 한다.
+- **증빙** · Jetson 스테이징의 logs/dev/so101_field/a1/{cell.json,A1.review.json}과 bearing_ws/src/bearing_workcell/so101_field/alignment.py의 load_cell. 이 작업의 stat 및 오프라인 검증 출력.
+
+## 2026-12-22 08시 26분 KST · 파트 A · 자동 운전 승인 이전에 A1 수동 교시 진입 확인
+
+- **20261222-ARM01 · 교시 경로와 자동 운전 승인 분리 확인** · Jetson 실물 스테이징 a1-20261222-3xOkVO, 원본 브랜치 feat/a-v3-field-validation. 기존 cell.json의 승인 false 및 A1.json 미생성 상태에서 동일 Jetson 환경으로 A1 teach를 실행해 포트 식별과 `시작 자세를 고정하고 Enter >`까지 확인했다. 첫 기록 전에 취소해 종료 코드 2, A1.json 미생성을 재확인했다. 목표 전송, 승인값과 모터 설정 변경 없음. 교시는 토크 OFF에서 실측한 관절 표본을 저장하고, so101.py check는 저장된 파일의 단계·한계 검사를 장치 접속 없이 수행한다. 파일 검사와 현장 간섭·방호·파지 검증은 별개다. 현장 담당자의 물리 교시 필요.
+- **증빙** · Jetson 스테이징의 bearing_ws/src/bearing_workcell/so101_field/{jetson_a1.sh,a1.py,so101.py}, 이 작업의 교시 시작 안내 및 취소 출력.
+
+## 2026-12-22 08시 28분 KST · 파트 A · A1 수동 교시 ABOVE 정지점 차이 부족
+
+- **20261222-ARM01 · START→ABOVE 수동 교시 중단** · Jetson 실물 스테이징 a1-20261222-3xOkVO, 원본 feat/a-v3-field-validation. 사용자 teach가 START 입력을 통과한 뒤 ABOVE에서 `서로 다른 자세가 필요합니다`로 종료됐다. 화면 출력 6축 [2020,865,3109,2799,2127,2049]는 앞선 정지 판독과 일치하며 팔꿈치 한계 여유 8틱. START와 ABOVE 최종 계측의 최대 축별 차이가 8틱 이하일 때 발생함을 배포 코드에서 확인했다. 사람이 실제로 팔을 얼마나 움직였는지는 미확인이다.
+- **재검증** · 같은 Jetson 소스의 verify_segment에 합성 차이 0·8·9틱을 각각 넣어 0과 8 거부, 9 통과를 재현했다. A1.json 미생성 확인. 승인·관절 한계 설정 변경과 장치 구동 없음. 다음 확인은 토크 OFF에서 팔을 지지한 현장 담당자가 START와 집기 상공 자세를 각각 정지시켜 교시하는 것이다.
+- **증빙** · 이 채팅의 사용자 teach 출력과 Jetson 스테이징의 bearing_ws/src/bearing_workcell/so101_field/so101.py, verify_segment 합성 검사 출력.
+
+## 2026-12-22 08시 24분~08시 29분 KST · 파트 A · 갈색 판 수동 공급 A1~B6 12칸 시험
+
+- **20261222-ARM01 · 구현 및 모의** · 원본 feat/a-v3-field-validation 00e1aad 기반, 독립 실험. 기존 자동 배치는 첫 베어링이 있어야 시작 검사를 통과했다. 수동 공급 모드를 추가해 빈 판에서 사전 검사를 통과하고 현장 시작 확인 뒤 A1 투입을 기다리도록 했다. 번호 순으로 한 개씩 공급을 기다리고 새 영상 3장의 위치가 일치하면 실측 보정값을 적용한다. 소암 복귀 후 안착·공급부 비움 확인 뒤 다음 포켓으로 진행한다. 첫 공급 지연과 일시 가림 및 A2 지연 중 목표 0, 전체 순서와 B6 완료, 투입구 검증 누락 시 구동 장치 열기 전 거부를 모의에서 확인했다. Python 3.10·3.12에서 각각 81건 검증.
+- **젯슨 가상 직렬 재시험** · 수동 공급 모의 첫 시도는 JetsonBus에 포트 속성이 없어 PTY 확인에서 AttributeError로 종료했다. 포트 경로를 공개해 기존 PTY 전용 검사를 통과시켰다. 젯슨에서 읽기 진단 156패킷 중 쓰기 0, 이어서 가상 목표 853회 중 포트 검증 1회를 제외하고 A1~B6 12개 132단계를 확인했다.
+- **실물 읽기 및 남은 조건** · USB SSH와 별도 manual-feed-20261222-Msh0Xu 폴더. 탑뷰 1280×720 새 영상과 6축 보드 판독 확인. 두 번째 읽기에서 Moving 감지로 정지 표본 수집 거부, 원인 미확인. 재조회에서 6축 정지 판독 복구 및 토크 0 확인. 신규 12칸 폴더에 실측 경로 0/12, 영상 기준 0/2, 영상 보정표·부하·독립 방호와 외부 투입구의 검증 기록 없음. 실물 운전·목표 전송·설정 변경 없음. 다음 절차는 현장 교시 및 방호된 투입구 확인이다.
+- **증빙** · ~/Downloads/Ubuntu_setting/bearing-load.sh 및 output/field-20261222/so101-manual-feed/ 아래 jetson-inspect.log, jetson-inspect-retry.log, jetson-pty.log, python310.log, python312.log. 저장소 bearing_ws/src/bearing_workcell/so101_field/README.md의 6절 참조.
+
+## 2026-12-22 08시 32분~08시 33분 KST · 파트 A · A1 START 손목 범위 초과와 이전 보정 대조
+
+- **20261222-ARM01 · 실물 START 저장 실패** · Ubuntu_setting, feat/a-v3-field-validation 00e1aad 기반, Jetson A1 시험 폴더. 사용자 교시가 START 입력 직후 wrist_flex 한계 여유 -30틱, 요구 8틱으로 중단. A1.json 없음. 읽기 전용 판독에서 손목 2865틱, 보드 상한 2835틱, 전 축 토크 OFF 확인. 현 자세에서 교시 상한은 2827틱. 처음 시도한 강제 구동 없는 probe는 A1 스테이징의 예전 실행기에 arm 분기가 없어 인자 파싱 실패. 보관된 읽기 요청 전용 스크립트로 다시 확인했다.
+- **이전 값 대조** · 재보정 전 old.json으로 환산한 동일 자세 손목 2849/상한 3117틱. 첨부 my_follower_arm(1).json은 손목 2892/3196, my_follower_armccc(1).json은 3115/3241로 환산된다. armccc에서 팔꿈치 3342/3034 및 집게 1972/하한 2029로 범위 이탈. 이전 세 파일과 현재 실물 보드의 축별 오프셋·상하한은 각각 2/18 일치, 현재 current.json은 18/18 일치. 첨부 두 JSON·3MF는 보관된 사본과 SHA-256 동일. 이전 값은 환산 대조에 사용했으며 서보·보정 캐시 갱신 없음. 과거 보정값을 실물에 다시 쓰기 전에 출처와 실측 가동 범위 확인 필요.
+- **조치와 재검증** · 기존 monitor는 범위 밖 관절값에서 즉시 종료했다. 읽기 전용 monitor가 범위 밖에서도 현재 눈금과 축별 교시 범위를 표시하도록 변경하고 Jetson A1 폴더에 배치했다. 2865틱에서 교시 866~2827틱 표시 확인, 기존 teach 범위 거부 유지. 단위·모의 82건 통과. 실물 목표 전송 0회. 다음 단계는 토크 OFF 상태에서 팔을 지지하고, 현장 담당자가 무리 없이 확보 가능한 새 시작 자세를 확인해 다시 교시하는 것이다.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261222/so101-a1/calibration-compare/ 아래 readback.json, comparison.log, monitor.log, selftest.log. 저장소 so101_field/{so101.py,test_lab.py}.
+
+## 2026-12-22 08시 36분~08시 40분 KST · 파트 A · A1 지정 보정값 복원 준비와 팔꿈치 여유 부족
+
+- **20261222-ARM01 · 실물 보정 백업** · feat/a-v3-field-validation 00e1aad 기반, 젯슨 A1 시험 폴더. 사용자 지정 대상은 my_follower_arm(1).json의 6축 값이다. 실제 모터 원시 판독 및 복원용 JSON, 젯슨 current.json, 기존 노트북 캐시와 원본 저장소 파일, 요청 파일을 백업했다. 모터 6축 정지·토크 OFF 및 백업 당시 current.json 일치, 노트북과 젯슨 양쪽 SHA-256 검사 통과.
+- **시험 및 첫 적용 차단** · Linux PTY에서 주소 9·11·31·55만 쓰도록 확인했다. 정상 경로 30회 저장·판독 및 파일 동기화, 3축 마지막 필드 응답 오류를 재현해 기존 보정과 잠금 복구 및 기준 파일 보존 확인. 현장 담당자의 팔 지지와 손 뗌 확인 후 실물 쓰기 단계 시작 전에 팔꿈치 여유 검사에서 차단됐다. 당시 현재 3114틱, 새 보정 환산 3074틱, 새 상한 3080으로 여유 6틱이며 교시 기준은 8틱이다. 나머지 5축은 요청 보정으로 환산해 교시 여유 조건 충족. 이후 모터 6축 보정·토크·속도·가속도·목표 및 젯슨 current.json이 백업과 동일함을 확인했다. 실물 기록 및 구동 없음. 현장에서 정지 자세 조정 후 재시험 예정.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261222/so101-a1/calibration-backup-083714-rxILrd/ 아래 SHA256SUMS, motors-raw-before.json, motors-blocked.json, pose-check.log, pty.log, jetson-apply.log. 젯슨 A1 스테이징의 logs/dev/calibration-restore-083714-rxILrd/.
+
+## 2026-12-22 08시 44분~08시 46분 KST · 파트 A · A1 지정 보정 실물 저장 및 젯슨 기준 동기화
+
+- **20261222-ARM01 · 실물 적용** · feat/a-v3-field-validation 00e1aad 기반, 젯슨 A1 시험 폴더. 현장 담당자가 팔 지지, 손 뗌과 모니터 종료를 알렸다. 재시도 전 읽기는 팔꿈치 3114틱, 새 범위 환산 3074틱으로 여유 6틱. 교시 8틱 조건으로 첫 재시도는 기록 전 거부됐다. 저장과 교시를 분리해 새 범위 안 및 정지·토크 OFF에서만 설정을 기록하도록 했다. ROS 환경 불러오기 중 nounset의 AMENT_TRACE_SETUP_FILES 오류 1회 후 nounset 없이 다시 실행했다. PTY 정상 및 오류 주입 롤백을 재검증하고 실물 6축에 사용자 지정 JSON을 적용했다. 각 축과 전체를 다시 읽어 ID·오프셋·상하한 일치, 잠금 1/1/1/1/1/1 및 토크 OFF를 확인한 뒤 젯슨 A1 current.json을 원본 요청 파일로 교체했다. 위치 목표와 토크 명령은 전송하지 않았다. A1 경로는 아직 없고 교시 시작을 위해 새 눈금 팔꿈치를 3072틱 이하로 잡아야 한다.
+- **20261221-NET01 · 독립 접속 재검증 중 단절** · 적용 성공 로그 수신 뒤 별도 SSH에서 Broken pipe, 새 USB SSH 시간 초과. 노트북 USB 네트워크 장치가 사라지고 USB ping 0/1, 기존 와이파이 주소 ping 1/1 및 비대화 SSH Permission denied. 원인 미확인. 연결 설정 변경 없음. 복구 후 새 세션에서 파일·보드 대조와 교시 진입을 재확인할 수 있다.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261222/so101-a1/calibration-backup-083714-rxILrd/ 아래 SHA256SUMS, motors-retry-before.json, jetson-apply-retry.log, pty-final.log, jetson-apply-final.log, motors-calibration-after.json. 젯슨 A1 스테이징 logs/dev/calibration-restore-083714-rxILrd/에도 기존 보정 보관.
+
+## 2026-12-22 08시 47분 KST · 파트 A · USB 복구 뒤 A1 START 실물 교시 통과
+
+- **20261221-NET01 / 20261222-ARM01 · 재검증** · Ubuntu_setting 노트북, 젯슨 A1 실물 시험 폴더, feat/a-v3-field-validation 00e1aad 기반. USB 네트워크 장치를 다시 인식했다. 새 비대화 SSH는 Permission denied, 현장 터미널에서 인증 뒤 USB 접속 성공. 요청 파일과 젯슨 current.json 바이트 일치, 실제 소암 6축 오프셋·상하한 18/18 및 ID 6/6 일치. 전 축 정지·토크 OFF. 팔꿈치 2998틱으로 상한 여유 82틱, 전 축 최소 여유는 집게 16틱.
+- **교시 시작 확인** · 실제 A1 teach에서 START 정지 표본을 읽어 ABOVE 집기점 상공 안내까지 확인한 후 취소해 종료 코드 2. A1.json 미생성 확인. 위치 목표 전송·팔 구동 없음. 현장 담당자가 새 teach 세션에서 START부터 연속 경로를 기록하면 된다.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261222/so101-a1/calibration-backup-083714-rxILrd/ 아래 jetson-current-reconnected.json, motors-raw-reconnected.json, reconnect-check.log, teach-entry-reconnected.log.
+
+## 2026-12-22 08시 49분 KST · 파트 A · A1 무구동 리허설 차단 및 방호 입력 누락
+
+- **20261222-ARM01 · 실물 Jetson A1, feat/a-v3-field-validation 00e1aad 기반** · A1.json 없음. cell.json의 현장 검증 세 항목은 false이고 방호 relay의 chip·offset·active_level은 null이다. A1 경로 검토 및 접촉 부하 검증 false, 공급 위치 보정 관측 0개. 실제 `rehearse`는 첫 모터 명령 전에 `현장 자동 운전 검증이 완료되지 않았습니다`로 종료 2. 여섯 축 토크 OFF와 속도·가속도 레지스터 0 확인. 별도 카메라 offset은 기준 사진 구분 통과, 공급부 상대 [-3.68,+6.19] px, A1 트레이 [0.01,−0.10] px. 영상 판독과 관절 경로 교시는 별개다. 실제 경로 또는 검증된 구동 조건이 없어 소암 동작 및 기록 없음.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261222/so101-a1/ 아래 a1-rehearse-084926.log, a1-motor-rehearse-084926.json, a1-camera-rehearse-084926.log.
+
+## 2026-12-22 08시 50분~08시 51분 KST · 파트 A · A1 방호 입력의 양식 출처와 실물 연결 재조회
+
+- **20261221-ARM02 / 20261222-ARM01 · 실물 Jetson USB SSH, feat/a-v3-field-validation 00e1aad 기반** · 방호 입력을 설정한 적이 없다는 현장 사용자 설명. 00e1aad에 추가된 단독 적재 양식에서 relay 값은 미설정이며 A1 초기화 때 동일한 빈 값으로 생성됨을 확인했다. live cell의 chip·offset·active_level은 null, 보호 구역·자동 운전 검증 false. Jetson GPIO 칩 2개 196라인의 메타데이터 및 11개 사용 표시를 확인했으나 방호용 명칭·소비자를 특정하지 못했다. SO-101 고유 USB 시리얼 1개 확인, 별도 방호 USB 입력은 식별되지 않음. Jetson 현장 설정 2개와 노트북 해당 출력의 permit.json 3개에서 지정 후보 0건. 탑뷰에 상태선 종단이나 헤더가 식별되지 않아 실제 배선 유무는 미확인.
+- **조치·상태** · 최초 탐색 인자 discover가 IndexError였고 올바른 find로 재실행해 JSON 확인. GPIO 요청·핀 설정·A1 설정 변경·실물 구동 없음. 추후 배선도 또는 보호 회로 보조 출력과 젯슨 종단 확인 후 핀 번호 및 실제 허용 상태를 검증할 수 있다. 토크 OFF 수동 teach와 자동 구동용 방호 검사 범위가 다르다.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261222/so101-a1/guard-check-085118/ 아래 a1-cell.json, gpioinfo.log, devices.log, discovery.json, site-paths.log, top.jpg.
+
+## 2026-12-22 08시 55분 KST · 파트 A · A1 경로 파일 검사 명령 연결
+
+- **20261222-ARM01 · 젯슨 A1 시험 및 Ubuntu_setting** · 파일 확인 방법으로 자동 운전 시작 조건을 포함하는 rehearse를 앞서 안내해 방호 입력 요구가 파일 검사와 혼동됐다. 노트북의 ./a1.sh check가 젯슨의 기존 so101.py check A1을 실행하도록 연결했다. GPIO·카메라·모터 포트를 사용하지 않고 보정 출처, 경로 순서 및 관절 범위와 복귀점을 검증한다. 현장 실행기에서 실물 A1.json 없음 메시지 및 종료 2 확인, 실제 젯슨의 임시 합성 파일에서 범위 및 단계 검사 통과 확인. 합성 파일은 임시 파일이며 현장 A1.json은 생성되지 않았다. A1.md에 명령 추가.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261222/so101-a1/route-check.log 및 route-check-fixture.log.
+
+## 2026-12-22 08시 58분 KST · 파트 A · A1 방호 상태의 ROS 토픽 대체 가능성 확인
+
+- **20261221-ARM02 / 20261222-ARM01 · Jetson ROS 2 Humble 및 feat/a-v3-field-validation 00e1aad 기반** · 사용자 제안으로 방호 상태 ROS 발행 및 출처 확인. USB SSH에서 프로젝트 도메인 42를 데몬 없이 2초간 발견한 결과 /parameter_events, /rosout만 조회됨. 조회된 그래프에는 운전 허가나 /cell/emergency_stop 발행자 없음. 저장소에서 /cell/emergency_stop을 발행하는 orchestrator는 소프트웨어 정지/해제 상태를 보낸다. 팀 실물 field_server도 이 메시지로 정지를 수신하지만 운전 허가는 별도 permit() 상태를 검사한다. 실제 방호 회로의 검증된 상태 발행자는 확인되지 않았다. 기존 토픽을 A1의 운전 허가로 연결하지 않았고 ROS·GPIO 설정 및 모터 출력 변경 없음.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261222/so101-a1/ros-domain42-topics-0858.log, bearing_ws/src/bearing_logistics/scripts/orchestrator_node.py, bearing_ws/src/bearing_workcell/bearing_workcell/field_server.py.
+
+## 2026-12-22 09시 04분 KST · 파트 A · A1 무구동 리허설의 방호 의존 분리
+
+- **20261222-ARM01 · Ubuntu_setting 및 Jetson A1, feat/a-v3-field-validation 기반** · 기존 A1 rehearse가 run과 같은 로더를 호출해 실측 경로 검사보다 먼저 방호 입력과 자동 운전 승인을 요구했다. 토크 OFF 상태의 A1 경로·영상 리허설을 읽기 전용으로 분리했다. 방호 입력이 비고 승인값 false인 모의에서 새 영상과 START, 보정된 경로 확인 후 목표 0건으로 통과했고, 같은 설정의 run용 로더는 여전히 거부했다. 경로 파일 누락 시 카메라와 모터 포트 호출 전에 거부하는 회귀 시험 포함 84건 통과.
+- **배치 및 재시험** · 젯슨 USB 재배치 첫 SSH는 Permission denied, 현장 터미널 인증 후 배치 및 원본과 두 파일 SHA-256 일치. 현장 노트북 a1.sh rehearse 재실행은 종료 2와 `A1.json 없음. teach로 경로를 먼저 저장하세요`를 확인했다. 현장 A1 경로는 미교시이고 영상-관절 보정표도 미완성이다. 실물 구동이나 방호 설정 변경 없음.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261222/so101-a1/rehearse-read-only.log 및 rehearse-read-only-selftest.log. 저장소 so101_field/{a1.py,alignment.py,test_a1.py,A1.md}.
+
+## 2026-12-22 09시 06분 KST · 파트 A · 복원 보정 기준 A1 IK 손목 여유 재산정
+
+- **20261222-ARM01 · 00e1aad 기반 오프라인 계산** · 사용자의 질문으로 12단계 수동 교시 대기를 중지하고 기존 kinematics.solve와 보관 픽셀 투영의 추정 집기 XY (200.65, −33.32) mm를 사용했다. 이전과 요청 보정의 손목 오프셋·상하한을 같은 두 영점 가정으로 대조. 60 mm 갈색 판, 집기 +10 mm 수직 접근 후보에서 이전 −284/−224틱이 요청 복원값 기준 +50/+110틱으로 바뀌었다. +15 mm 후보 +25/+85틱. +40 mm 수직 접근은 동일한 모델에서 IK 해를 찾지 못했다. 손목 한 축의 모의 여유이며 실제 영점·베이스 변환, 다른 축, 전 구간 간섭과 안착 검증은 미실시다. 실제 제어 목표를 생성하거나 팔을 움직이지 않았다.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261222/so101-a1/ik-wrist-screen.log 및 전날 post-recal-a1/a1-preflight.log. 초기 결정론 픽·적재 구조는 docs/02_시스템_아키텍처_및_상태전이.md 참조.
+
+## 2026-12-22 09시 07분~09시 09분 KST · 파트 A · 새 탑뷰로 A1 경로 후보 계산과 실물 구동 보류
+
+- **20261222-ARM01 · Ubuntu_setting 및 Jetson A1, feat/a-v3-field-validation 00e1aad 기반** · 실물 탑뷰 3장에서 갈색 판 베어링 (975.3,503.0), 빈 A1 (620.1,362.0) px 확인. SO-101 보정 일치, 토크·속도·가속도 전 축 0, 최소 한계 여유 집게 16틱. 치구 조사표의 실제 베이스 변환과 관절 영점·회전 방향은 비어 있다.
+- **IK 후보 검토** · 새 영상에서 보관 마커 기준으로 투영한 추정 집기 XY (191.42,−31.49) mm, A1 (8.74,69.53) mm. 저장된 가상 베이스와 공구 길이, 이전 가정 높이를 사용해 접근·집기·운반·삽입·해제·복귀 13단계 경유점 및 구간 131개를 계산했다. 기존 수직 IK/FK 도구에서 해 누락 0, 두 미검증 영점 가정의 최소 여유 각각 55/65틱. 계산은 집기 상공부터이며 실제 현재 위치에서 첫 위치까지의 연결, 링크·집게·트레이 간섭 및 파지는 확인하지 못했다. 후보 CSV는 제어 입력 형식과 분리했으며 A1.json이나 보드 설정을 변경하지 않았다.
+- **상태 및 증빙** · 실제 집기·적재 및 위치 명령 전송 없음. 실측 베이스·축 영점과 정지 수단을 확인한 뒤 빈 집게 저속 접근을 현장에서 검증할 수 있다. ~/Downloads/Ubuntu_setting/output/field-20261222/so101-a1/ik-a1-try-090712/ 아래 scan.log, current.json, frame.jpg, screen.py, screen.csv, screen.log.
+
+## 2026-12-22 09시 13분~09시 14분 KST · 파트 A · A1 기준 자세 판독과 베이스 실측 미확보
+
+- **20261222-ARM01 · 실물 Jetson A1 및 오프라인 산정, feat/a-v3-field-validation 00e1aad 기반** · 사용자 ik-zero.json을 읽음. 6축 보정이 젯슨 current.json 및 보드 판독과 일치. 저장 관절 [2003,2078,2000,2037,2029,2039]틱, 현재 [2003,1995,2080,2034,2028,2040]틱으로 어깨 들기 −83, 팔꿈치 +80틱. 모두 정지·토크 OFF, 속도·가속도 0. 첨부 측면 사진은 모델 영점의 후보 자료이며 축별 각도·부호와 베이스 이동량을 확정할 축척·기준점 없음. 현장 응답 60은 앞서 확인한 갈색 판 높이와 수치가 같고 베이스 X·Y 값은 미확보.
+- **검증 범위** · 이전 베이스 가정과 새 기준 표본에서 관절 부호 32조합을 비교했다. 32/32 모두 접근점 개별 축 한계 여유 ≥8틱을 통과했으나 부호에 따른 현재 집게 끝 Z 범위가 베이스 기준 157.8~314.8 mm로 넓어 한계 검사만으로 실제 방향을 결정할 수 없다. 실행 경로나 새 목표를 발행하지 않았다. 이후 베이스 높이 및 XY·방향과 축 부호를 실측하고, 구동 전 실제 정지 수단과 저속 설정을 확인한다.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261222/so101-a1/ik-zero-review-091311/ 아래 ik-zero.json, current.json, raw-live.json, zero-check.log, approach-sign-screen.log.
+
+## 2026-12-22 09시 16분 KST · 파트 A · A1 배치도 기준점과 첫 회전축 위치 구분
+
+- **20261222-ARM01 · 오프라인 도면·모델 대조** · 사용자 작업대 배치도에 SO-101 중심 X +215, Y +165 mm 및 yaw 180° 표기. 공용 config.yaml의 so101_base_link 설계값 [215,165,0] mm와 bench.yaml의 yaw 180° 및 앞선 IK 진단 후보의 가정과 일치한다. SO-101 URDF에서 첫 회전축 원점은 base_link 기준 [38.8353,0,62.4] mm이고, 도면 방향을 적용하면 작업대 기준 [176.165,165,62.4] mm다. 따라서 도면 중심과 실제 첫 회전축을 같은 점으로 입력하면 X가 약 38.8 mm 차이 난다. 도면은 실물 설치 실측값으로 확인되지 않았다. 관절 각도 부호 및 현장 시작 조건 미확인으로 보정값·실물 구동 변경 없음.
+- **증빙** · 첨부 1:1 배치도, bearing_ws/src/bearing_interfaces/config/config.yaml, bearing_ws/src/bearing_workcell/config/bench.yaml, models/so101/so101_new_calib.urdf의 shoulder_pan 원점.
+
+## 2026-12-22 09시 17분~09시 25분 KST · 파트 A · A1 실측 베이스 반영과 관절 방향 판독
+
+- **20261222-ARM01 · 젯슨 A1, feat/a-v3-field-validation 00e1aad 기반** · 사용자 현장 실측에서 첫 회전축 투영 X 176, Y 165 mm, 받침판 작업대 직결, 도면 방향 180°. URDF 오프셋을 적용한 베이스 원점 [214.835,165,0] mm를 오프라인 후보에 반영했다. 보관 탑뷰 공급·A1 픽셀로 기존 13단계 131점 모두 IK 해 계산.
+- **토크 OFF 방향 판독** · 사용자 수동 기록에서 탑뷰 시계→반시계 베이스 −114틱, 어깨 내림 +115틱, 팔꿈치 내림 +74틱, 집게 끝에서 본 손목 시계 방향 +197틱. 손목 굽힘 첫 기록 변화 0틱이라 재측정했고 +264틱. 다른 축 움직임이 섞인 기록은 첫 비교의 단일 축 기준으로 거부했다. 실제로 관측한 방향과 보수적으로 나머지 부호를 바꿔 본 URDF FK의 집게 Z 변화가 어깨·팔꿈치·손목 굽힘 각각의 모델 양의 방향과 일치한다. 현장 부호는 접근 후보 검사에만 사용했다. 개별 축 영점 각도의 정밀 승인 및 실제 궤적 검증은 남아 있다.
+- **첫 접근 차단** · 위치 후보와 현재 정지 자세 사이를 관절별 보간했을 때 모델 관절 한계 위반 0/1054점이나, 현재 펼친 자세의 추정 수평 반경이 약 385 mm로 팀 운용 상한 240 mm를 넘는다. 이전 접힌 자세는 반경 내지만 집게 끝의 추정 시작 높이가 트레이 인접 19.7 mm로 안전 시작점으로 채택하지 않았다. 새로 읽은 6축 토크 OFF, 속도·가속도 0, 현장 방호 상태와 승인 없음. 실물 위치 목표·토크·속도 변경과 구동 0회. 이후 실측한 여유 있는 시작 자세 및 정지 수단과 저속 설정을 확보해야 한다.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261222/so101-a1/a1-measured-base-0917/ 아래 survey-base.json, screen-measured-base.log, dir-*.json, live-before-approach.json, approach-from-current.log.
+
+## 2026-12-22 09시 26분~09시 28분 KST · 파트 A · 접힌 시작 자세의 탑뷰 가림과 접근 높이 부족
+
+- **20261222-ARM01 · 실물 젯슨과 오프라인 검사, feat/a-v3-field-validation 기반** · 사용자 ik-approach-start.json과 실물 저장 보정 6축 일치. 저장 대비 현재 축 차이 [-1,+8,+7,+2,+1,-1]틱, 모두 정지·토크 OFF, 속도·가속도 0. 새 탑뷰에서 갈색 판의 베어링과 집게가 부분 겹침. 현재 영상 검출이 공급 베어링 미확인으로 종료했다.
+- **계산 재검증** · 09시 07분 가림 없는 영상의 추정 목표를 사용한 오프라인 검사에서, 림과 공구의 실제 여유는 미검증이다. 저장 자세의 추정 TCP 높이 60.20 mm, 최신 자세 56.16 mm로 60 mm 갈색 판과 여유를 확보하지 못했다. 수평 반경은 약 197~201 mm로 범위 안. 갈색 판 위 10·15 mm 목표는 IK 및 보간 관절 한계 통과, 20·25 mm 수직 자세는 IK 허용 오차 초과. 실제 정지 수단·저속 설정 미확인, 구동·레지스터 변경·목표 전송 0회. 후속은 가림과 간섭이 없는 높은 START 자세 및 실제 집게 높이 확인이다.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261222/so101-a1/ik-start-0926/ 아래 start-read.log, compare.log, frame.jpg, approach-screen.log, approach-from-earlier-frame.log 및 approach-screen.csv.
+
+## 2026-12-22 09시 29분~09시 31분 KST · 파트 A · 가림 없는 A1 시작점과 손목 고정 접근 계산
+
+- **20261222-ARM01 · 젯슨 A1 실물 판독 및 오프라인 계산** · ik-approach-start-clear.json의 [1042,1431,2546,2800,2045,2179]틱이 실물 정지 표본과 6/6 동일, 보정값도 일치. 새 탑뷰 베어링 (975.29,503.06), 빈 A1 (620.05,362.04) px 검출. 직전 시작 자세의 베어링 가림 재현되지 않았다.
+- **접근 후보 비교** · 기존 수직 자세는 갈색 판 위 10·15 mm에서 계산 통과했으나 손목 회전 계열 변화가 컸고, 20·25 mm 수직 후보는 위치·자세 허용 범위를 넘었다. 빈 집게의 첫 상공 접근에는 수직 자세를 강제할 필요가 없어 두 손목 축과 집게를 그대로 유지한 3축 IK로 다시 비교했다. 판 위 약 29~35 mm 모델에서 40표본씩 해가 있고 35 mm 후보 반경 181.6~197.9 mm, 최소 개별 관절 여유 266틱. 모델 기준 결과이며 실제 집게·링크 쓸림과 정지 거리, 각 축 저속 설정은 검증하지 않았다.
+- **구동 보류** · 토크·속도·가속도 6축 모두 0, 보호 회로 상태 및 운전 승인 미설정 확인. 실행 가능한 관절 파일을 생성하지 않았으며 실제 목표·토크·레지스터 변경과 구동 0회. 새 START는 계산 후보에 사용할 수 있고 현장 저속·정지 수단의 검증이 남았다.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261222/so101-a1/ik-start-clear-0930/ 아래 compare.log, frame.jpg, approach-screen.csv, fixed-wrist-hover-screen.log.
+
+## 2026-12-22 09시 32분 KST · 파트 A · A1 터미널 중단과 독립 정지 동작 구분
+
+- **20261222-ARM01 · feat/a-v3-field-validation 기반 소프트웨어 모의** · 사용자 터미널 정지 제안. A1 세션 첫 가상 목표 기록 후 두 번째 쓰기에서 KeyboardInterrupt를 주입했다. 인터럽트가 전파됐고 추가 목표 0건, 가상 버스의 마지막 목표는 남았다. JetsonBus는 해당 세션을 닫을 때 토크 해제를 전송하지 않는다. 모의 검증이며 실제 정지 시간·전원 차단은 확인하지 않았다. 터미널 시작·중단은 사용 가능하고 실제 소암의 독립 정지 수단 및 저속 설정이 남아 있다. 실물 접속·구동·설정 변경 없음.
+- **증빙** · bearing_ws/src/bearing_workcell/so101_field/{automatic.py,jetson_bus.py,test_a1.py} 및 현재 터미널 모의 시험 출력.
+
+## 2026-12-22 09시 33분~09시 39분 KST · 파트 A · A1~B6 반복 운전의 가상 직렬 시험과 실물 시작 차단
+
+- **20261222-ARM01 · feat/a-v3-field-validation 00e1aad 기반, 노트북 및 젯슨 별도 수동 공급 시험** · 갈색 판의 베어링을 영상에서 검출해 A1~B6에 순차 적재하고 B6 뒤 두 트레이와 공급부가 빈 3연속 프레임을 확인한 뒤 A1부터 재개하는 코드를 적용했다. 교환 대기 중 새 관절 목표는 0건이며 B6 복귀 자세와 A1 시작 자세의 일치 및 검토 파일 재검사를 적용했다. 노트북 bearing-load.sh run을 실물 반복 실행기로 연결했다.
+- **검증** · 소프트웨어 시험 86건 통과. 한쪽 트레이만 비운 경우 계속 대기하고, 빈 영상 2장 다음에 점유 영상이 들어오면 연속 검사 횟수를 초기화했다. 젯슨 가상 직렬에서 A1~B6 두 배치 24회 안착 및 264단계 완료를 확인했다. 가상 직렬 쓰기 패킷 1705건. 현재 보정과 동기화한 시험 파일로 가상 A1 한 사이클도 다시 통과했다.
+- **실물 판독** · USB SSH 최초 비대화식 인증이 거부되어 현장 터미널 로그인 세션을 사용했다. 무선 설정 변경 없음. 젯슨 수동 공급 시험 파일의 이전 보정 사본을 보존하고 앞서 확인한 A1 보정과 시험 파일을 맞췄다. Innomaker 새 영상 1280×720 및 6축 저장 보정을 읽었다. 사전 검사 차단 15건. 실측 경로 0/12, 포켓별 영상-관절 보정과 빈·안착 기준 영상 없음, 방호 상태 및 외부 공급·트레이 교환 검증 없음, 6축 토크·속도·가속도 0, 현재와 유지 목표 차이 최대 2801틱. 실물 목표 전송 및 구동 0회. 이후 A1 경로와 구동 준비를 실물에서 검증한 뒤 나머지 포켓에 적용한다.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261222/so101-manual-feed/의 repeat-selftest.log, jetson-repeat-pty.log, jetson-active-calibration-pty.log, repeat-live-inspect.log. 젯슨 logs/dev/manual-feed-20261222-Msh0Xu/logs/dev/ 내부에 이전 시험 파일과 진단 보관.
+
+## 2026-12-22 09시 40분~09시 44분 KST · 파트 A · 사용자 반복 실행의 시작 차단과 금속 베어링 기준 영상 판별
+
+- **20261222-ARM01 · feat/a-v3-field-validation 00e1aad 기반, 젯슨 직결 수동 공급 시험** · 사용자가 bearing-load.sh run 실행 후 시작 차단 16건을 보고했다. 젯슨 진단 JSON의 startup은 현장 자동 운전 검증 미완료였으며 카메라 1280×720과 서보 6축 판독은 성공. 6축 모두 토크·속도·가속도 0, 현재와 유지 목표 최대 2801틱 차이, 적재 경로 0/12. 목표 전송 0회.
+- **진행** · 갈색 판에 금속 베어링 하나, 두 트레이 빈 12포켓의 새 영상을 카메라로 촬영했다. 공급 (975.24,503.06) px와 A1 (619.98,362.03) px를 확인하고 현장 시험 설정의 기준점을 반올림 좌표로 반영했다. 이전 설정을 젯슨의 별도 촬영 폴더에 보존했다. 사용자가 12칸을 채운 뒤 촬영한 후보는 회색 부품 기준으로 빈 포켓과 12/12 구분됐으나 이전 금속 A1 사진의 후보 안착 유사도는 0.700으로 설정 0.800 미달이다. 사용자는 실제 작업 대상이 금속 베어링이라고 확인했다. 후보 안착 사진은 별도 보존했다. 현재 자세의 기존 SO-101 받침 기준점도 1곳에서 특징 표준편차 3.45가 최소 7을 넘지 않아 검출기가 사진 쌍을 거부한다. 자세가 다른 사진과 비교했을 때 기존 받침 기준점 세 곳 중 한 곳만 일치했다.
+- **재검사 및 남은 작업** · 금속 공급과 빈 12포켓 기준 empty.png 반영 후 inspect에서 사진 누락은 full.png만 표시. A1 단독 폴더에는 앞서 찍은 금속 빈·안착 사진이 있으며 A1.json 없음. 금속 안착 기준, 팔 움직임과 분리된 받침 영상 기준, 실측 경로와 실제 저속·정지 조건이 남았다. 소스, 서보 레지스터 및 물리 구동 변경 없음.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261222/so101-manual-feed/의 repeat-operator-start.json, tray-camera-review.png, tray-camera-full.png, tray-base-poses-review.jpg, tray-camera-review.log, repeat-after-empty-inspect.log. 젯슨 12칸 시험의 logs/dev/tray-camera-review-yUpy9d에 원본 및 설정 이전 사본 보존.
+
+## 2026-12-22 09시 46분~09시 50분 KST · 파트 A · A1 상공 시험 판독 후 팀 자동공정 기동 조건 대조
+
+- **20261222-ARM01 · feat/a-v3-field-validation 00e1aad 기반, 젯슨 USB 직결 및 팀 자동공정 코드 대조** · 젯슨의 ik-zero.json, ik-approach-start-clear.json, 소암 및 current.json의 6축 보정값 일치. 새 정지 3표본에서 관절 [1042,1432,2546,2801,2044,2179]틱, 저장 시작 대비 최대 1틱, 6축 토크·목표 속도·가속도·목표 위치 0. 초기 판독 실행의 가상환경 경로 오류를 수정해 재시도 성공. 탑뷰 3장 공급 후보 약 (978.74,508.85) px. 별도 원본 촬영은 A1 배포본에서 미지원 명령으로 한 번 실패했고 수동 공급 배포본으로 재시도했으나 화면 변화 검사에서 중단됐다. 경로 재계산 및 실물 목표 전송·구동 없음. 현장 사용자는 Ctrl+C로 멈춘 것을 관측했고 별도 실물 정지 장치는 없다고 응답했다. 당시의 전원 차단이나 토크 상태는 확인되지 않았다.
+- **자동공정 기준 대조** · 사용자 목표를 팀 중앙 제어기 기반 자동공정으로 확인했다. 팀 Jetson field_host는 중앙 /cell/state 및 /cell/emergency_stop과 별개로 독립 접점을 확인하고, 승인된 축·경로·벨트·트레이·카메라 설치를 불러온다. 이번 젯슨 로컬 프로세스와 도메인 42 조회에서 해당 런타임·중앙 토픽 미관측. 관측은 USB로 접속한 대상과 사용한 DDS 환경에 한정한다. 직렬 고유 장치는 있으나 팀 기본 /dev/so101 경로 없음. 노트북 통합 현장 양식에는 permit 미기입과 축·경로 빈 값이 남아 있고 확인한 젯슨 범위에 deployment.json 없음. 통합 경로·설치·상태·사이클 소프트웨어 시험 211건 통과. 실물 자동공정 배포·구동 미실시.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261222/so101-a1/hover-review-094607-engfm8/의 live.json, integrated-jetson-discovery.log, integrated-automated-tests.log. 팀 현장 기동 근거 bearing_workcell/FIELD_RUN.md 및 field_host.py, field_runtime.py, field_cycle.py.
+
+## 2026-12-22 09시 52분~10시 05분 KST · 파트 A · 중앙 Pi와 젯슨 간 무선 통신 및 A1 명령 전달
+
+- **20261221-NET01 · 무선 양방향 임시 경로** · Ubuntu_setting 현장 노트북, 중앙 Pi 5 Docker ROS 2 Humble, Jetson Orin Nano, feat/a-v3-field-validation 00e1aad 기준. 중앙 Pi 초기 응답 실패 후 192.168.110.135 SSH 확인. 젯슨의 현장 AP 직접 연결 재시도에서 ASSOC-REJECT 37/1, no-secrets 관측. 거절 원인 미확인. 5GHz 시험 프로필 Bearing-EMB-5G-test는 비활성이나 자동 연결 설정이 남아 있으며 정리에 관리자 인증이 필요하다. USB 단절 후 기존 무선 SSH 별칭으로 재접속했다.
+- **확인 및 조치** · 노트북 무선 장치 하나가 wlo1에서 현장망 192.168.110.111, jetsonap0에서 전용 AP 10.42.55.1을 같은 2.4GHz 채널 1로 운영한다. 젯슨은 infrastructure 고정 10.42.55.2. 초기 중앙→젯슨 ping 0/3, 젯슨→중앙 Network is unreachable. 사용자 승인 후 양쪽 상대 주소 /32 경로와 노트북 두 인터페이스 전달 규칙을 1시간 한시 적용했다. 두 보드 사이 ICMP echo와 ROS 도메인 42·96 UDP만 허용했다. 게이트웨이는 10:01:58 시작, 약 11:02 종료 예정. 양방향 각각 5/5 수신, 중앙 출발 평균 16.378ms, 젯슨 출발 평균 47.248ms. 별도 중계 프로그램 없이 프로세스별 CycloneDDS 피어로 도메인 42 응답 중앙 11건, 젯슨 12건 확인. 중앙 기본 live XML에는 젯슨 주소가 없다. 실운영 노드의 자동 발견은 별도 확인 필요.
+- **20261222-ARM01 · 경로 적용 전 무선 중계 시험** · 임시 DDS 중계와 격리 도메인 96에서 액션 이름 매핑 실패, 와일드카드 오류 후 액션 내부 경로별로 진단용 이름을 지정해 해결했다. 중앙 오케스트레이터와 젯슨 탑뷰 3프레임으로 공급 약 (978.69,509.27) px, 빈 A1 약 (619.97,362.42) px 확인. 608ZZ 양품과 높이 67mm 가정, 공급과 적재 모의. SLOT_A 인덱스 0 목표 1건 확인 후 CYCLE_OK, A 1 B 0, PAUSE. 실물 /cell 명령·소암 이동·안착 검증 없음. 현장 배포 및 정지 조건 미해결.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261222/automatic-a1-ehVZMm/의 pi-to-jetson-wifi.log, jetson-to-pi-wifi.log, wireless-mode.log, routed-*.log, routed42-*.log, cycle96-*.log, retry96-*.log, wireless96-*.log.
+
+## 2026-12-22 10시 17분~10시 21분 KST · 파트 A · 중앙 Pi 무선 동시 사용 사양과 기존 AP 단절
+
+- **20261221-NET01 · 실물** · 중앙 Raspberry Pi 5 Model B Rev 1.0, 6.18.50+rpt-rpi-2712, brcmfmac BCM4345/6, 펌웨어 7.45.265. iw의 managed 1 + AP 1 조합은 동시 채널 1개. wlan0은 SSAFY_EMB 2412MHz 채널 1. AP 접속 대수 상한과 펌웨어 동시 운용은 미검증. 중앙 컨테이너 sleep, USB 두봇 미검출. 대기 46.6°C, get_throttled=0x0, EXT5V 5.197~5.221V 두 표본. 부팅 max_current 900mA, usb_max_current_enable 0. 실제 어댑터 및 부하 여유 미확인.
+- **기존 경로 재시험** · 10시 17분 44초부터 40초간 중앙에서 간격 0.4초 ping. 노트북 경유 젯슨 100/100, 평균 12.9ms, p95 24.9ms, 최대 47.5ms. 현장망 컨베이어 100/100, 평균 16.5ms, p95 24.9ms, 최대 226.6ms. 10시 19분 08초부터 노트북 AP에 같은 단말의 연결과 해제가 반복되고 10시 20분 24초 마지막 해제. 젯슨 SSH No route to host 및 ARP 미완료. 10시 21분 중앙과 노트북 각각 젯슨 ping 0/2. 임시 게이트웨이 active, 중앙에서 컨베이어 재검사 2/2. 단절 원인 미확인. 중앙 AP 기동이나 장비 설정 변경 없음.
+- **20261221-CLK01 · 재점검 필요** · 단절 직전 중앙 NTPSynchronized=yes, 젯슨 no. SSH 시계 차이 표본 수집 중 연결이 끊겨 측정 중단. 젯슨 재접속 및 주소와 NTP 확인 후 시차 50ms 미만 재시험 필요. 증빙은 노트북 journalctl -t bearing-jetson-ap 10시 19~21분, 중앙 /proc/device-tree/chosen/power/ 및 /usr/sbin/iw list, 팀 bearing_workcell/field_runtime.py MasterState. 실물 제어 명령 없음.
+
+## 2026-12-22 10시 25분 KST · 파트 A · 중앙 Pi 135 사용자 요청 종료
+
+- **20261221-NET01 · 실물** · USB-A ↔ USB-C 직결 확인을 중단한 후 사용자의 종료 요청에 따라 192.168.110.135의 Raspberry Pi 5 Model B와 bearing_rpi_master 컨테이너(sleep) 확인. 비대화 요청은 Interactive authentication required로 거부되어 현장 터미널 인증 후 systemctl poweroff 종료 코드 0. 직후 ping 1/3에서 10시 25분 31초 재시험 0/4, SSH 연결 시간 초과. 의도된 오프라인 상태이며 물리 전원 분리는 확인하지 않았다. 재기동 후 젯슨 USB 네트워크 인식은 미검증. 증빙은 노트북 터미널의 종료 반환 코드 및 ping·SSH 재확인 결과.
+
+## 2026-12-22 10시 26분~10시 31분 KST · 파트 A · 중앙 Pi 재부팅 후 USB 직결과 시각 동기화
+
+- **20261221-NET01 · 실물** · 중앙 Pi 5 Docker Humble과 Jetson Orin Nano USB-A ↔ USB-C 연결. 부팅 후 NVIDIA L4T 인식, Pi usb1 192.168.55.100 ↔ 젯슨 l4tbr0 192.168.55.1. SSH 재인증 후 중계 세션이 창 종료 시 사라져 전경으로 다시 연결했다. 노트북은 SSH 점검에 사용하고 보드 간 데이터는 USB로 직통. 중앙→젯슨 ping 100/100 평균 2.262ms p95 2.53ms, 역방향 20/20 평균 1.958ms. 중앙 기본 경로와 MES·컨베이어 경로는 wlan0에 유지. 컨베이어 ping 100/100. 중앙에서 MES 192.168.110.105:8000 및 컨베이어 192.168.110.141:5020 TCP 접속은 두 차례 모두 Connection refused. 두 서비스의 기동 및 주소 확인 필요. MES의 외부 GMS 호출 미시험.
+- **20261221-CLK01 · 사용자 승인으로 임시 조치** · 도메인 42 시각 비교에서 젯슨 약 262ms 지연. 젯슨 NTPSynchronized=no, 수신 0건. 중앙 chrony 설정의 허용 목록에 USB망 없음. 비관리자 accheck에서 501 Not authorised. 관리자 인증 후 chronyc allow 192.168.55.1/32 런타임 적용 및 젯슨 /run/systemd/timesyncd.conf.d/95-bearing-usb-1222.conf에 중앙 USB 주소만 지정하고 timesyncd 재시작. 최초 NTP 보정량 +264.790ms. 동기화 직후 ROS 수신 시각 차이 최대 약 106ms에서 안정화 후 7.75ms 이내. 마지막 USB NTP 세 표본 4.783, 3.640, 2.682ms. 도메인 42 양방향 각 34회 응답 및 50ms 이내 검사 통과. 중앙 chronyd 재시작 또는 각 장비 재부팅 이후 임시 설정 재확인 필요.
+- **20261222-ARM01 · 격리 모의 시험** · 도메인 96에서 중앙 오케스트레이터와 젯슨 Innomaker 탑뷰 3장, PICK (978.61,509.18) px, 빈 A1 (619.97,362.36) px 부근. 608ZZ 양품과 높이 67mm 가정, 공급·적재 모의로 SLOT_A 0 요청 1건 및 CYCLE_OK 후 PAUSE. 실물 제어 명령이나 안착 검증 없음. USB CycloneDDS 피어는 진단 프로세스에만 적용. 중앙 기본 live XML은 젯슨 USB 주소 누락 상태.
+- **증빙** · ~/Downloads/Ubuntu_setting/output/field-20261222/automatic-a1-ehVZMm/의 usb-pi-*.log, usb-jet-info.log, usb42-*.log, usb-clock-*.log, usb-ntp-final.log, usb96-*.log.
+
+## 2026-12-22 10시 32분~10시 39분 KST · 파트 A · USB·Wi-Fi 동시 검사와 Modbus 호환성 재현
+
+- **20261221-NET01 / 20261221-CLK01 · 실물 통신** · feat/a-v3-field-validation 00e1aad 기반. 중앙 Pi Docker의 Wi-Fi와 USB 주소를 같이 지정한 진단용 CycloneDDS 설정과 젯슨 USB 프로필로 도메인 42 양쪽 34회 응답. 인계용 점검기를 다시 실행해 양쪽 238회씩 응답, 수신 시각 차이 절댓값 최대 9.58ms 이내. 통신 지연 포함. 운영 기본값은 미변경. 10시 34분 기준 MES 192.168.110.105:8000과 컨베이어 192.168.110.141:5020 모두 Connection refused. MES 노트북의 주소 및 서비스 상태는 미확인.
+- **20261221-BELT01 · 확인된 별도 원인** · 컨베이어 Pi SSH 비대화 인증 거부 후 현장 인증. 해당 보드 ss에서 5020 수신 소켓 없음. ~/conveyor_staging/20261222의 모의 드라이버 자체 시험 통과. 중앙 컨테이너 PyModbus 3.16.3의 원래 클라이언트로 격리 서버에서 ModbusClientMixin.write_register() got an unexpected keyword argument 'slave' 재현. 파트 B bearing_logistics_py/modbus_client.py 144·150행의 읽기와 쓰기에 장치 인자 호환 처리 필요. 시험용 client_factory에서만 device_id로 변환했다.
+- **20261222-ARM01 · 모의 공정** · 컨베이어 Pi의 루프백 모의 서버와 노트북 SSH 중계로 공급 1회 1879ms, 중앙→젯슨 USB 도메인 96에서 실제 카메라 3장과 A1 모의 완료 CYCLE_OK, A 1 B 0, PAUSE. 품종·양품·높이는 가정했다. 실물 5020 쓰기, GPIO, 모터 명령과 실제 적재는 없었다. 시험 포트 39842~39844 종료 확인. 파트 B 설치 및 원본 수정 없음.
+- **증빙** · bearing_ws/src/bearing_workcell/field_handoff/20261222/network/ 및 evidence/의 services-recheck.txt, repeat-*.txt, isolated-mock-belt.txt, usb-wifi-belt96-*.txt. 중앙과 컨베이어의 실서비스 기동·직통 요청 및 현장 정지 조건은 미검증.
+
+## 2026-12-22 10시 35분~10시 41분 KST · 파트 A · 다른 노트북 인계용 추출본 검증
+
+- **20261222-ARM01 · feat/a-v3-field-validation 소프트웨어** · 저장소와 Ubuntu_setting 별도 작업본을 대조했다. 젯슨 A1 기준 영상 두 장 및 수동 공급 빈 트레이 사진이 보유 사본과 일치했다. 6축 요청·실물 보정 후 판독·젯슨 재접속 파일·오프라인 접근 보정값 일치. 영점과 반시계 표본을 직접 비교하면 다른 축 동시 변화로 거부된다. 시계 표본 대비 반시계 표본에서 pan −114틱, lift −18틱 확인. 접근 모델 계산 CSV가 기존 4개 후보 행과 일치하고 모두 verified_for_motion=False다.
+- **시험 환경과 재시도** · 시스템 pytest는 anyio 플러그인의 _pytest.scope 누락으로 중단됐다. 플러그인 자동 로드를 끈 뒤 bearing_interfaces 및 pymodbus 누락을 확인해 ROS 2 Humble, 기존 빌드, 프로젝트 가상환경과 소스 설정 인덱스를 사용했다. test_field_*.py 579건 통과, pkg_resources 경고 2건. 단독 모의 시험 86건 통과. Git 스테이징 트리 추출본에서도 인계 자료 체크섬 59건, 로컬 문서 링크, JSON·Python 구문 및 단독 모의 시험 86건 재검증. 새 노트북 실물 연결은 미검증이다.
+- **증빙** · bearing_ws/src/bearing_workcell/field_handoff/20261222/README.md와 SHA256SUMS, 현장 Ubuntu_setting의 output/field-20261222/automatic-a1-ehVZMm/handoff-selftest.log 및 handoff-field-tests3.log.

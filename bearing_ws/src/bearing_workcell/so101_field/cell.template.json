@@ -2,6 +2,8 @@
   "version": 1,
   "reviewed_for_automatic_motion": false,
   "protected_cell_verified": false,
+  "protected_loading_verified": false,
+  "protected_tray_exchange_verified": false,
   "feeder_isolated": false,
   "camera": null,
   "relay": {
@@ -18,6 +20,7 @@
   "empty_mae": 12,
   "step_interval_s": 0.04,
   "supply_timeout_s": 60,
+  "tray_reload_timeout_s": 180,
   "cycle_timeout_s": 300,
   "regions": {
     "marker": [

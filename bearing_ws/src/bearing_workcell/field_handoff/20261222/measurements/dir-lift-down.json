@@ -1,0 +1,83 @@
+{
+  "format": "measurement-only",
+  "robot_targets_valid": false,
+  "pocket": "A1",
+  "time_unix": 1797898908.098174,
+  "board": "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5B14030035-if00",
+  "calibration": {
+    "shoulder_pan": {
+      "id": 1,
+      "drive_mode": 0,
+      "homing_offset": -1859,
+      "range_min": 660,
+      "range_max": 3396
+    },
+    "shoulder_lift": {
+      "id": 2,
+      "drive_mode": 0,
+      "homing_offset": -1959,
+      "range_min": 840,
+      "range_max": 3216
+    },
+    "elbow_flex": {
+      "id": 3,
+      "drive_mode": 0,
+      "homing_offset": -1035,
+      "range_min": 852,
+      "range_max": 3080
+    },
+    "wrist_flex": {
+      "id": 4,
+      "drive_mode": 0,
+      "homing_offset": -1396,
+      "range_min": 855,
+      "range_max": 3196
+    },
+    "wrist_roll": {
+      "id": 5,
+      "drive_mode": 0,
+      "homing_offset": -918,
+      "range_min": 0,
+      "range_max": 4095
+    },
+    "gripper": {
+      "id": 6,
+      "drive_mode": 0,
+      "homing_offset": 1253,
+      "range_min": 2024,
+      "range_max": 3534
+    }
+  },
+  "current_ticks": {
+    "shoulder_pan": 1952,
+    "shoulder_lift": 2111,
+    "elbow_flex": 2044,
+    "wrist_flex": 2018,
+    "wrist_roll": 2028,
+    "gripper": 2040
+  },
+  "limit_margins": {
+    "shoulder_pan": 1292,
+    "shoulder_lift": 1105,
+    "elbow_flex": 1036,
+    "wrist_flex": 1163,
+    "wrist_roll": 2028,
+    "gripper": 16
+  },
+  "load_raw": {
+    "shoulder_pan": 0,
+    "shoulder_lift": 0,
+    "elbow_flex": 0,
+    "wrist_flex": 0,
+    "wrist_roll": 0,
+    "gripper": 0
+  },
+  "delta_from_old": {
+    "shoulder_pan": 286,
+    "shoulder_lift": -138,
+    "elbow_flex": 2,
+    "wrist_flex": -821,
+    "wrist_roll": 352,
+    "gripper": -145
+  }
+}

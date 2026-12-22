@@ -1,0 +1,15 @@
+{
+  "shared_pick": {
+    "radius_px": null,
+    "max_delta_tick": null,
+    "observations": []
+  },
+  "A1": {
+    "pick": "shared_pick",
+    "place": {
+      "radius_px": null,
+      "max_delta_tick": null,
+      "observations": []
+    }
+  }
+}

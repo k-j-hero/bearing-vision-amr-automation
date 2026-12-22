@@ -1,0 +1,5 @@
+reference,goal_height_above_board_mm,samples,minimum_tcp_height_mm,minimum_radial_mm,maximum_radial_mm,radial_limit_violations,minimum_joint_margin_ticks,model_joint_limit_violations,verified_for_motion
+recorded_start,10,1072,70.0,181.6,197.92,0,126,0,False
+recorded_start,15,1072,75.0,181.6,197.92,0,101,0,False
+live_start,10,1072,70.0,181.6,197.92,0,126,0,False
+live_start,15,1072,75.0,181.6,197.92,0,101,0,False

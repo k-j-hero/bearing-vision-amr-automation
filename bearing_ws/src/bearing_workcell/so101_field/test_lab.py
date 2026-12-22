@@ -18,6 +18,7 @@ from so101 import (
     identify,
     load,
     margins,
+    monitor,
     stable,
     teach,
     validate,
@@ -229,3 +230,15 @@ class Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MonitorTests(unittest.TestCase):
+    def test_monitor_reports_outside_limit_while_teach_sample_rejects(self):
+        bus = Fake()
+        bus.reg["Present_Position"][3] = 2865
+        with patch("so101.select.select", return_value=([None], [], [])), patch("builtins.print") as output:
+            monitor(bus, "A1")
+        self.assertIn("wrist_flex 2865틱 (교시 866~2827틱)", str(output.call_args_list))
+        with self.assertRaisesRegex(ValueError, "wrist_flex"):
+            stable(bus)
+        self.assertFalse(bus.writes)

@@ -1,0 +1,4 @@
+USB time check 192.168.55.1 192.168.55.100
+10:30:29 master minus jetson 4.783 ms, delay 1.981 ms
+10:30:31 master minus jetson 3.640 ms, delay 2.004 ms
+10:30:33 master minus jetson 2.682 ms, delay 2.638 ms

@@ -1,0 +1,15 @@
+{
+  "pivot_xy_mm": [
+    176,
+    165
+  ],
+  "base_xyz_mm": [
+    214.83530000000002,
+    164.99999102343003,
+    0.0
+  ],
+  "yaw_deg": 180,
+  "mount_surface_z_mm": 0,
+  "purpose": "offline comparison",
+  "robot_targets_valid": false
+}

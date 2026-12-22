@@ -1,0 +1,7 @@
+10:27:05 192.168.55.1
+10:27:05 192.168.110.141
+192.168.55.1 ['100 packets transmitted, 100 received, 0% packet loss, time 19858ms', 'rtt min/avg/max/mdev = 1.781/2.262/2.885/0.185 ms']
+192.168.55.1 count 100 p50 p95 p99 max [2.29, 2.53, 2.56, 2.89] over100ms 0
+192.168.110.141 ['100 packets transmitted, 100 received, 0% packet loss, time 19872ms', 'rtt min/avg/max/mdev = 7.835/17.259/240.355/23.029 ms, pipe 2']
+192.168.110.141 count 100 p50 p95 p99 max [14.0, 26.1, 40.9, 240.0] over100ms 1
+10:27:25
