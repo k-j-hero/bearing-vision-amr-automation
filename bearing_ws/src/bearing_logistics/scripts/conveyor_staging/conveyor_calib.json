@@ -1,0 +1,56 @@
+{
+  "direction": "CCW",
+  "dir_pin_val": 1,
+  "min_speed_s": 0.00552,
+  "max_speed_s": 2e-05,
+  "max_actual_hz": 6180.0,
+  "initial_speed_s": 0.0015,
+  "target_speed_s": 0.00025,
+  "cruise_hz_verified": 2000.0,
+  "calib_total_steps": 5000,
+  "calib_total_mm": 100.9,
+  "calib_history": [
+    {
+      "steps": 1000,
+      "cum_steps": 1000,
+      "cum_mm": 18.9,
+      "delta_mm": 18.9
+    },
+    {
+      "steps": 1000,
+      "cum_steps": 2000,
+      "cum_mm": 40.5,
+      "delta_mm": 21.2
+    },
+    {
+      "steps": 3000,
+      "cum_steps": 5000,
+      "cum_mm": 100.9,
+      "delta_mm": 60.4
+    }
+  ],
+  "steps_per_mm": 49.7512,
+  "mm_per_step": 0.0201,
+  "measured_date": "2026-12-22",
+  "motor": "17HS4401",
+  "timer": "perf_counter_hybrid",
+  "max_jitter_us_verified": 0.3,
+  "calib_1000hz_5000steps_mm": 101.0,
+  "calib_500hz_5000steps_mm": 100.9,
+  "speed_mm_per_s_avg_5000": 17.4,
+  "speed_mm_per_s_cruise": 40.2,
+  "ramp_steps_verified": 500,
+  "calib_2000hz_10000steps_cum_mm": 201.0,
+  "calib_2000hz_delta_mm": 100.0,
+  "verified_zero_stall_hz_range": [
+    500.0,
+    2000.0
+  ],
+  "bearing_200mm_test": {
+    "steps": 9950,
+    "target_speed_s": 0.00025,
+    "elapsed_s": 6.228,
+    "measured_mm_approx": 200.0,
+    "bearing_slip": false
+  }
+}

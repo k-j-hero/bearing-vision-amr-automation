@@ -39,6 +39,7 @@ def estimate_marker_pose(
     marker_id: int = 10,
     marker_size_m: float = 0.06,
     target_dx_m: float = 0.30,
+    pnp_mode: str = "hybrid",
 ) -> Optional[MarkerPoseEstimate]:
     """Detect target ArUco marker (DICT_4X4_50) and return robot-frame docking errors.
 
@@ -88,7 +89,14 @@ def estimate_marker_pose(
     )
     if not ok_iter and not ok_ippe:
         return None
-    if ok_iter and float(tvec_iter[2, 0]) < 0.25:
+    if pnp_mode == "iterative":
+        # Consistent SOLVEPNP_ITERATIVE avoids the 0.25m IPPE/ITERATIVE mirror flip cliff
+        # observed on real TB3 camera_ros (narrow ~27.7° hFOV).
+        if ok_iter:
+            rvec, tvec = rvec_iter, tvec_iter
+        else:
+            rvec, tvec = rvec_ippe, tvec_ippe
+    elif ok_iter and float(tvec_iter[2, 0]) < 0.25:
         rvec, tvec = rvec_iter, tvec_iter
     elif ok_ippe:
         rvec, tvec = rvec_ippe, tvec_ippe
