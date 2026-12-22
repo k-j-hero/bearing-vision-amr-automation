@@ -841,6 +841,9 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
     - **3-노드 동시 수신 실측 (`ROS_DOMAIN_ID=42`, `/dds_tri_probe`, 10Hz 20건)**: `RPI135_PUB=20` → **`JETSON_RX=20/20 (100%)` · `LAPTOP_RX=20/20 (100%)` 동시 수신 완료**.
   - **ROS 2 `bearing_interfaces/srv/InspectPart` 실왕복**: `WAIT_SERVICE ok=True (0.1ms)`, RTT **`17.50ms`** (에코), 실물 `D435i` **`d435i_inspect_service.py`** 호출 **`rtt=932.8ms` (`step_ms=906ms`, 빈 벨트 `fail_code='CAL_MARKER_MISS'`, `glare=0.0`)**.
   - **IT↔OT HTTP & Modbus**: `135 → 노트북 MES (192.168.110.105:8000/api/health)` **`HTTP 200`** (`db_connected=true`, `gms_configured=true`, `/api/runs` 조회 정상) · `135 Docker → 141:5020` Modbus TCP **`[0, 0] err=False`**.
+- **`Innomaker 720p` 트레이 12포켓 자동 안착 검수기(`tray_seat_inspector.py` · `overhead_tray_calib_real.json`)**:
+  - `ArUco DICT_4X4_50 id=0` 고정 기준(`(603.0, 487.0)px`, 1시간 운영 변동 `0.00px / 1.25px`) + 10실측 포켓 `Homography`(`reproj mean=1.53px, max=3.27px`).
+  - `EMPTY(0/12)` · `ONE(1/12)` · `FULL(11/12)` 실물 3장(36개 포켓 관측) 검증: **`36/36 (100%)` 정확 분류** (가려진 `SLOT_B_P3`는 `OCCLUDED` 안전 분리, `ONE` `A0=0.83mm`, `FULL` `mean_place_err_mm=1.66mm, max=2.53mm`).
 - **전 장비 코드·설정 공유 번들**: `bearing_ws/src/bearing_logistics/scripts/conveyor_staging/` (`141` 전체), `scripts/so101_staging/` (`Jetson` + 뷰어/E2E, 비밀번호 환경변수화), `config/real_cell_135_live.yaml`, `config/so101_my_follower_arm_calib.json`, `scripts/so101_staging/README_REAL_BRINGUP.md`.
 
 
