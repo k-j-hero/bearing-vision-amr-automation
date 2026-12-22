@@ -7,13 +7,16 @@ Contract (bearing_interfaces/srv/InspectPart):
   Response: part_type, verdict, glare_pixel_ratio, pick_x_m, pick_y_m, pick_z_m, step_ms, fail_code
 
 Does NOT modify Part A bearing_workcell/ or ~/part-a-20261212/.
-Uses verified locked exposure (camera_config.json) and parallax-calibrated (u_top_ref=982, v_top_ref=328.5).
+Uses verified locked exposure (camera_config.json), parallax-calibrated (u_top_ref=982, v_top_ref=328.5),
+OpenCV perspective-compensated ellipse major-axis size classification (606ZZ/607ZZ/608ZZ, 607ZZ=OK),
+and a persistent D435i V4L2 capture handle for low-latency inspection.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 
 import cv2
@@ -22,95 +25,134 @@ import rclpy
 from bearing_interfaces.srv import InspectPart
 from rclpy.node import Node
 
+from bearing_size_classifier import (
+    BearingSizeClassifier,
+    load_belt_scale_params,
+    tight_crop_for_yolo,
+)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 CAM_CFG_PATH = os.path.join(HERE, "camera_config.json")
 BELT_CALIB_PATH = os.path.join(HERE, "belt_calib.json")
+DEFAULT_DEFECT_MODEL = os.path.join(HERE, "bearing_defect_v8s_v2_224.pt")
 
 # Verified SO-101 base_link CONV_PICK anchor (m) from so101_12pockets_ik.json
 CONV_PICK_BASE_M = (0.0298, 0.1953, 0.0513)
-BELT_POLY = np.array([[180, 225], [1065, 215], [1200, 535], [80, 540]], dtype=np.int32)
 GLARE_FAIL_THRESHOLD = 0.25
+DEFECT_THRESHOLD = float(os.environ.get("DEFECT_THR", "0.35"))
+YOLO_VOTE_FRAMES = int(os.environ.get("YOLO_VOTE_FRAMES", "1"))
+FRESH_GRABS = 2
 
 
 class D435iInspectService(Node):
     def __init__(self) -> None:
         super().__init__("d435i_inspect_service")
         self.cam_cfg = json.load(open(CAM_CFG_PATH, encoding="utf-8"))["d435i_rgb"]
-        bc = json.load(open(BELT_CALIB_PATH, encoding="utf-8"))
-        self.u_pick = float(bc.get("u_pick_target", 982.0))
-        self.v_pick = float(bc.get("v_pick_target", 328.5))
-        self.mm_per_px = 0.230
+        bc = load_belt_scale_params(BELT_CALIB_PATH)
+        self.u_pick = bc["u_pick_target"]
+        self.v_pick = bc["v_pick_target"]
         self.glare_thresh = GLARE_FAIL_THRESHOLD
+        self.defect_thresh = DEFECT_THRESHOLD
 
-        # Precompute static belt ROI mask
-        self._mask = np.zeros((int(self.cam_cfg["height"]), int(self.cam_cfg["width"])), dtype=np.uint8)
-        cv2.fillPoly(self._mask, [BELT_POLY], 255)
-        self._kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+        self.classifier = BearingSizeClassifier(
+            width=int(self.cam_cfg["width"]),
+            height=int(self.cam_cfg["height"]),
+            poly_a=bc["poly_a"],
+            poly_b=bc["poly_b"],
+            glare_thresh=self.glare_thresh,
+        )
+
+        # Stage 2: YOLOv8s-cls v2 surface-defect classifier on Jetson GPU
+        self._defect_model = None
+        self._defect_idx = 0
+        self._load_defect_model(os.environ.get("DEFECT_MODEL_PATH", DEFAULT_DEFECT_MODEL))
+
+        self._cap_lock = threading.Lock()
+        self._cap: cv2.VideoCapture | None = None
+        self._open_camera(warmup=int(self.cam_cfg.get("warmup_frames", 8)))
 
         self.srv = self.create_service(InspectPart, "/cell/inspect", self._on_inspect)
         self.get_logger().info(
             f"/cell/inspect READY (u_pick={self.u_pick}, v_pick={self.v_pick}, "
-            f"exp={self.cam_cfg.get('exposure')}, gain={self.cam_cfg.get('gain')})"
+            f"exp={self.cam_cfg.get('exposure')}, gain={self.cam_cfg.get('gain')}, "
+            f"cam_open={self._cap is not None}, yolo_defect={self._defect_model is not None}, "
+            f"def_thr={self.defect_thresh:.2f})"
         )
 
-    def _capture_frame(self) -> np.ndarray | None:
+    def _load_defect_model(self, model_path: str) -> None:
+        if not os.path.exists(model_path):
+            self.get_logger().warning(f"Defect model not found at {model_path} -> Stage 1 (OpenCV) only")
+            return
+        try:
+            import torch
+            from ultralytics import YOLO
+
+            m = YOLO(model_path)
+            dev = 0 if torch.cuda.is_available() else "cpu"
+            self._defect_device = dev
+            self._defect_idx = [k for k, v in m.names.items() if v == "defect"][0]
+            # Warmup once so first ROS 2 call is fast
+            m.predict(np.zeros((224, 224, 3), dtype=np.uint8), imgsz=224, device=dev, verbose=False)
+            self._defect_model = m
+            self.get_logger().info(f"Loaded YOLOv8s-cls defect model: {model_path} (device={dev}, names={m.names})")
+        except Exception as exc:
+            self.get_logger().warning(f"Failed to load defect model ({exc}) -> Stage 1 (OpenCV) only")
+            self._defect_model = None
+
+    def _open_camera(self, warmup: int = 8) -> bool:
+        if self._cap is not None:
+            try:
+                self._cap.release()
+            except Exception:
+                pass
+            self._cap = None
+
         c = self.cam_cfg
         dev = os.path.realpath(c["device_path"])
         cap = cv2.VideoCapture(dev, cv2.CAP_V4L2)
         if not cap.isOpened():
-            return None
-        try:
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, int(c["width"]))
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, int(c["height"]))
-            cap.set(cv2.CAP_PROP_FPS, int(c["fps"]))
-            cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, int(c.get("auto_exposure", 1)))
-            if "exposure" in c:
-                cap.set(cv2.CAP_PROP_EXPOSURE, int(c["exposure"]))
-            if "gain" in c:
-                cap.set(cv2.CAP_PROP_GAIN, int(c["gain"]))
-            if "auto_wb" in c:
-                cap.set(cv2.CAP_PROP_AUTO_WB, int(c["auto_wb"]))
-            if c.get("auto_wb") == 0 and "wb_temperature" in c:
-                cap.set(cv2.CAP_PROP_WB_TEMPERATURE, int(c["wb_temperature"]))
-            # Flush stale buffers
-            for _ in range(8):
-                cap.read()
-            ok, img = cap.read()
-            return img if ok else None
-        finally:
-            cap.release()
+            self.get_logger().warning(f"Failed to open D435i at {dev}")
+            return False
 
-    def _detect_bearing(self, img: np.ndarray) -> dict | None:
-        h, w = img.shape[:2]
-        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        blur = cv2.GaussianBlur(gray, (5, 5), 0)
-        _, bw = cv2.threshold(blur, 75, 255, cv2.THRESH_BINARY)
-        bw = cv2.bitwise_and(bw, self._mask)
-        bw = cv2.morphologyEx(bw, cv2.MORPH_OPEN, self._kernel)
-        bw = cv2.morphologyEx(bw, cv2.MORPH_CLOSE, self._kernel)
-        cnts, hier = cv2.findContours(bw, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
-        best = None
-        if hier is not None:
-            for i, cnt in enumerate(cnts):
-                area = cv2.contourArea(cnt)
-                if not (1500 <= area <= 25000) or hier[0][i][3] != -1:
-                    continue
-                perim = cv2.arcLength(cnt, True)
-                circ = 4.0 * np.pi * area / (perim * perim + 1e-6)
-                if circ < 0.65:
-                    continue
-                (cx, cy), r_out = cv2.minEnclosingCircle(cnt)
-                hole = hier[0][i][2]
-                ux, uy = cx, cy
-                if hole != -1 and cv2.contourArea(cnts[hole]) > 150:
-                    (ux, uy), _ = cv2.minEnclosingCircle(cnts[hole])
-                rm = np.zeros((h, w), dtype=np.uint8)
-                cv2.drawContours(rm, [cnt], -1, 255, -1)
-                glare = float((gray[rm > 0] >= 250).mean())
-                cand = (float(ux), {"u": float(ux), "v": float(uy), "r_out": float(r_out), "glare": glare})
-                if best is None or cand[0] > best[0]:
-                    best = cand
-        return best[1] if best else None
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, int(c["width"]))
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, int(c["height"]))
+        cap.set(cv2.CAP_PROP_FPS, int(c["fps"]))
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, int(c.get("auto_exposure", 1)))
+        if "exposure" in c:
+            cap.set(cv2.CAP_PROP_EXPOSURE, int(c["exposure"]))
+        if "gain" in c:
+            cap.set(cv2.CAP_PROP_GAIN, int(c["gain"]))
+        if "auto_wb" in c:
+            cap.set(cv2.CAP_PROP_AUTO_WB, int(c["auto_wb"]))
+        if c.get("auto_wb") == 0 and "wb_temperature" in c:
+            cap.set(cv2.CAP_PROP_WB_TEMPERATURE, int(c["wb_temperature"]))
+        for _ in range(max(1, warmup)):
+            cap.grab()
+        self._cap = cap
+        return True
+
+    def _capture_frame(self) -> np.ndarray | None:
+        with self._cap_lock:
+            for attempt in range(2):
+                if self._cap is None or not self._cap.isOpened():
+                    if not self._open_camera(warmup=4):
+                        return None
+                cap = self._cap
+                assert cap is not None
+                # Discard stale queued frames quickly without full decode
+                ok = True
+                for _ in range(FRESH_GRABS):
+                    if not cap.grab():
+                        ok = False
+                        break
+                if ok:
+                    ok, img = cap.retrieve()
+                    if ok and img is not None:
+                        return img
+                self.get_logger().warning(f"D435i read failed (attempt {attempt + 1}), reopening")
+                self._open_camera(warmup=4)
+            return None
 
     def _on_inspect(self, req: InspectPart.Request, res: InspectPart.Response) -> InspectPart.Response:
         t0 = time.monotonic()
@@ -132,41 +174,77 @@ class D435iInspectService(Node):
             self.get_logger().warning("D435i capture failed -> COM_TIMEOUT")
             return res
 
-        det = self._detect_bearing(img)
+        items = self.classifier.detect_all(img, adaptive_thresh=True)
+        det = items[-1] if items else None
         if det is None:
-            gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-            sat = float((gray[self._mask > 0] >= 250).mean())
+            sat = self.classifier.belt_glare_ratio(img)
             res.part_type = "UNKNOWN"
-            res.verdict = "NG"
-            res.glare_pixel_ratio = round(sat, 5)
-            res.fail_code = "VIS_GLARE_FAIL" if sat >= self.glare_thresh else "CAL_MARKER_MISS"
+            res.glare_pixel_ratio = float(round(sat, 5))
+            if sat >= self.glare_thresh:
+                res.verdict = "NG"
+                res.fail_code = "VIS_GLARE_FAIL"
+            else:
+                # docs/03 NO_PART contract: empty belt is not a fault
+                res.verdict = "NONE"
+                res.fail_code = "NONE"
             res.step_ms = int((time.monotonic() - t0) * 1000)
-            self.get_logger().info(f"No bearing detected (sat={sat:.4f}, fail_code={res.fail_code}, {res.step_ms}ms)")
+            self.get_logger().info(f"No bearing detected (sat={sat:.4f}, verdict={res.verdict}, fail_code={res.fail_code}, {res.step_ms}ms)")
             return res
 
-        dx_m = -(det["v"] - self.v_pick) * self.mm_per_px / 1000.0
-        dy_m = -(det["u"] - self.u_pick) * self.mm_per_px / 1000.0
+        # Stage 2: Surface-defect YOLO multi-frame median consensus (suppresses 1-frame noise/flicker)
+        p_def = -1.0
+        p_defs: list[float] = []
+        yolo_ms = 0.0
+        if self._defect_model is not None and det["fail_code"] == "NONE":
+            ty0 = time.monotonic()
+            frames = [img]
+            for _ in range(max(0, YOLO_VOTE_FRAMES - 1)):
+                extra_img = self._capture_frame()
+                if extra_img is not None:
+                    frames.append(extra_img)
+            tight_batch = [tight_crop_for_yolo(fr, det, scale=1.24, out_size=112) for fr in frames]
+            yres_list = self._defect_model.predict(
+                tight_batch, imgsz=224, device=self._defect_device, verbose=False
+            )
+            p_defs = [float(yr.probs.data[self._defect_idx].item()) for yr in yres_list]
+            p_def = float(np.median(p_defs))
+            yolo_ms = (time.monotonic() - ty0) * 1000.0
+            if p_def >= self.defect_thresh:
+                det["verdict"] = "NG"
+                # AGENTS.md §5.4: fail_code is frozen to 6 codes -> surface defect logs NG + NONE
+
+        mpp = det["mm_per_px"]
+        dx_m = -(det["v"] - self.v_pick) * mpp / 1000.0
+        dy_m = -(det["u"] - self.u_pick) * mpp / 1000.0
         dx_m = float(np.clip(dx_m, -0.018, 0.018))
         dy_m = float(np.clip(dy_m, -0.018, 0.018))
 
-        res.part_type = "608ZZ"
+        res.part_type = det["part_type"]
+        res.verdict = det["verdict"]
         res.glare_pixel_ratio = float(round(det["glare"], 5))
-        if det["glare"] >= self.glare_thresh:
-            res.verdict = "NG"
-            res.fail_code = "VIS_GLARE_FAIL"
-        else:
-            res.verdict = "OK"
-            res.fail_code = "NONE"
+        res.fail_code = det["fail_code"]
         res.pick_x_m = float(CONV_PICK_BASE_M[0] + dx_m)
         res.pick_y_m = float(CONV_PICK_BASE_M[1] + dy_m)
         res.pick_z_m = float(CONV_PICK_BASE_M[2])
         res.step_ms = int((time.monotonic() - t0) * 1000)
+        votes_s = ",".join(f"{v:.2f}" for v in p_defs) if p_defs else "-"
         self.get_logger().info(
-            f"INSPECT {res.part_type}/{res.verdict} u={det['u']:.1f} v={det['v']:.1f} "
-            f"glare={res.glare_pixel_ratio:.4f} pick=({res.pick_x_m:.4f},{res.pick_y_m:.4f},{res.pick_z_m:.4f}) "
+            f"INSPECT {res.part_type}/{res.verdict}({res.fail_code}) "
+            f"OD={det['diam_mm']:.2f}mm p_def={p_def:.4f}[{votes_s}](yolo={yolo_ms:.1f}ms) "
+            f"u={det['u']:.1f} v={det['v']:.1f} glare={res.glare_pixel_ratio:.4f} "
             f"({res.step_ms}ms)"
         )
         return res
+
+    def destroy_node(self) -> bool:
+        with self._cap_lock:
+            if self._cap is not None:
+                try:
+                    self._cap.release()
+                except Exception:
+                    pass
+                self._cap = None
+        return super().destroy_node()
 
 
 def main() -> int:

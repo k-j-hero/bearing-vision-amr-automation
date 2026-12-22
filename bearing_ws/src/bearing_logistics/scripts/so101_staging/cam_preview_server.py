@@ -32,6 +32,7 @@ class CameraWorker:
         self.cfg = dict(cfg)
         self.lock = threading.Lock()
         self.jpeg: bytes | None = None
+        self.raw_jpeg: bytes | None = None
         self.stats: dict = {"mean": 0.0, "sat250": 0.0, "fps": 0.0}
         self.show_grid = True
         self._pending_sets: list[tuple[int, float]] = []
@@ -103,11 +104,14 @@ class CameraWorker:
                 fps_ema = 0.85 * fps_ema + 0.15 * (1.0 / dt)
                 gray = cv2.cvtColor(fr, cv2.COLOR_BGR2GRAY)
                 sat250 = float((gray >= 250).mean() * 100.0)
+                ok_raw, raw_buf = cv2.imencode(".jpg", fr, [int(cv2.IMWRITE_JPEG_QUALITY), 96])
                 vis = self._draw_overlay(fr)
                 ok_jpg, buf = cv2.imencode(".jpg", vis, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
                 if ok_jpg:
                     with self.lock:
                         self.jpeg = buf.tobytes()
+                        if ok_raw:
+                            self.raw_jpeg = raw_buf.tobytes()
                         self.stats = {
                             "mean": round(float(gray.mean()), 1),
                             "sat250": round(sat250, 2),
@@ -249,8 +253,34 @@ def main() -> int:
                 self.wfile.write(body)
             elif u.path == "/stream/d435i":
                 self._stream(cams["d435i_rgb"])
+            elif u.path == "/snap/d435i":
+                with cams["d435i_rgb"].lock:
+                    raw = cams["d435i_rgb"].raw_jpeg
+                if raw is None:
+                    self.send_response(503)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(raw)
             elif u.path == "/stream/overhead":
                 self._stream(cams["overhead_innomaker"])
+            elif u.path == "/snap/overhead":
+                with cams["overhead_innomaker"].lock:
+                    raw = cams["overhead_innomaker"].raw_jpeg
+                if raw is None:
+                    self.send_response(503)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(raw)
             elif u.path == "/api/stats":
                 data = {k: dict(v.stats) for k, v in cams.items()}
                 body = json.dumps(data).encode("utf-8")

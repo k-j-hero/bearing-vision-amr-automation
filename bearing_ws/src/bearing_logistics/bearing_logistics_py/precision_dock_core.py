@@ -311,9 +311,9 @@ class PrecisionDockController:
 @dataclass(frozen=True)
 class TwoStageDockConfig:
     l_cam_m: float = 0.076
-    target_dx_m: float = 0.2002
-    ref_dy_m: float = -0.00297
-    ref_dyaw_deg: float = -0.45
+    target_dx_m: float = 0.19808     # 2026-12-22 recalibrated parked reference (n=20)
+    ref_dy_m: float = -0.00300       # 2026-12-22 recalibrated parked reference (n=20)
+    ref_dyaw_deg: float = -0.83      # 2026-12-22 recalibrated parked reference (n=20)
     slope: float = 0.02830           # d(dy_cam)/d(forward_m) = sin(alpha)
     pre_guide_dx_m: float = 0.180
     stage_dx_tol_mm: float = 12.0

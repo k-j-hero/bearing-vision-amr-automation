@@ -16,6 +16,7 @@
         <Peer address="192.168.55.1" />    <!-- ② Jetson Orin Nano (via USB-C) -->
         <Peer address="192.168.110.172" /> <!-- ⑤ TB3 Waffle Pi -->
         <Peer address="192.168.110.105" /> <!-- ① Laptop (debug/dev) -->
+        <!-- ④ Conveyor RP5 (192.168.110.141) intentionally omitted: Modbus TCP :5020 only (no ROS 2) -->
       </Peers>
     </Discovery>
   </Domain>
