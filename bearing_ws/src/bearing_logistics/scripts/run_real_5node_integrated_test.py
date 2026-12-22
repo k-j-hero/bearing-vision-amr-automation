@@ -46,6 +46,7 @@ from bearing_logistics_py.dobot_dock_comp import (  # noqa: E402
     DockCompensationConfig,
     compute_dobot_dock_compensation,
 )
+from bearing_logistics_py.telemetry_udp import UdpTelemetryEmitter  # noqa: E402
 from so101_ng_router import (  # noqa: E402
     DOBOT_RIGHT90_MAX_Y_MM,
     SO101_LEFT90_PAN_MAX_TICK,
@@ -248,6 +249,7 @@ def dobot_transfer(
     dock_dx_mm: float = 0.0,
     dock_dy_mm: float = 0.0,
     dock_dr_deg: float = 0.0,
+    telemetry_udp: str = "",
 ) -> tuple[bool, int]:
     """Run real Dobot tray transfer (LOAD_TO_AMR or RETURN_TO_SLOT) and park right-90 deg.
 
@@ -256,8 +258,30 @@ def dobot_transfer(
     """
     assert mode in ("LOAD_TO_AMR", "RETURN_TO_SLOT")
     py = f"""
-import time, yaml
+import json, socket, time, yaml
 from pydobotplus import Dobot
+
+udp_tgt = {telemetry_udp!r}
+udp_sock = None
+udp_addr = None
+if udp_tgt and ':' in udp_tgt:
+    try:
+        _h, _p = udp_tgt.rsplit(':', 1)
+        udp_addr = (_h.strip(), int(_p.strip()))
+        udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        udp_sock.setblocking(False)
+    except Exception:
+        udp_sock = None
+_suc_state = [False]
+def _emit(xyz, r_deg, suc=None, j_deg=None):
+    if suc is not None: _suc_state[0] = bool(suc)
+    if udp_sock is None or udp_addr is None: return
+    try:
+        msg = {{'type':'dobot','ts':round(time.time(),4),'xyz_mm':[round(float(v),2) for v in xyz],'r_deg':round(float(r_deg),2),'suction':_suc_state[0]}}
+        if j_deg is not None: msg['j_deg'] = [round(float(v),2) for v in j_deg]
+        udp_sock.sendto(json.dumps(msg, separators=(',',':')).encode('utf-8'), udp_addr)
+    except Exception:
+        pass
 
 cfg = yaml.safe_load(open('/ws/bearing_ws/src/bearing_logistics/config/dobot_teach.yaml'))
 th = float(cfg['table_height_abs_mm'])
@@ -289,22 +313,29 @@ def wq(idx, tmo=25.0):
         time.sleep(0.03)
     return False
 def mv(x, y, z, r=0.0):
+    _emit((x, y, z), r)
     wq(int(dev.move_to(float(x), float(y), float(z), float(r), wait=False)))
+    try:
+        ps = dev.get_pose()
+        _emit((ps.position.x, ps.position.y, ps.position.z), ps.position.r, j_deg=(ps.joints.j1, ps.joints.j2, ps.joints.j3, ps.joints.j4))
+    except Exception:
+        pass
 
 p = dev.get_pose().position
 cur_z = max(float(p.z), cruise_z)
 mv(p.x, p.y, cur_z, 0.0)
 mv(src[0], src[1], cruise_z, src[3])
 mv(src[0], src[1], src[2], src[3])
-wq(int(dev.suck(True)), 3.0); time.sleep(0.6)
+wq(int(dev.suck(True)), 3.0); _emit((src[0], src[1], src[2]), src[3], suc=True); time.sleep(0.6)
 mv(src[0], src[1], cruise_z, src[3])
 mv(dst[0], dst[1], cruise_z, dst[3])
 mv(dst[0], dst[1], dst[2], dst[3])
-wq(int(dev.suck(False)), 3.0); time.sleep(0.5)
+wq(int(dev.suck(False)), 3.0); _emit((dst[0], dst[1], dst[2]), dst[3], suc=False); time.sleep(0.5)
 mv(dst[0], dst[1], cruise_z, 0.0)
 # Always park at verified default standby: right 90 deg (DEC-068)
 mv(0.0, -180.0, max(cruise_z, 85.0), 0.0)
 dev.close()
+if udp_sock is not None: udp_sock.close()
 print(f'DOBOT_OK {{int((time.monotonic()-t0)*1000)}}')
 """
     cmd = f"docker exec -i bearing_rpi_master python3 -u - <<'PY'\n{py}\nPY"
@@ -711,6 +742,7 @@ def main() -> int:
     ap.add_argument("--no-dock-comp", action="store_true", help="Disable TB3-to-Dobot (dX,dY,dR) parking compensation")
     ap.add_argument("--tb3-to-dobot-yaw", type=float, default=0.0, help="Rotation mapping TB3 +X -> Dobot XY (deg)")
     ap.add_argument("--r-sign", type=float, default=1.0, help="Sign mapping TB3 yaw residual -> Dobot R delta")
+    ap.add_argument("--telemetry-udp", default=None, help="Optional UDP JSON telemetry target host:port (e.g. 192.168.110.135:5102)")
     ap.add_argument("--exp-tag", default="dev_test")
     ap.add_argument("--run-id", default=f"int5_{dt.datetime.now().strftime('%Y%m%d_%H%M%S')}")
     args = ap.parse_args()
@@ -736,6 +768,10 @@ def main() -> int:
     rp5_pw = os.environ.get("RP5_PASS") or rpi_pw
 
     state = LiveState(args.run_id, args.exp_tag, "v2_suction_real", 6)
+    telemetry = UdpTelemetryEmitter(args.telemetry_udp)
+    telemetry.emit_inspect(
+        part_type=insp_pt, verdict=insp_vd, fail_code=insp_fc,
+    )
     srv = start_bridge_server(state, BRIDGE_PORT)
     print(f"[BRIDGE] Listening on http://0.0.0.0:{BRIDGE_PORT} | MES={MES_URL} | run_id={args.run_id}", flush=True)
     # Periodic SSE heartbeat so MES shows ot_bridge_online=True
@@ -882,7 +918,7 @@ def main() -> int:
             with state.lock:
                 state.slot_a_fsm = "HANDOVER_LOCKED"
             state.log_event("HANDOVER", "DOBOT_LOAD_TO_AMR_START", meta={"comp_dx_mm": round(load_dx, 2), "comp_dy_mm": round(load_dy, 2), "comp_dr_deg": round(load_dr, 2)})
-            ok_d1, ms_d1 = dobot_transfer(rpi, "LOAD_TO_AMR", dock_dx_mm=load_dx, dock_dy_mm=load_dy, dock_dr_deg=load_dr)
+            ok_d1, ms_d1 = dobot_transfer(rpi, "LOAD_TO_AMR", dock_dx_mm=load_dx, dock_dy_mm=load_dy, dock_dr_deg=load_dr, telemetry_udp=(args.telemetry_udp or os.environ.get("TELEMETRY_UDP_TARGET", "")))
             if not ok_d1:
                 state.log_event("ERROR", "DOBOT_LOAD_FAIL", step_ms=ms_d1, fail_code="COM_TIMEOUT")
                 return 3
@@ -899,6 +935,7 @@ def main() -> int:
             state.log_event("ERROR", "TB3_RETURN_DOCK_FAIL", step_ms=ms_tb3, fail_code="DOCK_TOL_EXCEED")
             return 4
         state.log_event("RETURN_DOCKED", "TB3_RETURN_DOCK_PASS", step_ms=ms_tb3, meta={"dock_pos_err_mm": pos_err, "dock_yaw_err_deg": yaw_err, **raw_pose})
+        telemetry.emit_tb3("DOCKED", raw_pose.get("dx_mm", 0.0), raw_pose.get("dy_mm", 0.0), raw_pose.get("dyaw_deg", 0.0))
 
         # Compute rigid-body Dobot deck-center compensation from TB3 final 12-frame median ArUco pose
         ret_dx, ret_dy, ret_dr = 0.0, 0.0, 0.0
@@ -927,7 +964,7 @@ def main() -> int:
         with state.lock:
             state.slot_a_fsm = "RETURNING_LOCKED"
         state.log_event("HANDOVER", "DOBOT_RETURN_TO_SLOT_START", meta={"comp_dx_mm": round(ret_dx, 2), "comp_dy_mm": round(ret_dy, 2), "comp_dr_deg": round(ret_dr, 2)})
-        ok_d2, ms_d2 = dobot_transfer(rpi, "RETURN_TO_SLOT", dock_dx_mm=ret_dx, dock_dy_mm=ret_dy, dock_dr_deg=ret_dr)
+        ok_d2, ms_d2 = dobot_transfer(rpi, "RETURN_TO_SLOT", dock_dx_mm=ret_dx, dock_dy_mm=ret_dy, dock_dr_deg=ret_dr, telemetry_udp=(args.telemetry_udp or os.environ.get("TELEMETRY_UDP_TARGET", "")))
         if not ok_d2:
             state.log_event("ERROR", "DOBOT_RETURN_FAIL", step_ms=ms_d2, fail_code="COM_TIMEOUT")
             return 5
@@ -941,6 +978,7 @@ def main() -> int:
         print(f"\n=== 5-NODE INTEGRATED TEST PASS! total={total_ms}ms dock={pos_err:.2f}mm / {yaw_err:.2f}deg ===", flush=True)
         return 0
     finally:
+        telemetry.close()
         stop_hb.set()
         srv.shutdown()
         if tb3 is not None:
