@@ -1,13 +1,13 @@
 from collections import deque
 
-from bearing_workcell.shipping_sim import SLOTS, Arrivals, Line, box_mesh, plan, status, text_mesh, view, wide
+from bearing_workcell.shipping_sim import SLOTS, Departures, Line, box_mesh, plan, status, text_mesh, view, wide
 
 
 def feed(*rows):
-    arrivals = Arrivals()
+    departures = Departures()
     found = []
     for amr, a, b in rows:
-        tray = arrivals.update(['IDLE', amr, False, list(a), list(b)])
+        tray = departures.state(['IDLE', amr, False, list(a), list(b)])
         if tray:
             found.append(tray)
     return found
@@ -75,3 +75,19 @@ def test_virtual_tb3_waits_for_its_last_tray():
             got.append((second, line.arrivals.popleft()[0]))
             line.arrived += 1
     assert got == [(10, SLOTS[0]), (60, SLOTS[1]), (70, SLOTS[0])]
+
+
+def test_virtual_trip_starts_once_when_the_loaded_tb3_moves():
+    def cell(amr, a=RIDE):
+        return ['IDLE', amr, False, list(a), list(EMPTY)]
+    d = Departures()
+    assert d.odom(0., 0.) is None and d.odom(1., 0.) is None        # drives to the dock without a tray
+    assert d.state(cell('TRAY_LOADED')) is None
+    assert all(d.odom(1.+.005*(i % 2), 0.) is None for i in range(50))
+    assert d.odom(1.05, 0.) == ('SLOT_A', 6)
+    # A little further, then back to its parking place, with the state repeated all the while.
+    assert d.state(cell('TRAY_LOADED')) is None and d.odom(1.5, 0.) is None
+    assert d.state(cell('MOVING_NEXT')) is None and d.odom(1., 0.) is None
+    assert d.state(cell('WAIT_TRAY', EMPTY)) is None and d.odom(.5, 0.) is None
+    d.state(cell('TRAY_LOADED'))
+    assert d.odom(.4, 0.) == ('SLOT_A', 6)

@@ -1,11 +1,11 @@
-"""Virtual packing and shipping line in RoboDK, started by the real AMR's drop-off arrival.
+"""Virtual packing and shipping line in RoboDK, started when the real AMR drives off with a tray.
 
-One way only: it reads /cell/state and moves simulated machines. Nothing here has a physical
+One way only: it reads /cell/state and /odom and moves simulated machines. Nothing here has a physical
 counterpart, so its timing and counts are never experiment results.
 """
 import argparse
 from collections import Counter, deque
-from math import atan2, cos, degrees, pi, sin
+from math import atan2, cos, degrees, hypot, isfinite, pi, sin
 import os
 from pathlib import Path
 import sys
@@ -21,10 +21,12 @@ STATION = 'Bearing shipping'
 SLOTS = ('SLOT_A', 'SLOT_B')
 CAPACITY = 6
 FRAME_S = 1/25
+MOVED_M = .03                   # more than odometry noise while the TB3 stands
 
 # Floor layout, mm. The packing robot is at the origin, the conveyor runs along +X.
 PACK, PALLETIZER = (0., 0., 200.), (2000., -60., 200.)
 DOCK = (0., -650.)              # tray centre when the TB3 has parked
+AWAY = -1700.                   # where the TB3 waits, at the end of the floor
 EMPTIES = (620., -330., 200.)
 BELT_Y, BELT_Z = 600., 400.
 BOX_IN, BOX_PACK, SEALER, BOX_OUT = -500., 0., 950., 2000.
@@ -40,24 +42,39 @@ SAFE = 300.                     # approach height above every pick and place
 TOOL = 120.
 
 
-class Arrivals:
-    """Turn master snapshots into one event per tray brought to the drop-off."""
+class Departures:
+    """One event per tray, when the loaded TB3 starts to move. What it does afterwards does not matter."""
     def __init__(self):
-        self.loaded = None
+        self.tray = self.stood = self.at = None
+        self.sent = False
 
-    def update(self, cell):
-        """`cell` is Observations' row. Return (slot, bearing count) on arrival."""
+    def state(self, cell):
+        """`cell` is Observations' row. Returns (slot, bearing count) if the move itself was not seen."""
         amr = cell[1]
         if amr == 'TRAY_LOADED':
-            for slot, (fsm, count) in zip(SLOTS, cell[3:]):
-                if fsm == 'ON_AMR':
-                    self.loaded = (slot, count)
-        elif amr == 'MOVING_NEXT':      # return retries reach this state again without a new tray
-            tray, self.loaded = self.loaded, None
-            return tray
+            if self.tray is None and not self.sent:
+                for slot, (fsm, count) in zip(SLOTS, cell[3:]):
+                    if fsm == 'ON_AMR':
+                        self.tray, self.stood = (slot, count), self.at
+        elif amr == 'MOVING_NEXT':      # at the drop-off: it must have moved, so odometry was missing
+            return self.go()
         elif amr not in ('LOAD_ERROR', 'RECOVERING_LOAD'):
-            self.loaded = None
+            self.tray, self.sent = None, False
         return None
+
+    def odom(self, x, y):
+        """Returns (slot, bearing count) once the TB3 has left the place where it was loaded."""
+        self.at = x, y
+        if self.tray is None:
+            return None
+        if self.stood is None:
+            self.stood = self.at
+        return self.go() if hypot(x-self.stood[0], y-self.stood[1]) > MOVED_M else None
+
+    def go(self):
+        tray, self.tray = self.tray, None
+        self.sent |= tray is not None
+        return tray
 
 
 def box_mesh(x, y, z, size):
@@ -351,7 +368,7 @@ class Line:
         return item
 
     def waffle(self, floor):
-        frame = self.frame('TB3', -2600, DOCK[1], 0, floor)
+        frame = self.frame('TB3', AWAY, DOCK[1], 0, floor)
         dark = [.18, .18, .20, 1]
         try:
             root = Path(get_package_share_directory('turtlebot3_description'))/'meshes'
@@ -530,9 +547,9 @@ class Line:
                 yield
             slot, count = self.arrivals.popleft()
             self.arrived += 1
-            self.say(f'TB3 arrived: {slot}, {count} bearings')
+            self.say(f'TB3 brings {slot}, {count} bearings')
             tray = self.tray('Tray '+slot, slot, count, self.tb3, (-DECK_BACK, 0, DECK_TOP))
-            far, near = (-1700., DOCK[1], 0.), (DOCK[0]+DECK_BACK, DOCK[1], 0.)
+            far, near = (AWAY, DOCK[1], 0.), (DOCK[0]+DECK_BACK, DOCK[1], 0.)
             yield from self.slide(self.tb3, far, near, 3.)
             docked = self.t
             while self.box is None:
@@ -668,11 +685,12 @@ def study(sdk, per_box, per_pallet, intervals, minutes=30., tick=.05):
 def live(plant):
     import rclpy
     from rclpy.executors import ExternalShutdownException
-    from rclpy.qos import DurabilityPolicy, QoSProfile
+    from nav_msgs.msg import Odometry
+    from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
     from std_msgs.msg import String
 
-    from .field_twin import CELL, Observations
-    line, state, arrivals = plant.lines[0], Observations(), Arrivals()
+    from .field_twin import CELL, ODOM, Observations
+    line, state, departures = plant.lines[0], Observations(), Departures()
     rclpy.init(args=[])
     node = rclpy.create_node('shipping_sim', enable_rosout=False, start_parameter_services=False)
 
@@ -682,9 +700,19 @@ def live(plant):
             return
         state.cell(msg)
         cell = state.snapshot().get('cell')
-        tray = arrivals.update(cell) if cell else None
+        start(departures.state(cell) if cell else None)
+
+    def moved(msg):
+        # Only whether it moves, so the TB3's clock and map do not matter.
+        at = msg.pose.pose.position
+        if (len(node.get_publishers_info_by_topic(ODOM)) == 1 and msg.header.frame_id.endswith('odom')
+                and isfinite(at.x) and isfinite(at.y)):
+            start(departures.odom(at.x, at.y))
+
+    def start(tray):
         if tray:
             line.arrivals.append(tray)
+    node.create_subscription(Odometry, ODOM, moved, qos_profile_sensor_data)
     # Depth 10: a short TRAY_LOADED must not be overwritten by the state after it.
     node.create_subscription(String, CELL, receive,
                              QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL))
@@ -697,7 +725,7 @@ def live(plant):
             line.real = real
             line.refresh()
             print(real[0], flush=True)
-    print('Waiting for the TB3 to reach the drop-off', flush=True)
+    print('Waiting for the TB3 to drive off with a tray', flush=True)
     try:
         run(plant, poll, lambda: not rclpy.ok())
     except ExternalShutdownException:
