@@ -757,7 +757,7 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
 **판정** · 전용망에서 RGB 미리보기를 수신했다. 기본 설정으로 카메라를 시작하는 문제와 연속 촬영 중단 원인은 남아 있다. 다음 시험에서는 초기화부터 확인한다.
 
 - **조건** · 13시 21분~13시 38분 KST. Jetson Orin Nano의 12월 19일 독립 진단본, D435i USB 3.2, RGB8 1280×720 15 Hz. 노트북 수신은 ROS 2 Humble과 Cyclone DDS 도메인 87에서 시험했다. 로봇·컨베이어 미구동, 공식 공정 실행 및 서비스 응답 없음.
-- **증빙** · 현장 노트북의 `~/Downloads/Ubuntu_setting/output/field-20261221/logs/wifi-stream/` 아래 `README.md`와 아래 파일명 참조. 네트워크 구성 근거는 [DEC-067](DECISION_LOG.md#dec-067) 참조. 아래 번호는 문서에서 같은 문제를 추적하기 위한 식별자다.
+- **증빙** · 현장 노트북의 `~/Downloads/Ubuntu_setting/output/field-20261221/logs/wifi-stream/` 아래 `README.md`와 아래 파일명 참조. 네트워크 구성 근거는 [DEC-089](DECISION_LOG.md#dec-089) 참조. 아래 번호는 문서에서 같은 문제를 추적하기 위한 식별자다.
 
 ### 연결과 시각
 
@@ -805,7 +805,7 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
 - **20261221-CAM01 · 코드 반영, 실물 재검증 대기** · 노트북 ROS 2 Humble, `feat/a-v3-field-validation`의 커밋 후보로 검증했다. 현장 첫 RGB 1.844초가 기존 제한 1초를 넘은 이력에 따라 시작 대기만 5초로 분리했다. 모의 SDK에서 늦은 첫 프레임 수신, 시작 시간 초과, 촬영 중 기존 제한 유지를 확인했다.
 - **20261221-CAM02 · 진단 보강, 발생 원인 미확인** · `Stale or future RGB timestamp`에 프레임 번호, 시각 기준, 경과 시간(ms)을 추가했다. 과거·미래 시각을 각각 주입해 시작 대기 중에도 거부함을 확인했다.
 - **결과 및 다음 점검** · 별도 복사본에서 5개 패키지 빌드 성공. 변경 전 파트 A 1,835건, 변경 후 1,839건 통과, 파트 B 물류는 두 번 모두 46건 통과. 젯슨의 두 카메라를 관제 프로세스가 사용 중이라 중단하거나 새 코드를 배포하지 않았다. 관제 종료 후 전원 재인가와 프로세스 재시작을 나누어 첫 프레임 수신 시간과 오류 재발 여부를 확인한다.
-- **증빙** · 현장 노트북 `logs/dev/pr-v3-jOBZtV/{verify,build.log,a.log,b.log}`, 저장소 `bearing_ws/src/bearing_workcell/test/test_field_camera.py`, DEC-068.
+- **증빙** · 현장 노트북 `logs/dev/pr-v3-jOBZtV/{verify,build.log,a.log,b.log}`, 저장소 `bearing_ws/src/bearing_workcell/test/test_field_camera.py`, DEC-090.
 
 ## 2026-12-21 14시 28분~14시 30분 KST · 파트 A · 컨베이어 Pi 5와 현장 노트북 SSH 연결
 
@@ -821,7 +821,7 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
 - **재현 및 영상 검증** · OpenCV 버전별 ArUco API 차이로 `generateImageMarker` 또는 `detectMarkers` 속성 오류가 발생해 지원되는 `drawMarker`와 `ArucoDetector` 경로를 추가했다. SciPy 1.8.0과 NumPy 1.26.4 호환 경고가 있어 시스템 Python과 ROS 설치 환경을 사용했다. 실물·가상 영상을 1280×720 기준으로 비교한 ID 0 중심 차이는 탑뷰 1.11 px, D435i 1.71 px, 네 모서리 RMS는 1.30·1.93 px다. 초기 베어링 위치 추정은 사진과 D435i 사이 약 9 mm 차이가 났다. 위 잔차는 실기 정확도를 보장하지 않는다. H.264 1280×720, 15 fps, 23.000초 345프레임 중 서로 다른 원본 시각 325개, 이미지 263개. 0.2·4.7·8.5·16.5·22.5초와 관제 화면에서 터틀봇 진입·정차·복귀 및 양팔 동작을 확인했다. 1.5 m 통로는 시연용이며 실기 티칭·이송 시험은 하지 않았다.
 - **20261221-MES03 · 로컬 화면 복구** · 세 영상 구성에서 `.tw-controls`가 숨겨지고 Vue 반응형 값 접근 오류로 영상 수신 중 대기 표시가 남았다. 작업 지시·운전·진단 패널 표시 및 스크립트의 `.value` 접근을 복구했다. 438 px 창에서 한글 버튼이 세로로 밀려 시점 선택을 다음 줄로 옮겼다. 브라우저에서 세 영상과 패널을 확인했다. 별도 포트의 로컬 패키지 시험에서 조회 200, POST 405, 교차 사이트 요청 403을 확인했다. 최종 HTML·JS·CSS와 6개 정지 영상의 서비스 응답이 배포 파일과 일치했다. 20261221-MES01의 현장 OT는 계속 미연결로 실기 제어는 불가하다.
 - **20261221-CAM05 · 세 영상 재시험** · 14시 23분 35초부터 12.03초 동안 각 153회 조회해 탑뷰·Gazebo는 전부 200, D435i는 204가 40회 및 200이 113회였다. 화면 재개 시 카메라 기동 대기로 추정하며 원인은 확정하지 않았다. 14시 25분 40초 재시험 12.01초 동안 각 151회 모두 200, 탑뷰·D435i·Gazebo의 서로 다른 파일 시각은 91·76·150개, 최대 파일 경과 시간은 473·771·80 ms였다. 센서부터 표시까지의 지연은 별도 측정이 필요하다. 카메라 단독 재시험 전 이 관제의 리더를 종료해야 한다.
-- **증빙** · DEC-069. 현장 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/dashboard/`의 `simulation/field-line.mp4`, `survey/README.md`, `viewer/local-view.patch`, `evidence/{bracket-check,dock-check,marker-check,capture,field-line-views,field-line-recheck,served-files,packaged-local-check}.log`.
+- **증빙** · DEC-091. 현장 노트북 `~/Downloads/Ubuntu_setting/output/field-20261221/dashboard/`의 `simulation/field-line.mp4`, `survey/README.md`, `viewer/local-view.patch`, `evidence/{bracket-check,dock-check,marker-check,capture,field-line-views,field-line-recheck,served-files,packaged-local-check}.log`.
 
 ## 2026-12-21 14시 31분~14시 36분 KST · 파트 A · 컨베이어 시작·정지 무구동 점검
 
