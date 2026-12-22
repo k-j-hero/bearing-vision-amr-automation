@@ -188,10 +188,14 @@ class _Bus:
             states.append((_status(motor_id, payload), payload))
         return tuple(states)
 
-    def _positions(self, ids, ticks, end):
+    def _positions(self, ids, ticks, end, speeds=None):
         # SYNC_WRITE has no acknowledgement. Verify goal and position by reading back.
-        data = bytes([_GOAL, 2]) + b''.join(struct.pack('<BH', i, t)
-                                           for i, t in zip(_ids(ids), ticks, strict=True))
+        if speeds is None:
+            data = bytes([_GOAL, 2]) + b''.join(struct.pack('<BH', i, t)
+                                               for i, t in zip(_ids(ids), ticks, strict=True))
+        else:                           # goal, zero goal time, speed
+            data = bytes([_GOAL, 6]) + b''.join(struct.pack('<BHHH', i, t, 0, v) for i, t, v in
+                                               zip(_ids(ids), ticks, speeds, strict=True))
         self._send(_packet(_BROADCAST, _SYNC_WRITE, data), end)
 
 
@@ -360,8 +364,41 @@ class FieldArm:
             # from move(), lock out the session and expose an unverified hold.
             self.hold_verified = False
 
-    def move(self, target_rad, *, deadline):
-        """One bounded segment. deadline is an absolute monotonic timestamp."""
+    def _trim(self, ticks, rounds, reach, end):
+        """Offset the goals until static friction leaves the body axes within one tick.
+
+        Port of trim_deadband from the team program. Like there, a remainder is not a fault.
+        """
+        offset, body = [0]*len(ticks), len(ticks)-1
+        for _ in range(rounds):
+            states, angles = self._sample(end)
+            error = [t-s.tick for s, t in zip(states[:body], ticks)]
+            if max(map(abs, error)) <= 1:
+                return angles
+            for i, e in enumerate(error):
+                step = round(.9*e) or (e > 0)-(e < 0)
+                offset[i] = max(-reach, min(reach, offset[i]+(step if abs(e) > 1 else 0)))
+            goals = [max(a.min_tick, min(a.max_tick, t+o)) for a, t, o in zip(self.axes, ticks, offset)]
+            self._check(end)
+            with self._dispatch:
+                if self.interrupted or self.estop:
+                    raise ArmFault('Stop requested before trim')
+                self._bus._positions(self.ids, goals, end, [90]*len(goals))
+            rest = monotonic()+.32
+            while monotonic() < rest:
+                self._check(end)
+                states, angles = self._sample(end)
+                _check_drive(states, self.axes)
+                self._stopped.wait(_period())
+        return angles
+
+    def move(self, target_rad, *, deadline, speed=None, slack=None, trim=None):
+        """One bounded segment. deadline is an absolute monotonic timestamp.
+
+        speed (ticks/s) is for the longest axis. The others slow down to arrive together.
+        slack (ticks per axis) also accepts an axis that rests short of its goal for 0.4 s:
+        friction on the body axes, the held part on the jaw. trim is (rounds, largest offset).
+        """
         with self._exclusive():
             if not isfinite(deadline):
                 raise _link_error('An action deadline is required')
@@ -376,9 +413,17 @@ class FieldArm:
             start, _ = self._sample(sample_end)
             _check_drive(start, self.axes)
             for s, a, t in zip(start, self.axes, ticks, strict=True):
-                if (s.moving or abs(s.goal-s.tick) > a.tolerance_tick
-                        or abs(t-s.tick) > a.max_step_tick):
+                pending = (s.moving or abs(s.goal-s.tick) > a.tolerance_tick if slack is None
+                           else abs(s.goal-s.tick) > slack[self.axes.index(a)])
+                if pending or abs(t-s.tick) > a.max_step_tick:
                     raise ArmFault('Moving, pending goal or excessive joint step')
+            speeds = None
+            if speed is not None:
+                limit = min(a.velocity_limit for a in self.axes)*CFG['safety_limits']['so101_max_vel_scale']
+                if type(speed) is not int or not 20 <= speed <= limit:
+                    raise ArmFault('Speed outside the team limit')
+                steps = [abs(t-s.tick) for s, t in zip(start, ticks, strict=True)]
+                speeds = [max(20, round(speed*n/max(1, *steps))) for n in steps]
             attempted = False
             try:
                 self._check(sample_end)
@@ -387,14 +432,27 @@ class FieldArm:
                         raise ArmFault('Stop requested before transmission')
                     _remaining(sample_end)
                     attempted = True
-                    self._bus._positions(self.ids, ticks, sample_end)
+                    if speeds is None:
+                        self._bus._positions(self.ids, ticks, sample_end)
+                    else:
+                        self._bus._positions(self.ids, ticks, sample_end, speeds)
+                last, still = [s.tick for s in start], monotonic()
                 while True:
                     cycle = monotonic()
                     self._check(end)
                     current, angles = self._sample(end)
                     _check_drive(current, self.axes)
                     done = _settled(current, self.axes, ticks)
+                    if slack is not None:
+                        # The moving flag can stay set on a stalled jaw, so watch the encoders.
+                        if any(abs(s.tick-n) > 1 for s, n in zip(current, last)):
+                            last, still = [s.tick for s in current], monotonic()
+                        done = done or (monotonic()-still >= .4 and all(
+                            abs(s.tick-t) <= n for s, t, n in zip(current, ticks, slack, strict=True)))
                     self._check(end)
+                    if done and trim is not None:
+                        angles = self._trim(ticks, *trim, end)
+                        self._check(end)
                     if done:
                         with self._dispatch:
                             if self.interrupted or self.estop:

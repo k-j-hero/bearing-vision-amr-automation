@@ -1,6 +1,6 @@
 <!-- Central Pi with the Jetson on USB and everything else on Wi-Fi.
      Only the Wi-Fi address is named: with both named, Wi-Fi hosts are told to use 192.168.55.100 and hear nothing.
-     The Jetson needs one route: ip route add 192.168.110.135 via 192.168.55.100 -->
+     The Jetson must route 192.168.110.135 through 192.168.55.100; its default route already does. -->
 <CycloneDDS xmlns="https://cdds.io/config">
   <Domain id="any">
     <General>

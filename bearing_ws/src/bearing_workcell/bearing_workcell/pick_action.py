@@ -45,6 +45,7 @@ def supported(goal):
 class PickServer:
     """No slot allocation or fullness state. The goal supplies a test pocket and pose."""
     accepts = staticmethod(supported)
+    total_limit = True          # False: only each arm segment is timed
 
     def __init__(self, trial):
         if not trial.guarded:
@@ -79,7 +80,7 @@ class PickServer:
             handle.publish_feedback(PickPlace.Feedback(phase=phase, progress_ratio=progress))
 
         try:
-            self.trial.arm.deadline = start+timeout('pick_place_action')
+            self.trial.arm.deadline = start+timeout('pick_place_action') if self.total_limit else float('inf')
             result.place_err_mm = self.execute_goal(goal, feedback)
             if monotonic() > self.trial.arm.deadline:
                 raise TimeoutError('COM_TIMEOUT')

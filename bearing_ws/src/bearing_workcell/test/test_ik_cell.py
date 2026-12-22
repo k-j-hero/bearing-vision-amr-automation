@@ -93,3 +93,151 @@ def test_fit_recovers_zeros_and_base(fit):
     poses['CONV_PICK'] = fit.solve(*PICK, C.BELT_Z+C.GRIP_H, 2160)
     out = C.fit_poses(poses, TRAYS, PICK, (.215, .165))
     assert max(out['held_out_mm'].values()) < 5
+
+
+def test_taught_table_matches_controller_order(fit):
+    """A reversed row would leave a 48 mm mean error. No rotation or shift can hide a mirror."""
+    t = C.Taught(ROOT/'so101_field/data/pockets12.json', fit.axes)
+    a = np.array([fit.tcp(t.pockets[s][i]['seat'])[0][:2] for s, i in POCKETS])*1000
+    b = np.array([C.pocket_xy(TRAYS, s, i) for s, i in POCKETS])*1000
+    a, b = a-a.mean(0), b-b.mean(0)
+    u, _, v = np.linalg.svd(a.T @ b)
+    turn = v.T @ np.diag([1, np.linalg.det(v.T @ u.T)]) @ u.T
+    assert np.linalg.norm(a @ turn.T-b, axis=1).max() < 6
+
+
+@pytest.mark.parametrize('slot,idx', POCKETS)
+def test_taught_path_is_clear_when_axes_arrive_together(fit, slot, idx):
+    t = C.Taught(ROOT/'so101_field/data/pockets12.json', fit.axes)
+    previous = t.park
+    seat = fit.tcp(t.pockets[slot][idx]['seat'])[0]
+    for stage, q, *_ in t.plan(slot, idx):
+        assert all(a.min_tick <= v <= a.max_tick for a, v in zip(fit.axes, q))
+        path = [fit.tcp(np.array(previous)+(np.array(q)-previous)*f)[0] for f in np.linspace(0, 1, 40)]
+        if stage == 'TRANSFER' or stage == 'CLEAR' and q != t.park:
+            # Tray wall top is 13 mm above the seat; the held part hangs 3 mm below the TCP.
+            assert min(p[2] for p in path)-seat[2] > .030
+        if stage == 'RAISE' or stage == 'LOWER' and q != [*t.pockets[slot][idx]['above'], t.jaw['hold']]:
+            assert max(np.hypot(*(p[:2]-seat[:2])) for p in path) < .004
+        previous = q
+
+
+def test_axes_arrive_together(fit):
+    t = C.Taught(ROOT/'so101_field/data/pockets12.json', fit.axes)
+    arm = C.sim_arm(fit, t.park, lambda: True)
+    arm._estop = False
+    t.widen(arm)
+    goal = t.plan('SLOT_A', 0)[0][1]
+    arm.move([a.angle(v) for a, v in zip(fit.axes, goal)], deadline=monotonic()+5, speed=700)
+    times = [abs(g-s)/v for g, s, v in zip(goal, t.park, arm._bus.speed) if v > 20]
+    assert max(times)-min(times) < .05
+    with pytest.raises(ArmFault):
+        arm.move([a.angle(v) for a, v in zip(fit.axes, t.park)], deadline=monotonic()+5, speed=1000)
+
+
+def test_taught_mode_refuses_the_real_arm():
+    with pytest.raises(SystemExit):
+        C.main(['serve', 'x', '--servo', 'x', '--camera-model', 'x', '--camera', 'x', '--taught', 'x', '--real'])
+
+
+def test_no_total_limit_but_a_stuck_axis_still_stops(fit, monkeypatch):
+    t = C.Taught(ROOT/'so101_field/data/pockets12.json', fit.axes)
+    monkeypatch.setattr(C, 'timeout', lambda _: 6.)
+    arm = C.sim_arm(fit, t.park, lambda: True)
+    arm._estop = False
+    t.widen(arm)
+    start = monotonic()                 # fifteen segments, longer in total than one segment's limit
+    C.run(arm, t.plan('SLOT_A', 2), lambda *_: None, float('inf'), 700)
+    assert monotonic()-start > 6
+    monkeypatch.setattr(arm._bus, '_now', lambda: list(t.park))
+    with pytest.raises(ArmFault, match='COM_TIMEOUT'):
+        C.run(arm, t.plan('SLOT_A', 2), lambda *_: None, float('inf'), 700)
+    assert arm.interrupted
+
+
+@pytest.mark.parametrize('friction', [0, 4, 12, 15])
+def test_trim_removes_friction_error_at_the_pocket(fit, friction):
+    t = C.Taught(ROOT/'so101_field/data/pockets12.json', fit.axes)
+    p = t.pockets['SLOT_B'][3]
+    out = []
+    for trim in (False, True):
+        arm = C.sim_arm(fit, [*p['high'], 2208], lambda: True, friction=friction, part=2208)
+        arm._estop = False
+        t.widen(arm)
+        arm._bus.goal[5] = 2160            # jaw already pressing on the part
+        steps = [s if trim else s[:2] for s in t.plan('SLOT_B', 3)[8:10]]
+        C.run(arm, steps, lambda *_: None, float('inf'), 700)
+        got = [s.tick for s in arm._bus.sample(arm.ids, 0)]
+        out.append(max(abs(a-b) for a, b in zip(got[:5], p['seat'])))
+        assert got[5] == 2208
+    print('ticks without/with trim', friction, out)
+    assert out[1] <= max(1, friction-10+1) and out[1] <= out[0]
+
+
+def test_trim_stops_with_the_permit(fit):
+    t = C.Taught(ROOT/'so101_field/data/pockets12.json', fit.axes)
+    p, end = t.pockets['SLOT_A'][0], monotonic()+.9
+    arm = C.sim_arm(fit, [*p['high'], 2280], lambda: monotonic() < end, friction=30)
+    arm._estop = False
+    t.widen(arm)
+    with pytest.raises(ArmFault):
+        C.run(arm, [('LOWER', [*p['above'], 2280], (6, 24))], lambda *_: None, float('inf'), 700)
+    assert monotonic()-end < .3 and arm.interrupted
+
+
+def test_wrist_limit_is_wider_only_for_the_taught_wrist(fit):
+    t = C.Taught(ROOT/'so101_field/data/pockets12.json', fit.axes)
+    arm = C.sim_arm(fit, t.park, lambda: True)
+    before = arm.bounds
+    t.widen(arm)
+    assert [a == b for a, b in zip(before, arm.bounds)] == [True, False, True, False, True, True]
+    highest = max(q[3] for s, i in POCKETS for _, q, *_ in t.plan(s, i))
+    assert fit.axes[3].max_tick-highest >= 30
+    fit.axes[3].encode(fit.axes[3].angle(highest+30), arm.bounds[3])
+    with pytest.raises(ArmFault):
+        fit.axes[3].encode(fit.axes[3].angle(3196)+.002, arm.bounds[3])
+
+
+def test_belt_bearing_found_like_the_team_program(fit):
+    """Bench photo after the verified stop. The team program reads u=982.0, v=334.5 from it."""
+    img = cv2.imread(str(Path(__file__).parent/'data/belt_d435i.jpg'))
+    u, v, _, glare = C.find_ring(img)
+    assert abs(u-982) < .6 and abs(v-334.5) < .6 and glare < .05
+    t = C.Taught(ROOT/'so101_field/data/pockets12.json', fit.axes)
+    off, width, _ = t.find(img)
+    assert np.allclose(off, (-1.38, 0), atol=.15) and abs(width-22) < .5
+    assert t.find(np.zeros((720, 1280, 3), np.uint8)) is None
+    with pytest.raises(C.CellError):            # 40 mm short of the pick point
+        t.find(np.roll(img, -174, axis=1))
+
+
+# Ticks from the team's own solve_ik for (dx, dy, dz) mm.
+TEAM_IK = [
+    ((0, 0, 0), [996, 2111, 2084, 2972, 1996]),
+    ((0, 0, 22), [996, 2107, 1983, 3078, 1996]),
+    ((0, 0, 36), [996, 2116, 1904, 3148, 1996]),
+    ((-1.4, 0, 0), [992, 2112, 2084, 2972, 1991]),
+    ((18, 18, 36), [1051, 2239, 1734, 3194, 2051]),
+    ((-18, -18, 0), [931, 2020, 2197, 2951, 1931]),
+    ((18, -18, 22), [1057, 2002, 2111, 3055, 2056]),
+    ((-18, 18, 36), [946, 2250, 1719, 3196, 1945]),
+]
+
+
+@pytest.mark.parametrize('move,ticks', TEAM_IK)
+def test_shifted_pick_equals_the_team_solution(fit, move, ticks):
+    t = C.Taught(ROOT/'so101_field/data/pockets12.json', fit.axes)
+    assert np.max(np.abs(np.array(t.shifted(*move))-ticks)) <= 2
+
+
+def test_folded_park_leaves_the_belt_and_trays_clear(fit):
+    t = C.Taught(ROOT/'so101_field/data/pockets12.json', fit.axes)
+    belt = fit.tcp(t.belt)[0]
+
+    def path(a, b):
+        return [fit.tcp(np.array(a)+(np.array(b)-a)*f)[0] for f in np.linspace(0, 1, 60)]
+    steps = t.plan('SLOT_A', 0)
+    for p in path(t.park, steps[0][1]):         # up before going over the belt, whose end is 27 mm away
+        assert p[1] > belt[1]+.030 or p[2] > belt[2]+.010
+    for p in path(steps[-2][1], t.park):        # tray walls end at y = 0.03 on the belt side
+        assert p[2] > .036 or p[0] > .125 or p[1] < .030

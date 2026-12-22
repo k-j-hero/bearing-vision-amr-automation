@@ -17,7 +17,7 @@ import numpy as np
 
 from . import kinematics as K
 from .field_arm import Axis, FieldArm, State, _bounds
-from .settings import ARM, OFFSETS
+from .settings import ARM, OFFSETS, timeout
 from .tray_profile import V2
 
 STEP = tau / 4096
@@ -25,7 +25,8 @@ BELT_Z, PART_H, GRIP_H = .060, .007, .003  # GRIP_H: TCP above the bearing's low
 SEAT_Z = V2.seat_m
 BELT_CLEAR, TRAY_CLEAR = .085, .055        # TCP height while travelling
 PARK = (.030, .165, .085)                  # between the two trays
-BELT_ROI = (895, 490, 1070, 715)           # px, in the calibration photo
+BELT_ROI = (895, 440, 1075, 715)           # px. The belt moved toward the arm on 2026-12-22
+GRIPPER_FRAME = (-.011, -.00002, .00587)   # URDF gripper_frame seen from our TCP, team IK reference
 SPEED, ACC = 500, 25                       # simulated drive. 300 exceeds 15 s at A6 and B3
 
 
@@ -282,47 +283,168 @@ def plan(fit, trays, pick_xy, slot, idx):
     return park, steps
 
 
+def find_ring(img):
+    """Port of the team's D435i detector: (u, v, outer radius, glare). (u, v) is the bore centre."""
+    if img is None or img.shape[:2] != (720, 1280):
+        raise CellError('COM_TIMEOUT', 'Expected the 1280x720 belt image')
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    belt = np.zeros_like(gray)
+    cv2.fillPoly(belt, [np.array([[180, 225], [1065, 215], [1200, 535], [80, 540]], np.int32)], 255)
+    mask = cv2.threshold(cv2.GaussianBlur(gray, (5, 5), 0), 75, 255, cv2.THRESH_BINARY)[1] & belt
+    disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    for kind in (cv2.MORPH_OPEN, cv2.MORPH_CLOSE):
+        mask = cv2.morphologyEx(mask, kind, disk)
+    outlines, tree = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    rings = []
+    for i, c in enumerate(outlines):
+        area = cv2.contourArea(c)
+        if (not 1500 <= area <= 25000 or tree[0][i][3] != -1
+                or 4*np.pi*area/(cv2.arcLength(c, True)**2+1e-6) < .65):
+            continue
+        (u, v), radius = cv2.minEnclosingCircle(c)
+        hole = tree[0][i][2]
+        if hole != -1 and cv2.contourArea(outlines[hole]) > 150:
+            (u, v), _ = cv2.minEnclosingCircle(outlines[hole])
+        solid = np.zeros_like(gray)
+        cv2.drawContours(solid, [c], -1, 255, -1)
+        rings.append((u, v, radius, float(np.mean(gray[solid > 0] >= 250))))
+    return max(rings, default=None)      # rightmost: nearest the arm
+
+
+class Taught:
+    """The twelve positions proven on the bench, already in controller pocket order.
+
+    Steps are (stage, ticks) or (stage, ticks, trim), with the trim limits of the team program.
+
+    The team program counts each row from the arm side, so its P0 is pocket index 2 here.
+    """
+    def __init__(self, path, axes):
+        d = json.loads(Path(path).read_text())
+        self.axes, self.speed, self.jaw, self.pick = axes, d['speed'], d['jaw'], d['pick']
+        self.transit, self.belt, self.pockets = d['transit'], d['belt'], d['pockets']
+        self.park = [*d['park'], self.jaw['release']]    # folded toward the belt, clear of both trays
+
+    def widen(self, arm):
+        """Shoulder lift and wrist flex up to the measured servo stops.
+
+        The folded park and the proven travel poses are past the URDF limits there.
+        """
+        bounds = list(arm.bounds)
+        for name in ('shoulder_lift', 'wrist_flex'):
+            n = ARM.index(name)
+            a = self.axes[n]
+            bounds[n] = (min(bounds[n][0], a.angle(a.min_tick)), max(bounds[n][1], a.angle(a.max_tick)))
+        arm.bounds = tuple(bounds)
+
+    def find(self, img):
+        """(offset_mm in the arm base frame, diameter_mm, glare) of the bearing nearest the arm, or None."""
+        ring = find_ring(img)
+        if ring is None:
+            return None
+        u, v, radius, glare = ring
+        p = self.pick
+        off = (-(v-p['v'])*p['mm_per_px'], -(u-p['u'])*p['mm_per_px'])
+        if max(map(abs, off)) > p['reach_mm']:
+            raise CellError('JIG_GRASP_FAIL', f'Bearing {off[0]:+.1f}, {off[1]:+.1f} mm from the pick point')
+        return off, 22*radius/p['radius_px'], glare
+
+    def shifted(self, dx, dy, dz):
+        """Taught pick pose moved by millimetres. Same target and weights as the team's solve_ik."""
+        def frame(q):
+            p, r = K.forward(q)
+            return p+r @ GRIPPER_FRAME, r
+        start = (np.array(self.belt)-2048)*STEP
+        p0, r0 = frame(start)
+        goal = p0+np.array([dx, dy, dz])/1000
+        yaw = np.arctan2(r0[1, 0], r0[0, 0])
+        jaw = np.array([np.cos(yaw), np.sin(yaw), 0])
+
+        def residual(q):
+            p, r = frame(q)
+            return np.r_[goal-p, .08*(r[:, 2]-[0, 0, 1]), .04*(r[:, 0]-jaw)]
+        low, high = ((np.array([getattr(a, k) for a in self.axes[:5]])-2048)*STEP for k in ('min_tick', 'max_tick'))
+        q = start
+        for _ in range(300):
+            v = residual(q)
+            jac = -np.column_stack([(residual(q+d)-v)/1e-5 for d in np.eye(5)*1e-5])
+            move = np.linalg.solve(jac.T @ jac+5e-4*np.eye(5), jac.T @ v)
+            q = np.clip(q+np.clip(move, -.2, .2), low, high)
+            if np.max(np.abs(move)) < 1e-6:
+                break
+        if np.linalg.norm(residual(q)[:3]) > .003:
+            raise CellError('JIG_GRASP_FAIL', f'No pick pose at {dx:+.1f}, {dy:+.1f} mm')
+        return np.rint(q/STEP+2048).astype(int).tolist()
+
+    def plan(self, slot, idx, offset=(0., 0.)):
+        if slot not in self.pockets or not 0 <= idx < 6:
+            raise CellError('JIG_GRASP_FAIL', f'No pocket {slot}/{idx}')
+        wide, hold, free = (self.jaw[k] for k in ('pick', 'hold', 'release'))
+        p = self.pockets[slot][idx]
+        pick, mid, over = (self.shifted(*offset, z) for z in (0., self.pick['mid_mm'], self.pick['above_mm']))
+        return [('ABOVE', [*over, wide], (6, 28)), ('DESCEND', [*mid, wide], (6, 28)),
+                ('DESCEND', [*pick, wide], (5, 18)), ('GRASP', [*pick, hold]),
+                ('LIFT', [*mid, hold]), ('LIFT', [*over, hold]),
+                ('TRANSFER', [*self.transit, hold]), ('TRANSFER', [*p['high'], hold]),
+                ('LOWER', [*p['above'], hold], (6, 24)), ('LOWER', [*p['seat'], hold], (4, 10)),
+                ('RELEASE', [*p['seat'], free]), ('RAISE', [*p['above'], free]),
+                ('RAISE', [*p['high'], free]), ('CLEAR', [*self.transit, free]), ('CLEAR', self.park)]
+
+
 class SimBus:
     """Simulated servos at the bench drive speed. Exercises FieldArm without a serial port."""
-    def __init__(self, axes, ticks, speed=SPEED):
-        self.axes, self.speed = axes, speed
+    def __init__(self, axes, ticks, speed=SPEED, friction=0, part=None):
+        self.axes, self.speed = axes, [speed]*len(axes)
+        self.friction, self.part = friction, part   # ticks short of the goal, jaw tick on a held part
         self.start = self.goal = list(ticks)
         self.at = monotonic()
 
     def _now(self):
-        reach = (monotonic()-self.at)*self.speed
-        return [round(s+max(-reach, min(reach, g-s))) for s, g in zip(self.start, self.goal)]
+        past = monotonic()-self.at
+        out = []
+        for n, (s, g, v) in enumerate(zip(self.start, self.goal, self.speed)):
+            if n == 5 and self.part is not None:
+                way = max(g, self.part)-s
+            else:
+                way = np.sign(g-s)*max(0, abs(g-s)-self.friction)
+            out.append(round(s+max(-past*v, min(past*v, way))))
+        return out
 
     def sample(self, ids, end):
-        return tuple(State(a.motor_id, t, g, t != g, True, SPEED, ACC, 0, a.homing_raw, a.min_tick, a.max_tick)
-                     for a, t, g in zip(self.axes, self._now(), self.goal))
+        return tuple(State(a.motor_id, t, g, t != g, True, v, ACC, 0, a.homing_raw, a.min_tick, a.max_tick)
+                     for a, t, g, v in zip(self.axes, self._now(), self.goal, self.speed))
 
-    def _positions(self, ids, ticks, end):
+    def _positions(self, ids, ticks, end, speeds=None):
         self.start, self.goal, self.at = self._now(), list(ticks), monotonic()
+        self.speed = list(speeds or self.speed)
 
     def close(self):
         pass
 
 
-def sim_arm(fit, ticks, permit):
+def sim_arm(fit, ticks, permit, **bus):
     arm = FieldArm.__new__(FieldArm)
     from threading import Event, RLock
     arm.axes, arm.ids = fit.axes, tuple(a.motor_id for a in fit.axes)
     arm.bounds, arm._permit = _bounds(), permit
     arm._stopped, arm._dispatch, arm._owner = Event(), RLock(), Lock()
     arm._closed, arm._estop, arm.latest_sample, arm.hold_verified = False, None, None, None
-    arm._bus = SimBus(fit.axes, ticks)
+    arm._bus = SimBus(fit.axes, ticks, **bus)
     return arm
 
 
-def run(arm, steps, feedback, deadline):
+def run(arm, steps, feedback, deadline, speed=None):
     seen = set()
     phases = {'ABOVE': 'APPROACH_PICK', 'GRASP': 'GRASP', 'TRANSFER': 'MOVE_PLACE', 'RELEASE': 'RELEASE'}
-    for n, (stage, ticks) in enumerate(steps):
+    slack = (35,)*5+(90,) if speed else None
+    for n, (stage, ticks, *trim) in enumerate(steps):
         if stage in phases and stage not in seen:
             feedback(phases[stage], n/len(steps))
         seen.add(stage)
-        arm.move([a.angle(t) for a, t in zip(arm.axes, ticks)], deadline=deadline)
+        arm.move([a.angle(t) for a, t in zip(arm.axes, ticks)],
+                 deadline=min(deadline, monotonic()+timeout('pick_place_action')), speed=speed,
+                 slack=slack, trim=trim[0] if trim else None)
+        if speed and stage in ('GRASP', 'RELEASE'):
+            sleep(.55)                  # jaw settling time of the team program
 
 
 def fit_poses(poses, trays, belt_xy, start_base):
@@ -367,8 +489,16 @@ def fit_poses(poses, trays, belt_xy, start_base):
 class Camera:
     """Latest frame only. The device is opened once and owned by this node."""
     def __init__(self, source):
-        self.still = cv2.imread(source) if Path(source).is_file() else None
         self.cap = None
+        if str(source).endswith('.json'):       # locked exposure and white balance of the team
+            c, self.still = json.loads(Path(source).read_text())['d435i_rgb'], None
+            self.cap = cv2.VideoCapture(str(Path(c['device_path']).resolve()), cv2.CAP_V4L2)
+            for key, value in (('FRAME_WIDTH', 'width'), ('FRAME_HEIGHT', 'height'), ('FPS', 'fps'),
+                               ('AUTO_EXPOSURE', 'auto_exposure'), ('EXPOSURE', 'exposure'), ('GAIN', 'gain'),
+                               ('AUTO_WB', 'auto_wb'), ('WB_TEMPERATURE', 'wb_temperature')):
+                self.cap.set(getattr(cv2, 'CAP_PROP_'+key), c[value])
+            return
+        self.still = cv2.imread(source) if Path(source).is_file() else None
         if self.still is None:
             self.cap = cv2.VideoCapture(source, cv2.CAP_V4L2)
             self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
@@ -400,7 +530,11 @@ def serve(args):
     fit, view, camera = Fit.load(args.fit, args.servo), View(args.camera_model), Camera(args.camera)
     # Trays must stay where they are after this. Restart to measure again.
     trays = measure_trays(camera.read(), view)
-    park = fit.solve(*PARK, fit.jaw_open, 40)
+    taught = Taught(args.taught, fit.axes) if args.taught else None
+    if taught and args.speed:
+        taught.speed = args.speed
+    park = taught.park if taught else fit.solve(*PARK, fit.jaw_open, 40)
+    belt = Camera(args.belt_camera) if taught else None
     rclpy.init()
     node = rclpy.create_node('bearing_ik_cell')
     log = node.get_logger()
@@ -420,8 +554,10 @@ def serve(args):
         # Read only. Torque, speed and the park pose are set up by the operator.
         arm.read_ready([a.angle(t) for a, t in zip(fit.axes, park)])
     else:
-        arm = sim_arm(fit, park, permit)
+        arm = sim_arm(fit, park, permit, **(dict(friction=12, part=2208) if taught else {}))
         arm._estop = False              # simulated bus only
+        if taught:
+            taught.widen(arm)
     qos = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 
     def on_state(msg):
@@ -435,7 +571,15 @@ def serve(args):
         memory['answer'] = None
         try:
             img = camera.read()
-            part = find_belt_part(img, view)
+            offset = None
+            if taught:
+                part = taught.find(belt.read())
+                if part is not None:
+                    offset, wide, glare = part
+                    spot = fit.tcp(taught.shifted(*offset, 0.))[0]
+                    part = spot[:2], wide/1000, glare
+            else:
+                part = find_belt_part(img, view)
             if part is not None:
                 (x, y), width, res.glare_pixel_ratio = part
                 kind = min((('606ZZ', .017), ('607ZZ', .019), ('608ZZ', .022)), key=lambda k: abs(k[1]-width))
@@ -443,7 +587,7 @@ def serve(args):
                     raise CellError('VIS_GLARE_FAIL', f'Unexpected diameter {width*1e3:.1f} mm')
                 res.part_type, res.verdict = kind[0], 'OK'
                 res.pick_x_m, res.pick_y_m, res.pick_z_m = float(x), float(y), BELT_Z+PART_H
-                memory.update(answer=(res.pick_x_m, res.pick_y_m), image=img)
+                memory.update(answer=(res.pick_x_m, res.pick_y_m), image=img, offset=offset)
                 log.info(f'{kind[0]} {width*1e3:.1f} mm at ({x*1e3:.1f}, {y*1e3:.1f}) mm, no defect check')
         except CellError as exc:
             res.fail_code = exc.code
@@ -454,6 +598,7 @@ def serve(args):
 
     class Pick(PickServer):
         accepts = staticmethod(lambda g: routed_goal(g) and g.target_slot != 'NG_ZONE')
+        total_limit = taught is None    # the proven speed needs over 20 s for one pocket
 
         def execute_goal(self, goal, feedback):
             answer, memory['answer'] = memory['answer'], None
@@ -463,9 +608,14 @@ def serve(args):
             while not permit() and monotonic() < until:
                 sleep(.02)
             try:
-                _, steps = plan(fit, trays, answer, goal.target_slot, goal.pocket_idx)
+                if taught:
+                    steps = taught.plan(goal.target_slot, goal.pocket_idx, memory['offset'])
+                    log.info(f'{goal.target_slot}/{goal.pocket_idx} = team '
+                             + taught.pockets[goal.target_slot][goal.pocket_idx]['team'])
+                else:
+                    _, steps = plan(fit, trays, answer, goal.target_slot, goal.pocket_idx)
                 with port:
-                    run(arm, steps, feedback, arm.deadline)
+                    run(arm, steps, feedback, arm.deadline, taught.speed if taught else None)
                 if not args.real:
                     log.info('SIMULATED ARM: placement not measured')
                     return 0.
@@ -518,7 +668,15 @@ def main(argv=None):
     s.add_argument('--camera', required=True, help='V4L2 device or a still image')
     s.add_argument('--real', action='store_true')
     s.add_argument('--max-error-mm', type=float, default=5.)
+    s.add_argument('--taught', type=Path, help='Bench-proven pocket table. Simulated arm only for now')
+    s.add_argument('--belt-camera', help='With --taught: team D435i settings JSON or a still image')
+    s.add_argument('--speed', type=int, help='Ticks/s with --taught. Default: the proven speed')
     args = ap.parse_args(argv)
+    if args.cmd == 'serve' and args.taught and args.real:
+        # Never run on hardware yet. The start (torque on at the folded park) is not written either.
+        ap.error('--taught has not been prepared for the real arm')
+    if args.cmd == 'serve' and args.taught and not args.belt_camera:
+        ap.error('--taught needs --belt-camera')
     if args.cmd == 'serve':
         return serve(args)
     if args.cmd == 'trays':
