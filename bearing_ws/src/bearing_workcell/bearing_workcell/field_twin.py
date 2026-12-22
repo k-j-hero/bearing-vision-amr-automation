@@ -186,11 +186,12 @@ def page_joints(row):
     return [a, b, pi/2+c-b, -c]
 
 
-def observe(pipe, viewer, listen, page=None, docked=False):
+def observe(pipe, viewer, listen, page=None, docked=False, tb3_domain=None):
     import rclpy
     from geometry_msgs.msg import PoseStamped
     from rclpy.qos import DurabilityPolicy, QoSProfile
-    from rclpy.executors import ExternalShutdownException
+    from rclpy.context import Context
+    from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
     from nav_msgs.msg import Odometry as OdometryMsg
     from rclpy.qos import qos_profile_sensor_data
     from sensor_msgs.msg import JointState
@@ -206,8 +207,16 @@ def observe(pipe, viewer, listen, page=None, docked=False):
             udp.setblocking(False)
         rclpy.init(args=[])
         node = rclpy.create_node('field_twin_observer', enable_rosout=False, start_parameter_services=False)
+        rover, spinner = node, None
+        if tb3_domain is not None:      # a TB3 started with its own domain; nothing is published there
+            apart = Context()
+            rclpy.init(args=[], context=apart, domain_id=tb3_domain)
+            rover = rclpy.create_node('field_twin_observer', context=apart, enable_rosout=False,
+                                      start_parameter_services=False)
+            spinner = SingleThreadedExecutor(context=apart)
+            spinner.add_node(rover)
         try:
-            def only(topic, expected, receive):
+            def only(topic, expected, receive, node=node):
                 def accept(msg):
                     sources = node.get_publishers_info_by_topic(topic)
                     if len(sources) == 1 and (not expected or sources[0].node_name in expected):
@@ -220,7 +229,7 @@ def observe(pipe, viewer, listen, page=None, docked=False):
             node.create_subscription(JointState, DOBOT_STATES, only(DOBOT_STATES, ('dobot_handover',), state.dobot), 1)
             node.create_subscription(Bool, SUCTION, only(SUCTION, ('dobot_handover',), state.suction),
                                      QoSProfile(depth=1))
-            node.create_subscription(OdometryMsg, ODOM, only(ODOM, (), state.odom), qos_profile_sensor_data)
+            rover.create_subscription(OdometryMsg, ODOM, only(ODOM, (), state.odom, rover), qos_profile_sensor_data)
             node.create_subscription(PoseStamped, MARKER,
                                      only(MARKER, ('tb3_aruco_dock_detector',), state.marker), 1)
             qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -231,6 +240,9 @@ def observe(pipe, viewer, listen, page=None, docked=False):
                 if monotonic() < next_tick:
                     continue
                 next_tick = monotonic()+PERIOD
+                if spinner:
+                    for _ in range(5):
+                        spinner.spin_once(timeout_sec=0.)
                 if listen:
                     for _ in range(32):
                         try:
@@ -254,6 +266,10 @@ def observe(pipe, viewer, listen, page=None, docked=False):
             if rclpy.ok():
                 raise
         finally:
+            if spinner:
+                spinner.shutdown(timeout_sec=0.)
+                rover.destroy_node()
+                rclpy.try_shutdown(context=apart)
             node.destroy_node()
             rclpy.try_shutdown()
 
@@ -324,6 +340,8 @@ def main(argv=None):
     parser.add_argument('--picture', type=Path, metavar='JPG', help='With --look, keep the overview in this file')
     parser.add_argument('--tb3-docked', action='store_true',
                         help='The TB3 stands at the dock now: follow /odom from there without a marker')
+    parser.add_argument('--tb3-domain', type=int, choices=range(102), metavar='N',
+                        help='Listen for /odom in this ROS domain when the TB3 is not in the cell domain')
     parser.add_argument('--dobot-page', metavar='URL', help='.../api/status of the Dobot teaching page')
     parser.add_argument('--arm-start', type=ticks, metavar='T1,..,T6',
                         help='With --look, encoder ticks to stand at until the first live sample')
@@ -379,7 +397,7 @@ def main(argv=None):
                 if args.demo_cell:
                     play(sender, viewer)
                 elif not args.demo:
-                    observe(sender, viewer, args.belt_listen, args.dobot_page, args.tb3_docked)
+                    observe(sender, viewer, args.belt_listen, args.dobot_page, args.tb3_docked, args.tb3_domain)
                 else:
                     viewer.wait()
             except KeyboardInterrupt:
