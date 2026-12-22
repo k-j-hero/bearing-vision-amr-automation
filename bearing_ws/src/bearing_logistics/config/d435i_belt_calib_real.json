@@ -1,0 +1,84 @@
+{
+  "points": [
+    {
+      "mm": 0.0,
+      "u": 298.5,
+      "v": 342.5,
+      "u_out": 298.0,
+      "v_out": 343.0,
+      "r_out": 45.31,
+      "r_in": 18.67,
+      "circ": 0.832
+    },
+    {
+      "mm": 20.0,
+      "u": 376.5,
+      "v": 341.5,
+      "u_out": 376.0,
+      "v_out": 341.0,
+      "r_out": 44.64,
+      "r_in": 18.34,
+      "circ": 0.836
+    },
+    {
+      "mm": 50.0,
+      "u": 490.74,
+      "v": 337.69,
+      "u_out": 490.53,
+      "v_out": 337.64,
+      "r_out": 43.34,
+      "r_in": 17.89,
+      "circ": 0.866
+    },
+    {
+      "mm": 80.0,
+      "u": 610.5,
+      "v": 337.5,
+      "u_out": 610.5,
+      "v_out": 338.0,
+      "r_out": 43.79,
+      "r_in": 16.87,
+      "circ": 0.878
+    },
+    {
+      "mm": 110.0,
+      "u": 732.9,
+      "v": 336.0,
+      "u_out": 732.67,
+      "v_out": 338.5,
+      "r_out": 43.81,
+      "r_in": 17.36,
+      "circ": 0.88
+    }
+  ],
+  "px_per_mm": 3.94953,
+  "mm_per_px": 0.253194,
+  "dir_u": 0.99989,
+  "dir_v": -0.01496,
+  "steps_per_mm": 49.7512,
+  "u_pick_est": 965.0,
+  "v_pick_est": 352.5,
+  "poly_mm_from_u": [
+    -2.6048701647794287e-05,
+    0.280566422947183,
+    -81.59865918940251
+  ],
+  "poly_max_residual_mm": 0.342,
+  "u_pick_target": 965.0,
+  "stop_tol_mm": 1.0,
+  "jaw_closed_center_px": {
+    "u": 1010.0,
+    "v": 357.5,
+    "u_left_inner": 976.0,
+    "u_right_inner": 1044.0,
+    "note": "Measured from ZOOM_CLOSED_JAW_BRIGHT.jpg at grip_close=2164"
+  },
+  "parallax_top_minus_bottom_px": {
+    "du": 10.0,
+    "dv": -18.0,
+    "bearing_height_mm": 7.0
+  },
+  "u_top_ref_px": 1020.0,
+  "v_top_ref_px": 339.5,
+  "status": "parallax_calibrated_pending_live_retest"
+}

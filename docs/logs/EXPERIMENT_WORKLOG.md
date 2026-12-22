@@ -791,3 +791,44 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
   - 속도 한계 탐색: `MIN TargetSpeed=0.00552 (90.6Hz)`, `MAX TargetSpeed=0.00002 (실측 ~6,180Hz)`.
   - 무탈조 선형성 검증 (`5,000 steps` 동일 거리 대조): `500Hz` **`100.9mm`** (`10.25s`) · `1,000Hz` **`101.0mm`** (`5.80s`) · `2,000Hz` **`100.0mm` (`누적 10,000 steps = 201.0mm`, `3.75s`)** → **`49.7512 steps/mm` (`0.02010 mm/step`)**, 베어링 실물 `200mm` (`9,950 steps`, `6.228s`, 순항 `40.2mm/s`) **탈조·슬립 0%**.
   - `pymodbus 3.16.3` (`SimDevice`, 격리 `.venv`) `:5020` 실서버 가동 → **③ 마스터(`135`) → ④ 컨베이어(`141:5020`) 실물 4-Phase Req/Ack(`IDLE[0,0] → MOVING[1,1] → DONE[1,3] latched → CLEAR[0,0]`) PASS (`10.90s`, 실측 구동 `10.205s` → `ratio 0.0000006 → 0.0000025` 조정으로 `6.23s` 램프 정합)**, `135` `real_cell.yaml` IP(`192.168.110.141`)·`step_pulses(9950)`·`max_step_freq_hz(2000)` 반영.
+
+## 2026-12-22 · 파트 B(스테이징 격리) · 실물 SO-101 4코너 보정 · `Jump(Z=75mm)` · `12/12` 포켓 Pick→Place 완주
+
+- **격리 환경 (`Jetson 192.168.55.1:~/so101_staging/20261222/`, `/dev/so101 -> ttyACM0`, 파트 A `bearing_workcell/`·`~/part-a-20261212/` 무변경)**:
+  - `so101_new_calib.urdf` + `my_follower_arm.json` (EEPROM 완전 일치, 영점 `2048.0`) + 6/6 STS3215 (`P=16, D=32, I=0, DZ=(1,1)` 확인).
+- **발견 및 해결한 4대 근본 원인**:
+  1. **`MoveL` 비틀림 & `wrist_roll` 부호 오류**: 실측 4코너(`A0/A2/A3/B3`) FK 분석 결과 트레이가 `base_link` 대비 **`yaw = +6.04°`**, **`scale ≈ 1.026× ~ 1.044×`**, **`jaw_yr ≈ 0.0°` (`roll-pan = +31~33 tk`)** 확인 → `jaw_yaw_deg = 0.0°`로 12포켓 재계산(`roll` 편차 `-68 tk → -3 ~ +2 tk`, IK 오차 `≤ 0.019mm`) 및 `so101_movel_anchor.py` `TRAY/BASE` 축 전환(`[C]`) 반영.
+  2. **이동 중 바닥 근접(딥 현상)**: `A0→A2` 직행 시 비동기 관절 속도로 중간 `Z`가 `+36.8mm → +21.8mm` (`-15mm`)까지 하강 → **전 구간 `Jump(SAFE_Z = +75mm)` + 비례 속도 `SyncWrite(0x83, addr=42, 6B)` + 완전 정지 대기** 의무화 (`so101_jump_hover_test.py`·`so101_run_pocket.py`, 횡이동 `act_Z = +69.0 ~ +72.0mm` 유지).
+  3. **`P=16, I=0` 정적 마찰 데드밴드**: `tol=35 tk` 조기 종료로 `A2/A3/B3`가 `5.29~8.01mm`까지 밀림 → 정지 대기 + **폐루프 `trim_deadband`** (`APPROACH rounds=6, max=24 tk`, `PLACE rounds=4, max=10 tk`) 적용:
+     - `SLOT_A_P1`: `err 1.75mm →` **`0.59mm` (`-66%`, `d=[0, 2, 0, 0, 0]`)**
+     - `SLOT_A_P2`: `err 2.44mm →` **`0.76mm` (`-69%`, `d=[1, 2, 0, 0, 1]`)**
+     - `SLOT_B_P1`: `err 2.58mm(APP) →` **`0.54 ~ 0.83mm` (`dX=0.0, dY=0.0`)**
+     - `SLOT_B_P3`: `err` **`0.25 ~ 0.35mm` (`d=[1, 0, 1, -2, 1]`)**
+  4. **그리퍼 과개방 트레이 충돌**: 실측 파지 엔코더 `2205~2219` 대비 `2380` 과개방 → **`grip_open_release = 2280`** (트레이 릴리스), **`grip_open_pick = 2340`** (컨베이어 픽업), **`grip_close = 2160`** 분리 적용 (육안 충돌 0건).
+- **최종 12포켓 프레임 확정 (`so101_12pockets_ik.json`, `ex/ey` 직교도 `90.10°`, 스케일 `1.0263 / 1.0271`, `SLOT_B` 미세 트림 `[+1.5, -1.5, 0.0]mm`)**:
+  - **`SLOT_A` (`P0~P5`)**: `6/6` 안착 PASS (`err = 0.59 ~ 2.28 mm`).
+  - **`SLOT_B` (`P0~P5`)**: `6/6` 전수 안착 최종 PASS (`B0=0.94mm`, `B1=0.54mm[dX=0.0, dY=0.0]`, `B2=2.01mm`, `B3=0.35mm`, `B4=1.18mm[+1.0mm +Y 트림 반영]`, `B5=2.76mm[최원거리 253mm]`).
+  - **동결 보존**:
+    - Jetson 읽기 전용 스냅샷: `~/so101_staging/20261222_FINAL_12POCKETS_PASS/` (`chmod -R a-w`, `SHA256SUMS.txt` 포함)
+    - 리포지토리(`bearing_logistics/`): `config/so101_12pockets_ik_real.json` (`sha256: 34b6821a6b3d...`), `config/so101_teach_real.json` (`6c5c02eaba77...`), `scripts/so101_staging/` (`so101_run_pocket.py`, `so101_movel_anchor.py`, `so101_jump_hover_test.py`, `so101_jog_teach.py`, `SHA256SUMS.txt`).
+  - 잔여 `±1~1.5mm` 편차는 `CONV_PICK` 수동 베어링 놓기 편차로 확인 → **다음 단계 `D435i` 비전 중심 보정 + 컨베이어(`141:5020`) 연동**으로 해소 예정.
+
+## 2026-12-22 · 파트 B(스테이징 격리) · ④ 컨베이어(`141`) + ② `D435i` RGB(`/dev/video6`) + `SO-101` 실물 E2E 1사이클 완주
+
+- **카메라 고정 설정 (`d435i_camera_config_real.json`, `/dev/v4l/by-id/...` 영구 경로)**:
+  - **`D435i RGB` (`/dev/video6`, SN `302643060447`, `1280×720@30fps`)**: 수동 노출 `AE=1, EXP=100, GAIN=64, AWB=0, WB=4600K` 고정 (`dt=33.6ms`, 전체 포화 `sat250=0.78~0.85%`, 베어링 내부 글레어 `0.08%`).
+  - **`Innomaker 720p` (`/dev/video0`, `1280×720@10fps`)**: 셀 전체 탑뷰(트레이 `SLOT_A/B` · `SO-101` · ArUco · 컨베이어 동시 관측).
+- **OpenCV 외경+상면 내경 이중 검출 (`belt_poly` ROI + `threshold=75` + `RETR_CCOMP`)**:
+  - 외경 `(965.8, 352.6)px` vs 상면 내경 `(965.0, 352.5)px` (**차이 `0.8 px = 0.18 mm`**), `glare_pixel_ratio = 0.08%`, 픽업 존 해상도 `4.35 px/mm (0.230 mm/px)`.
+- **컨베이어(`141`) ↔ `D435i` 2차 원근 보정 (`d435i_belt_calib_real.json`) 및 정밀 정지**:
+  - 실측 5점(`0, 20, 50, 80, 110mm`): `3.900 → 3.810 → 3.992 → 4.080 px/mm` (평균 `3.9495 px/mm`, 방향 `(+0.9999, -0.0150)`).
+  - 2차 다항 `mm(u)` 잔차: **`[+0.17, -0.34, +0.19, +0.02, -0.04] mm` (`max = 0.34 mm`)**.
+  - **2회 폐루프 정밀 정지 (`u=732.90 → u_pick=965.0`)**: `[ITER 1]` `+46.63mm (2320 steps, 2.43s)` → `u=926.50` / `[ITER 2]` `+8.90mm (443 steps, 0.80s)` → **`u=964.50` (`final_err = +0.50 px = +0.12 mm`!)**.
+- **실물 E2E 픽·적재 완주**: 정지된 베어링을 `SO-101`(`Jump Z=75mm`, `trim_deadband`, `release=2280`)로 픽업해 `SLOT_A_P0`에 적재 완료 (`APPROACH err=0.62mm`, `PLACE err=0.83mm`, `37.34s`, `RC=0`).
+- **후속 관찰 (`e2e_after_overhead.jpg` · `ZOOM_CLOSED_JAW_BRIGHT.jpg`)**:
+  - 닫힌 집게(`grip_close=2164`) 실측 중심 `(u_jaw=1010, v_jaw=357.5)` (왼쪽 고정 턱 안쪽 `u=976`, 오른쪽 이동 턱 안쪽 `u=1044`) 대비 기존 목표 `965`가 **`45px(10.4mm)` 왼쪽**에 치우쳐 있었음을 확인.
+  - 베어링 높이(`7mm`) 시차(`u_top-u_bot≈+10px`, `v_top-v_bot≈-18px`) 반영 시 **`u_top_ref=1020.0, v_top_ref=339.5`** 산출 (`d435i_belt_calib_real.json` 반영, 재검증 대기).
+  - 픽업 하강 중 베어링 스침 방지: `grip_open_pick=2460` + `DYN_CONV_APP(+42) → MID(+18)` 수직 정지·`trim` 적용(`task-4709`, 육안 하강 간섭 0건 확인).
+- **전 장비 코드·설정 공유 번들**: `bearing_ws/src/bearing_logistics/scripts/conveyor_staging/` (`141` 전체), `scripts/so101_staging/` (`Jetson` + 뷰어/E2E, 비밀번호 환경변수화), `config/real_cell_135_live.yaml`, `config/so101_my_follower_arm_calib.json`, `scripts/so101_staging/README_REAL_BRINGUP.md`.
+
+

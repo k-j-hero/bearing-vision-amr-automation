@@ -1,0 +1,30 @@
+{
+  "d435i_rgb": {
+    "device_path": "/dev/v4l/by-id/usb-Intel_R__RealSense_TM__Depth_Camera_435i_Intel_R__RealSense_TM__Depth_Camera_435i_302643060447-video-index0",
+    "serial": "302643060447",
+    "width": 1280,
+    "height": 720,
+    "fps": 30,
+    "auto_exposure": 1,
+    "exposure": 100,
+    "gain": 64,
+    "brightness": 0,
+    "contrast": 50,
+    "saturation": 64,
+    "sharpness": 50,
+    "gamma": 300,
+    "auto_wb": 0,
+    "wb_temperature": 4600,
+    "warmup_frames": 10
+  },
+  "overhead_innomaker": {
+    "device_path": "/dev/v4l/by-id/usb-Innomaker_Innomaker-U20CAM-720P_SN0001-video-index0",
+    "serial": "SN0001",
+    "width": 1280,
+    "height": 720,
+    "fps": 10,
+    "auto_exposure": 3,
+    "auto_wb": 1,
+    "warmup_frames": 10
+  }
+}
