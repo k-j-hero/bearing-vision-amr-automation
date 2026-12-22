@@ -5,9 +5,10 @@
 # Tip: Verify exact idVendor/idProduct/serial on Monday with:
 #   udevadm info -a -n /dev/ttyUSB0 | grep -E "idVendor|idProduct|serial"
 
-# ③ Master RPi -> Dobot Magician (/dev/dobot) [CP2102 10c4:ea60 or CH340 1a86:7523]
+# ③ Master RPi -> Dobot Magician (/dev/dobot) [CP2102 10c4:ea60, CH340 1a86:7523, or CH9102/ACM 1a86:55d4]
 SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", SYMLINK+="dobot", MODE="0666", GROUP="dialout"
 SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", SYMLINK+="dobot", MODE="0666", GROUP="dialout"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d4", SYMLINK+="dobot", MODE="0666", GROUP="dialout"
 
 # ⑤ TB3 Waffle Pi -> OpenCR STM32 (/dev/opencr) [0483:5740]
 SUBSYSTEM=="tty", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5740", SYMLINK+="opencr", MODE="0666", GROUP="dialout"

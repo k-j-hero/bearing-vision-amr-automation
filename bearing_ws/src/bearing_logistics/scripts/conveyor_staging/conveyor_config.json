@@ -1,0 +1,34 @@
+{
+  "description": "RP5 Conveyor staging config (Part A reference skeleton)",
+  "measured_date": "2026-12-22",
+  "gpio": {
+    "chip_label": "pinctrl-rp1",
+    "dir_pin": 17,
+    "step_pin": 27,
+    "enable_pin": 22,
+    "btn1_estop_pin": 23,
+    "btn2_estop_pin": 24
+  },
+  "motion": {
+    "direction": "CCW",
+    "dir_pin_val": 1,
+    "min_speed_s": 0.00552,
+    "min_hz_theory": 90.6,
+    "max_speed_s": 2e-05,
+    "max_hz_actual": 6180.0,
+    "initial_speed_s": 0.0015,
+    "target_speed_s": 0.00025,
+    "ratio_s_per_step": 2.5e-06,
+    "step_feed_steps": 9950,
+    "steps_per_mm": 49.7512,
+    "step_feed_mm_target": 200.0,
+    "ramp_steps": 500
+  },
+  "modbus": {
+    "host": "0.0.0.0",
+    "port": 5020,
+    "reg_cmd_idx": 0,
+    "reg_fb_idx": 1,
+    "poll_interval_s": 0.02
+  }
+}

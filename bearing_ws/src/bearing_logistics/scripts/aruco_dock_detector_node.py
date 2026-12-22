@@ -32,6 +32,7 @@ class ArucoDockDetectorNode(Node):
         self.declare_parameter("marker_id", 10)
         self.declare_parameter("marker_size_m", 0.06)
         self.declare_parameter("target_dx_m", 0.30)
+        self.declare_parameter("pnp_mode", "iterative")
 
         image_topic = self.get_parameter("image_topic").get_parameter_value().string_value
         info_topic = self.get_parameter("camera_info_topic").get_parameter_value().string_value
@@ -39,6 +40,7 @@ class ArucoDockDetectorNode(Node):
         self._marker_id = int(self.get_parameter("marker_id").get_parameter_value().integer_value)
         self._marker_size_m = float(self.get_parameter("marker_size_m").get_parameter_value().double_value)
         self._target_dx_m = float(self.get_parameter("target_dx_m").get_parameter_value().double_value)
+        self._pnp_mode = self.get_parameter("pnp_mode").get_parameter_value().string_value or "iterative"
 
         self._calib_lock = threading.Lock()
         self._K: Optional[np.ndarray] = None
@@ -87,6 +89,11 @@ class ArucoDockDetectorNode(Node):
             bgr = cv2.cvtColor(img, cv2.COLOR_RGB2BGR) if enc == "rgb8" else img
         elif enc == "mono8":
             bgr = arr.reshape((msg.height, msg.width))
+        elif enc in ("nv21", "nv12"):
+            # camera_ros on real TB3 Waffle Pi publishes 640x480 nv21/nv12
+            yuv = arr.reshape((msg.height * 3 // 2, msg.width))
+            code = cv2.COLOR_YUV2BGR_NV21 if enc == "nv21" else cv2.COLOR_YUV2BGR_NV12
+            bgr = cv2.cvtColor(yuv, code)
         else:
             return
         self._process_bgr(bgr, msg.header.stamp)
@@ -105,6 +112,7 @@ class ArucoDockDetectorNode(Node):
             marker_id=self._marker_id,
             marker_size_m=self._marker_size_m,
             target_dx_m=self._target_dx_m,
+            pnp_mode=self._pnp_mode,
         )
         if est is None:
             return

@@ -340,3 +340,36 @@ async def test_health_brief_and_diagnose_slot_interlock_context() -> None:
         assert len(b["brief_lines"]) >= 2
 
 
+def test_run_ingest_row_enforces_cycle_batch_nulls() -> None:
+    from app.models import RunIngestRow
+    from pydantic import ValidationError
+
+    base = {
+        "source_line_hash": "a" * 32,
+        "run_id": "r_null_check",
+        "exp_tag": "dev_test",
+        "jig_ver": "v2_suction_real",
+        "mode": "real",
+        "part_type": "607ZZ",
+        "verdict": "OK",
+        "total_ms": 1000,
+        "recovery_ms": 0,
+        "fail_code": "NONE",
+        "recorded_at": "2026-12-22T19:00:00+09:00",
+    }
+
+    # Valid CYCLE and BATCH rows
+    RunIngestRow(**base, record_type="CYCLE", handover_wait_ms=0, place_err_mm=1.2)
+    RunIngestRow(**base, record_type="BATCH", dock_pos_err_mm=1.64, dock_yaw_err_deg=0.83)
+
+    # Invalid inapplicable numeric values must be rejected
+    with pytest.raises(ValidationError):
+        RunIngestRow(**base, record_type="CYCLE", dock_pos_err_mm=0.0)
+    with pytest.raises(ValidationError):
+        RunIngestRow(**base, record_type="CYCLE", dock_yaw_err_deg=0.0)
+    with pytest.raises(ValidationError):
+        RunIngestRow(**base, record_type="BATCH", handover_wait_ms=0)
+    with pytest.raises(ValidationError):
+        RunIngestRow(**base, record_type="BATCH", place_err_mm=0.0)
+
+
