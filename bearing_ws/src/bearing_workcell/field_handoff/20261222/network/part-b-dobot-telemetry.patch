@@ -1,0 +1,79 @@
+diff --git a/bearing_ws/src/bearing_logistics/bearing_logistics_py/dobot_adapter.py b/bearing_ws/src/bearing_logistics/bearing_logistics_py/dobot_adapter.py
+index 8afbfe1..612ca76 100644
+--- a/bearing_ws/src/bearing_logistics/bearing_logistics_py/dobot_adapter.py
++++ b/bearing_ws/src/bearing_logistics/bearing_logistics_py/dobot_adapter.py
+@@ -329,6 +329,15 @@ class PyDobotPlusTransport:
+             raise RuntimeError("Dobot not connected")
+         return int(self._device._get_queued_cmd_current_index())
+ 
++    def read_joints_rad(self) -> Optional[Tuple[float, float, float, float]]:
++        """Measured joints in the URDF convention (dobot_joint_1..4). Read only."""
++        if self._device is None:
++            return None
++        j = self._device.get_pose().joints
++        j1, j2, forearm = (math.radians(v) for v in (j.j1, j.j2, j.j3))
++        j3 = math.pi * 0.5 + forearm - j2   # firmware reports the forearm against the horizontal
++        return j1, j2, j3, math.pi * 0.5 - (j2 + j3)
++
+     def force_stop_and_clear(self) -> None:
+         if self._device is not None:
+             if hasattr(self._device, "_set_queued_cmd_stop_exec"):
+diff --git a/bearing_ws/src/bearing_logistics/scripts/dobot_handover_node.py b/bearing_ws/src/bearing_logistics/scripts/dobot_handover_node.py
+index bdcb4bc..7a10398 100644
+--- a/bearing_ws/src/bearing_logistics/scripts/dobot_handover_node.py
++++ b/bearing_ws/src/bearing_logistics/scripts/dobot_handover_node.py
+@@ -10,10 +10,11 @@ import rclpy
+ from builtin_interfaces.msg import Duration
+ from control_msgs.action import FollowJointTrajectory
+ from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
+-from rclpy.callback_groups import ReentrantCallbackGroup
++from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
+ from rclpy.executors import MultiThreadedExecutor
+ from rclpy.node import Node
+ from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
++from sensor_msgs.msg import JointState
+ from std_msgs.msg import Bool
+ from trajectory_msgs.msg import JointTrajectoryPoint
+ 
+@@ -218,8 +219,41 @@ class DobotHandoverNode(Node):
+             cancel_callback=self._cancel_callback,
+             callback_group=self._cb_group,
+         )
++        # Digital twin telemetry: measured joints and the commanded suction state, real arm only.
++        self._telemetry_fault = False
++        if hasattr(self._ctrl._transport, "read_joints_rad"):
++            self._joint_pub = self.create_publisher(JointState, "/dobot/joint_states", 1)
++            self._real_suction_pub = self.create_publisher(Bool, "/dobot/suction_active", 10)
++            self._suction_on = False
++            enqueue_grip = self._ctrl._transport.enqueue_grip
++
++            def _tracked_grip(closed: bool) -> int:
++                idx = enqueue_grip(closed)
++                self._suction_on = bool(closed)
++                return idx
++
++            self._ctrl._transport.enqueue_grip = _tracked_grip
++            self.create_timer(0.2, self._publish_telemetry, callback_group=MutuallyExclusiveCallbackGroup())
+         self.get_logger().info(f"dobot_handover ready (mode={mode}, end_effector={end_effector})")
+ 
++    def _publish_telemetry(self) -> None:
++        if self._estop_active:
++            return  # leave the serial port to the stop and alarm commands
++        try:
++            joints = self._ctrl._transport.read_joints_rad()
++        except Exception as exc:  # a failed read must never affect a handover
++            if not self._telemetry_fault:
++                self.get_logger().warn(f"Dobot joint read failed: {exc}")
++            self._telemetry_fault = True
++            return
++        if joints is None:
++            return
++        self._telemetry_fault = False
++        msg = JointState(name=list(_DOBOT_JOINT_NAMES), position=[float(q) for q in joints])
++        msg.header.stamp = self.get_clock().now().to_msg()
++        self._joint_pub.publish(msg)
++        self._real_suction_pub.publish(Bool(data=self._suction_on))
++
+     def _on_estop(self, msg: Bool) -> None:
+         active = bool(msg.data)
+         self._estop_active = active

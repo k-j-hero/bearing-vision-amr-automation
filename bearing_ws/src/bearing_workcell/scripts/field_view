@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Run the laptop viewers from this source tree: field_view twin|ship [options]
+set -eo pipefail
+here=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+work=$(cd "$here/../.." && pwd)
+case "${1:-}" in
+  twin) module=field_twin ;;
+  ship) module=shipping_sim ;;
+  *) echo "usage: field_view twin|ship [options]" >&2; exit 2 ;;
+esac
+shift
+args=("$@"); set --
+source /opt/ros/humble/setup.bash
+source "$work/install/local_setup.bash"
+if [ -f "$HOME/turtlebot3_ws/install/local_setup.bash" ]; then source "$HOME/turtlebot3_ws/install/local_setup.bash"; fi
+if [ -f "$work/../.venv/bin/activate" ]; then source "$work/../.venv/bin/activate"; fi
+export PYTHONPATH="$here:$PYTHONPATH" ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-42}"
+export RMW_IMPLEMENTATION="${RMW_IMPLEMENTATION:-rmw_cyclonedds_cpp}"
+exec python3 -m "bearing_workcell.$module" "${args[@]}"

@@ -145,13 +145,14 @@ def test_private_viewer_environment(monkeypatch):
 def test_world_has_only_visualization_plugins(tmp_path):
     data = ET.fromstring(view.scene(tmp_path, .25, '/temporary_test'))
     assert {e.get('filename') for e in data.iter('plugin')} == {
-        'libgazebo_ros_joint_pose_trajectory.so', 'libgazebo_ros_joint_state_publisher.so'}
-    assert all(p.findtext('ros/namespace') == '/temporary_test' for p in data.iter('plugin'))
+        'libgazebo_ros_joint_pose_trajectory.so', 'libgazebo_ros_joint_state_publisher.so',
+        'libgazebo_ros_state.so'}
+    assert all(p.findtext('ros/namespace').startswith('/temporary_test') for p in data.iter('plugin'))
     assert not data.findall('.//sensor') and not data.findall('.//collision')
     mount = data.find(".//joint[@name='table_mount']")
     x, y, z, _, _, yaw = map(float, mount.findtext('pose').split())
     bx, by, bz = twin.OFFSETS['so101_base']
-    assert (x, y, z+1., yaw) == pytest.approx((bx, by, twin.OFFSETS['table_height_abs']+bz, .25))
+    assert (x, y, z, yaw) == pytest.approx((bx, by, twin.OFFSETS['table_height_abs']+bz, .25))
 
 
 def test_expiry_blanks_arm_and_lights():
@@ -216,3 +217,52 @@ def test_docking_observation_is_relative_and_expires(monkeypatch):
     msg.header.stamp.sec, msg.header.stamp.nanosec = divmod(time_ns(), 10**9)
     state.marker(msg)
     assert not state.snapshot()
+
+
+def moved(objects, now, **state):
+    cell = [state.pop('phase'), 'X', False, [state.pop('a'), state.pop('count')], ['READY_EMPTY', 0]]
+    return objects.update(dict(state, cell=cell), now)
+
+
+def test_part_follows_the_jaws_and_stays_where_released():
+    from bearing_workcell import kinematics, twin_cell
+    objects = twin_cell.Objects(twin.BENCH['base_yaw_rad'])
+    px, py, pz = twin.OFFSETS['conveyor_pick_zone']
+    pick, place = kinematics.solve(px, py, pz+.004, .4), kinematics.solve(.08, .122, .015, .05)
+    row = dict(a='LOADING', count=0)
+    assert moved(objects, 0., phase='INSPECT', arm=pick, **row)['part_live'][:2] == (px, py)
+    moved(objects, 1., phase='PICK', arm=pick, **row)
+    moved(objects, 2., phase='PICK', arm=[*pick[:5], .05], **row)
+    seat = moved(objects, 3., phase='PLACE_OK', arm=place, **row)['part_live']
+    assert seat[:2] == pytest.approx((.08, .122), abs=.001)
+    moved(objects, 4., phase='PLACE_OK', arm=[*place[:5], .4], **row)
+    assert moved(objects, 5., phase='PLACE_OK', arm=pick, **row)['part_live'][:2] == pytest.approx(seat[:2], abs=.002)
+    after = moved(objects, 6., phase='IDLE', arm=pick, a='LOADING', count=1)
+    assert after['part_live'] == twin_cell.HIDDEN and after['part_a1'][2] > 0 > after['part_a2'][2]
+
+
+def test_tray_rides_the_cup_then_the_amr():
+    from bearing_workcell import twin_cell
+    objects = twin_cell.Objects(twin.BENCH['base_yaw_rad'])
+    ax, ay, _ = twin.OFFSETS['slot_a_origin']
+    base = twin_cell.docked_base()
+    on = twin_cell.dobot_solve(ax, ay, .204)
+    moved(objects, 0., phase='IDLE', a='HANDOVER_LOCKED', count=6, dobot=on, suction=False, tb3=base)
+    moved(objects, 1., phase='IDLE', a='HANDOVER_LOCKED', count=6, dobot=on, suction=True, tb3=base)
+    up = twin_cell.dobot_solve(-.18, .41, .30)
+    tray = moved(objects, 2., phase='IDLE', a='HANDOVER_LOCKED', count=6, dobot=up, suction=True, tb3=base)['tray_a']
+    assert tray[:3] == pytest.approx((-.18, .41, .276))
+    away = (base[0]-1., base[1], 0.)
+    tray = moved(objects, 3., phase='IDLE', a='ON_AMR', count=6, dobot=up, suction=False, tb3=away)['tray_a']
+    assert tray[:2] == pytest.approx((-1.18, .41))
+
+
+def test_odometry_is_hidden_until_the_dock_marker_anchors_it():
+    from bearing_workcell import twin_cell
+    track = twin_cell.Odometry()
+    assert track.base([5., 5., 1.], None) is None
+    at = track.base([5., 5., 1.], [0., 0., 0.])
+    assert at == pytest.approx(twin_cell.docked_base())
+    from math import cos, sin
+    back = track.base([5-.3*cos(1.), 5-.3*sin(1.), 1.], None)
+    assert back == pytest.approx((at[0]-.3, at[1], 0.))

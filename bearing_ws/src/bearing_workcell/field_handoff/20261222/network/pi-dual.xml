@@ -15,6 +15,8 @@
         <Peer address="192.168.55.100"/>
         <Peer address="192.168.110.135"/>
         <Peer address="192.168.110.105"/>
+        <Peer address="192.168.110.172"/>
+        <Peer address="192.168.110.111"/>
       </Peers>
     </Discovery>
   </Domain>

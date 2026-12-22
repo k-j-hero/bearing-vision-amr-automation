@@ -14,12 +14,15 @@ from time import monotonic, time_ns
 from .field_arm import _bounds
 from .settings import ARM, BENCH, CFG, NET, OFFSETS, STATES, timeout
 from .twin_belt import decode, endpoint
+from .twin_cell import DOBOT, Odometry, demo
 
 PERIOD = BENCH['poll_ms'] / 1000
 FRAME = 'so101_base_link'
 CELL = '/cell/state'
 MARKER = '/amr/marker_pose'
+DOBOT_STATES, SUCTION, ODOM = '/dobot/joint_states', '/dobot/suction_active', '/odom'
 SLOTS = ('SLOT_A', 'SLOT_B')
+ARM_NODES = ('bearing_field_vision', 'bearing_ik_cell')
 SLOT_STATES = ('READY_EMPTY', 'LOADING', 'FULL_WAIT', 'HANDOVER_LOCKED', 'ON_AMR', 'RETURNING_LOCKED')
 
 
@@ -62,6 +65,7 @@ class Observations:
     def __init__(self):
         self.values = {}
         self.bounds = _bounds()
+        self.odometry = Odometry()
 
     def accept(self, key, stamp, value, ttl):
         age = (time_ns()-stamp) / 1e9
@@ -112,6 +116,24 @@ class Observations:
             stamp = msg.header.stamp
             self.accept('marker', stamp.sec*10**9+stamp.nanosec, values, timeout('camera_frame'))
 
+    def dobot(self, msg):
+        if set(msg.name) != set(DOBOT) or len(msg.name) != len(DOBOT) or len(msg.position) != len(DOBOT):
+            return
+        angles = [msg.position[msg.name.index(name)] for name in DOBOT]
+        if all(isfinite(q) and abs(q) < 4. for q in angles):
+            stamp = msg.header.stamp
+            self.accept('dobot', stamp.sec*10**9+stamp.nanosec, angles, timeout('camera_frame'))
+
+    def suction(self, msg):
+        self.accept('suction', time_ns(), bool(msg.data), float('inf'))  # published on change only
+
+    def odom(self, msg):
+        pos, q = msg.pose.pose.position, msg.pose.pose.orientation
+        values = [pos.x, pos.y, atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z))]
+        if msg.header.frame_id.endswith('odom') and all(map(isfinite, values)):
+            stamp = msg.header.stamp
+            self.accept('odom', stamp.sec*10**9+stamp.nanosec, values, timeout('camera_frame'))
+
     def belt(self, data, host):
         if host != NET['conveyor_modbus_host']:
             return
@@ -123,7 +145,11 @@ class Observations:
 
     def snapshot(self):
         now = monotonic()
-        return {key: value for key, (_, end, value) in self.values.items() if now < end}
+        rows = {key: value for key, (_, end, value) in self.values.items() if now < end}
+        base = self.odometry.base(rows.pop('odom', None), rows.get('marker'))
+        if base:
+            rows['tb3'] = base
+        return rows
 
 
 def observe(pipe, viewer, listen):
@@ -131,8 +157,10 @@ def observe(pipe, viewer, listen):
     from geometry_msgs.msg import PoseStamped
     from rclpy.qos import DurabilityPolicy, QoSProfile
     from rclpy.executors import ExternalShutdownException
+    from nav_msgs.msg import Odometry as OdometryMsg
+    from rclpy.qos import qos_profile_sensor_data
     from sensor_msgs.msg import JointState
-    from std_msgs.msg import String
+    from std_msgs.msg import Bool, String
 
     state = Observations()
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
@@ -145,15 +173,19 @@ def observe(pipe, viewer, listen):
             def only(topic, expected, receive):
                 def accept(msg):
                     sources = node.get_publishers_info_by_topic(topic)
-                    if len(sources) == 1 and sources[0].node_name == expected:
+                    if len(sources) == 1 and (not expected or sources[0].node_name in expected):
                         receive(msg)
                 return accept
 
-            node.create_subscription(JointState, STATES, only(STATES, 'bearing_field_vision', state.joints), 1)
+            node.create_subscription(JointState, STATES, only(STATES, ARM_NODES, state.joints), 1)
+            node.create_subscription(JointState, DOBOT_STATES, only(DOBOT_STATES, ('dobot_handover',), state.dobot), 1)
+            node.create_subscription(Bool, SUCTION, only(SUCTION, ('dobot_handover',), state.suction),
+                                     QoSProfile(depth=1))
+            node.create_subscription(OdometryMsg, ODOM, only(ODOM, (), state.odom), qos_profile_sensor_data)
             node.create_subscription(PoseStamped, MARKER,
-                                     only(MARKER, 'tb3_aruco_dock_detector', state.marker), 1)
+                                     only(MARKER, ('tb3_aruco_dock_detector',), state.marker), 1)
             qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-            node.create_subscription(String, CELL, only(CELL, 'bearing_orchestrator', state.cell), qos)
+            node.create_subscription(String, CELL, only(CELL, ('bearing_orchestrator',), state.cell), qos)
             next_tick = 0.
             while rclpy.ok() and viewer.poll() is None:
                 rclpy.spin_once(node, timeout_sec=max(0., next_tick-monotonic()))
@@ -183,6 +215,29 @@ def observe(pipe, viewer, listen):
         finally:
             node.destroy_node()
             rclpy.try_shutdown()
+
+
+def play(pipe, viewer):
+    """Synthetic story through the same pipe and odometry anchoring as live data."""
+    odometry, start = Odometry(), monotonic()
+    while viewer.poll() is None:
+        state = demo(monotonic()-start)
+        if state is None:
+            print('Demo finished', flush=True)
+            return
+        base = odometry.base(state.pop('odom'), state.get('marker'))
+        if base:
+            state['tb3'] = base
+        try:
+            pipe.send(json.dumps([monotonic(), state], allow_nan=False).encode())
+        except BlockingIOError:
+            pass
+        except (BrokenPipeError, ConnectionRefusedError):
+            return
+        try:
+            viewer.wait(PERIOD)
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def base_yaw(path):
@@ -218,11 +273,13 @@ def main(argv=None):
     parser.add_argument('--belt-listen', type=endpoint, metavar='IP:PORT')
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--demo', action='store_true', help='Synthetic display self-test, no field subscriptions')
+    mode.add_argument('--demo-cell', action='store_true', help='Synthetic process story, no field subscriptions')
+    mode.add_argument('--nominal', action='store_true', help='Live data drawn at the configured, unsurveyed positions')
     mode.add_argument('--survey', type=Path, help='Survey JSON from the field installation')
     args = parser.parse_args(argv)
     try:
         env = viewer_env(args.view_domain)
-        if args.demo:
+        if args.demo or args.demo_cell:
             if args.belt_listen or args.config:
                 raise ValueError('No field telemetry during the demo')
             yaw = BENCH['base_yaw_rad']
@@ -233,7 +290,7 @@ def main(argv=None):
                 import yaml
                 from .field_host import activate
                 activate(yaml.safe_load(args.config.read_text()))
-            yaw = base_yaw(args.survey)
+            yaw = BENCH['base_yaw_rad'] if args.nominal else base_yaw(args.survey)
     except (KeyError, ValueError, TypeError, OSError) as exc:
         parser.error(str(exc))
 
@@ -252,7 +309,9 @@ def main(argv=None):
         with subprocess.Popen(cmd, env=env, pass_fds=[receiver.fileno()]) as viewer:
             receiver.close()
             try:
-                if not args.demo:
+                if args.demo_cell:
+                    play(sender, viewer)
+                elif not args.demo:
                     observe(sender, viewer, args.belt_listen)
                 else:
                     viewer.wait()
@@ -261,7 +320,7 @@ def main(argv=None):
             finally:
                 if viewer.poll() is None:
                     viewer.terminate()
-            if viewer.wait():
+            if viewer.wait() and not args.demo_cell:
                 raise SystemExit('Gazebo observer exited')
 
 

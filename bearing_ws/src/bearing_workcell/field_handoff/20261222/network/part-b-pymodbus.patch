@@ -1,0 +1,39 @@
+--- a/bearing_ws/src/bearing_logistics/bearing_logistics_py/modbus_client.py
++++ b/bearing_ws/src/bearing_logistics/bearing_logistics_py/modbus_client.py
+@@ -2,6 +2,7 @@
+ 
+ from __future__ import annotations
+ 
++import inspect
+ import time
+ from abc import ABC, abstractmethod
+ from typing import Callable, Optional
+@@ -120,6 +121,12 @@
+         self._client_factory = client_factory
+         self._client: Optional[object] = None
+ 
++    def _unit(self, method: Callable) -> dict:
++        # pymodbus 3.6.9 takes slave, 3.16.3 takes device_id.
++        # Choose from the signature, never by resending a failed write.
++        params = inspect.signature(method).parameters
++        return {"device_id" if "device_id" in params else "slave": self.unit_id}
++
+     def _ensure_connected(self) -> object:
+         if self._client is None:
+             if self._client_factory is not None:
+@@ -141,13 +148,13 @@
+ 
+     def _write_cmd(self, value: int) -> None:
+         client = self._ensure_connected()
+-        resp = client.write_register(address=REG_CMD, value=value, slave=self.unit_id)
++        resp = client.write_register(address=REG_CMD, value=value, **self._unit(client.write_register))
+         if resp is None or resp.isError():
+             raise ConveyorTimeoutError(f"Modbus write reg[0]={value} failed: {resp}")
+ 
+     def _read_status(self) -> int:
+         client = self._ensure_connected()
+-        resp = client.read_holding_registers(address=REG_STATUS, count=1, slave=self.unit_id)
++        resp = client.read_holding_registers(address=REG_STATUS, count=1, **self._unit(client.read_holding_registers))
+         if resp is None or resp.isError() or not getattr(resp, "registers", None):
+             raise ConveyorTimeoutError(f"Modbus read reg[1] failed: {resp}")
+         return int(resp.registers[0])

@@ -2,7 +2,7 @@
 import argparse
 from contextlib import ExitStack, contextmanager
 import json
-from math import cos, pi
+from math import atan2, cos, pi, sin
 import os
 from pathlib import Path
 import socket
@@ -15,22 +15,16 @@ from .fixture import gazebo_arm, robot, world
 from .geometry import shape, tag, vec
 from .settings import ARM, BENCH, NET, OFFSETS, timeout
 from .twin_belt import STATES as BELT
+from .kinematics import TCP
+from .twin_cell import DOBOT, DROP, HIDDEN, REACH, Objects, add_models, cup, free_link, jaw_point
 
 LIGHTS = ('idle', 'moving', 'fault', 'done', 'online', 'estop', 'count_a', 'count_b', 'marker_seen')
 JOINTS = (*ARM, 'table_mount', *LIGHTS)
 LIFT = .014
+LAMP_XY = {}
 
 
-def slider(joint):
-    joint.set('type', 'prismatic')
-    axis = ET.SubElement(joint, 'axis')
-    tag(axis, 'xyz', '0 0 1')
-    limits = ET.SubElement(axis, 'limit')
-    tag(limits, 'lower', '0')
-    tag(limits, 'upper', '1.1')
-
-
-def indicators(arm):
+def indicators(space):
     """Prismatic display elements. These are only indicators, with no bearing or tray poses."""
     x, y, _ = OFFSETS['conveyor_pick_zone']
     x += BENCH['body_width_m']/2+.025
@@ -44,15 +38,8 @@ def indicators(arm):
     mx, my, _ = OFFSETS['dock_marker_wall']
     lights.append((mx, my, '.72 .28 .95'))
     for name, (x, y, color) in zip(LIGHTS, lights, strict=True):
-        joint = ET.SubElement(arm, 'joint', name=name, type='prismatic')
-        ET.SubElement(joint, 'pose', relative_to='__model__').text = vec(
-            (x, y, OFFSETS['table_height_abs']-LIFT/2, 0, 0, 0))
-        tag(joint, 'parent', 'display_root')
-        tag(joint, 'child', name+'_lamp')
-        slider(joint)
-        link = ET.SubElement(arm, 'link', name=name+'_lamp')
-        ET.SubElement(link, 'pose', relative_to=name).text = '0 0 0 0 0 0'
-        tag(link, 'gravity', 'false')
+        LAMP_XY[name] = (x, y)
+        link = free_link(space, 'lamp_'+name)
         for i in range(6 if name.startswith('count_') else 1):
             shape(link, 'strip_'+str(i), (0, 0, -i*LIFT), (.009, .011), color, False)
 
@@ -75,17 +62,15 @@ def scene(directory, yaw, namespace):
         for child in list(parent):
             if child.tag in ('sensor', 'plugin', 'collision'):
                 parent.remove(child)
-    mount = arm.find("joint[@name='table_mount']")
+    # Kinematic links follow revolute targets, but a slider or a joint to the world leaves
+    # them in place while joint readback still agrees. Show or hide whole models instead.
+    tag(arm, 'pose', vec((0, 0, -1, 0, 0, 0)))
     tag(ET.SubElement(arm, 'link', name='display_root'), 'gravity', 'false')
-    fixed = ET.SubElement(arm, 'joint', name='base_anchor', type='fixed')
-    tag(fixed, 'parent', 'world')
-    tag(fixed, 'child', 'display_root')
+    mount = arm.find("joint[@name='table_mount']")
     mount.find('parent').text = 'display_root'
-    slider(mount)
     x, y, z = OFFSETS['so101_base']
-    # Stow beneath the table whenever no measured feedback is available.
-    mount.find('pose').text = vec((x, y, z+OFFSETS['table_height_abs']-1., 0, 0, yaw))
-    indicators(arm)
+    mount.find('pose').text = vec((x, y, z+OFFSETS['table_height_abs'], 0, 0, yaw))
+    indicators(space)
     for link in arm.findall('link'):
         tag(link, 'kinematic', 'true')
     for plugin in ('joint_pose_trajectory', 'joint_state_publisher'):
@@ -95,8 +80,9 @@ def scene(directory, yaw, namespace):
         tag(ros, 'namespace', namespace)
         tag(element, 'update_rate', 1000/BENCH['poll_ms']*2)
         if plugin == 'joint_state_publisher':
-            for name in JOINTS:
+            for name in ARM:
                 tag(element, 'joint_name', name)
+    add_models(root, directory, namespace)
     return ET.tostring(root, encoding='unicode')
 
 
@@ -145,6 +131,87 @@ def child(*cmd):
                 proc.wait()
 
 
+class Movers:
+    """Send object poses and check them against Gazebo's own model states."""
+    def __init__(self, node, namespace, yaw):
+        from gazebo_msgs.msg import LinkStates, ModelStates
+        from gazebo_msgs.srv import SetEntityState
+        from sensor_msgs.msg import JointState
+        from trajectory_msgs.msg import JointTrajectory
+        self.request, self.trajectory = SetEntityState.Request, JointTrajectory
+        self.objects, self.sent, self.arms, self.checked = Objects(yaw), {}, [], {}
+        self.actual, self.turn = {}, 0
+        self.client = node.create_client(SetEntityState, namespace+'/set_entity_state')
+        self.dobot = node.create_publisher(JointTrajectory, namespace+'/dobot/set_joint_trajectory', 1)
+        node.create_subscription(ModelStates, namespace+'/model_states', self.models, 1)
+        self.yaw, self.tips = yaw, []
+        node.create_subscription(LinkStates, namespace+'/link_states', self.links, 1)
+        node.create_subscription(JointState, namespace+'/dobot/joint_states', self.joints, 1)
+
+    @staticmethod
+    def near(a, b):
+        return max(abs(p-q) for p, q in zip(a[:3], b[:3])) < 1e-4 and abs(sin((a[3]-b[3])/2)) < 1e-3
+
+    def note(self, name, error):
+        self.checked[name] = min(error, self.checked.get(name, float('inf')))
+
+    def models(self, msg):
+        for name, pose in zip(msg.name, msg.pose):
+            p, q = pose.position, pose.orientation
+            self.actual[name] = (p.x, p.y, p.z, 2*atan2(q.z, q.w))
+            if name in self.sent:
+                self.note(name, max(abs(a-b) for a, b in zip((p.x, p.y, p.z), self.sent[name])))
+
+    def links(self, msg):
+        """Compare the drawn tool points with forward kinematics, not with joint readback."""
+        for link, tips in (('so101::gripper_link', [t[0] for t in self.tips]),
+                           ('dobot_view::dobot_wrist_link', [t[1] for t in self.tips])):
+            tips = [t for t in tips if t]
+            if tips and link in msg.name:
+                p, q = msg.pose[msg.name.index(link)].position, msg.pose[msg.name.index(link)].orientation
+                x, y, z = TCP if link.startswith('so101') else (DROP, 0., REACH)
+                # v + 2w(q x v) + 2q x (q x v)
+                cx, cy, cz = q.y*z-q.z*y, q.z*x-q.x*z, q.x*y-q.y*x
+                at = (p.x+x+2*(q.w*cx+q.y*cz-q.z*cy), p.y+y+2*(q.w*cy+q.z*cx-q.x*cz),
+                      p.z+z+2*(q.w*cz+q.x*cy-q.y*cx))
+                self.note(link, min(max(abs(a-b) for a, b in zip(at, t)) for t in tips))
+
+    def joints(self, msg):
+        if self.arms and set(msg.name) == set(DOBOT):
+            q = [msg.position[msg.name.index(n)] for n in DOBOT]
+            self.note('dobot_joints', min(max(abs(a-b) for a, b in zip(q, s)) for s in self.arms))
+
+    def update(self, state, now):
+        from trajectory_msgs.msg import JointTrajectoryPoint
+        poses = self.objects.update(state, now)
+        shown = dict(zip(JOINTS, display(state), strict=True))
+        poses['so101'] = (0., 0., shown['table_mount']-1., 0.)
+        for name, (x, y) in LAMP_XY.items():
+            lit = shown[name]
+            poses['lamp_'+name] = (x, y, OFFSETS['table_height_abs']-LIFT/2+lit, 0.) if lit else HIDDEN
+        self.tips = [*self.tips[-7:], (jaw_point(state['arm'], self.yaw) if 'arm' in state else None,
+                                       cup(state['dobot']) if 'dobot' in state else None)]
+        if self.client.service_is_ready():
+            # The service queue drops bursts. Resend until Gazebo reports the pose, a few per tick.
+            late = [n for n in poses if n in self.actual and not self.near(self.actual[n], poses[n])]
+            self.turn += 1
+            shift = self.turn % len(late) if late else 0
+            for name in (late[shift:]+late[:shift])[:6]:
+                pose = poses[name]
+                req = self.request()
+                req.state.name, req.state.reference_frame = name, 'world'
+                p, q = req.state.pose.position, req.state.pose.orientation
+                p.x, p.y, p.z = map(float, pose[:3])
+                q.z, q.w = sin(pose[3]/2), cos(pose[3]/2)
+                self.client.call_async(req)
+                self.sent[name] = pose
+        if 'dobot' in state and self.dobot.get_subscription_count():
+            msg = self.trajectory(joint_names=list(DOBOT), points=[JointTrajectoryPoint(positions=state['dobot'])])
+            msg.header.frame_id = 'world'
+            self.dobot.publish(msg)
+            self.arms = [*self.arms[-5:], list(state['dobot'])]
+
+
 def render(node, channel, server, client, args, namespace):
     import rclpy
     from sensor_msgs.msg import JointState
@@ -152,11 +219,13 @@ def render(node, channel, server, client, args, namespace):
 
     actual = None
     recent = []
+    movers = Movers(node, namespace, args.yaw)
+    next_check = monotonic()+2
 
     def feedback(msg):
         nonlocal actual
-        if set(msg.name) == set(JOINTS) and len(msg.position) == len(JOINTS):
-            actual = tuple(msg.position[msg.name.index(j)] for j in JOINTS)
+        if set(msg.name) == set(ARM) and len(msg.position) == len(ARM):
+            actual = tuple(msg.position[msg.name.index(j)] for j in ARM)
 
     pub = node.create_publisher(JointTrajectory, namespace+'/set_joint_trajectory', 1)
     node.create_subscription(JointState, namespace+'/joint_states', feedback, 1)
@@ -180,16 +249,23 @@ def render(node, channel, server, client, args, namespace):
             if now-max(started, incoming[0]) > timeout('pick_place_action'):
                 raise TimeoutError('Observer process lost')
             state = incoming[1] if now-incoming[0] < BENCH['poll_ms']*3/1000 else {}
-        target = display(state)
+        target = display(state)[:len(ARM)]
+        movers.update(state, now)
+        if now >= next_check:
+            next_check = now+5
+            worst = sorted(movers.checked.items(), key=lambda kv: -kv[1])[:3]
+            print('Gazebo readback error (m, rad): '+', '.join('%s %.4f' % row for row in worst), flush=True)
+            movers.checked.clear()
+        extra = tuple('LIVE' if k in state else 'NO_SAMPLE' for k in ('dobot', 'tb3'))
         if pub.get_subscription_count():
-            msg = JointTrajectory(joint_names=list(JOINTS), points=[JointTrajectoryPoint(positions=target)])
+            msg = JointTrajectory(joint_names=list(ARM), points=[JointTrajectoryPoint(positions=target)])
             msg.header.frame_id = 'world'
             pub.publish(msg)
             recent.append(target)
             del recent[:-4]
-        status = ('LIVE' if 'arm' in state else 'NO_SAMPLE', state.get('belt'), state.get('cell'))
+        status = ('LIVE' if 'arm' in state else 'NO_SAMPLE', state.get('belt'), state.get('cell'), *extra)
         if previous != status:
-            print('SO-101=%s  conveyor=%s  cell=%s' % status, flush=True)
+            print('SO-101=%s  conveyor=%s  cell=%s  Dobot=%s  TB3=%s' % status, flush=True)
             previous = status
         marker = state.get('marker')
         if last_marker != marker and (not marker or not last_marker or now >= next_marker):
@@ -199,6 +275,9 @@ def render(node, channel, server, client, args, namespace):
         # The live pose can change every frame. Match recent sends within four ticks.
         if actual is not None and any(max(abs(a-b) for a, b in zip(sent, actual, strict=True)) < 1e-4
                                       for sent in ([target] if args.demo else recent)):
+            tip = movers.checked.get('so101::gripper_link', 1.)
+            if args.demo and 'arm' in state and tip > .001:
+                continue                    # joints agree but the arm is not drawn there
             deadline = now+timeout('pick_place_action')
             actual = None
             if args.demo:
@@ -206,6 +285,8 @@ def render(node, channel, server, client, args, namespace):
                 if args.headless or now-matched > 1.2:
                     print('Gazebo readback %d/5 matches' % (step+1), flush=True)
                     step += 1
+                    movers.checked.clear()
+                    movers.tips.clear()
                     matched = None
                     if step == 5:
                         print('PASS: synthetic Gazebo telemetry, including signal loss', flush=True)
