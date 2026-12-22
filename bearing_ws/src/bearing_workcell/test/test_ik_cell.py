@@ -11,6 +11,7 @@ from bearing_workcell import ik_cell as C
 from bearing_workcell.field_arm import ArmFault
 
 ROOT = Path(__file__).resolve().parents[1]
+TABLE = ROOT/'so101_field/data/pockets12.json'
 SERVO = ROOT/'field_handoff/20261222/approach/current.json'
 VIEW = ROOT/'so101_field/data/camera50.json'
 PICK = (.1995, -.037)
@@ -281,3 +282,43 @@ def test_folded_park_leaves_the_belt_and_trays_clear(fit):
         assert p[1] > belt[1]+.030 or p[2] > belt[2]+.010
     for p in path(steps[-2][1], t.park):        # tray walls end at y = 0.03 on the belt side
         assert p[2] > .036 or p[0] > .125 or p[1] < .030
+
+
+def test_pick_point_from_the_team_inspection(fit):
+    t = C.Taught(TABLE, fit.axes)
+    x, y, z = t.pick['at_m']
+    # Same formula as d435i_inspect_service.py, for the photo our own detector reads too.
+    (dx, dy), *_ = t.find(cv2.imread(str(ROOT/'test/data/belt_d435i.jpg')))
+    assert np.allclose(t.offset_to(x+dx/1000, y+dy/1000, z), (dx, dy), atol=1e-6)
+    for bad in ((x+.018, y, z), (x, y-.018, z), (0., 0., 0.), (.195, -.010, .060), (x, y, float('nan')),
+                (float('nan'), y, z)):
+        with pytest.raises(C.CellError):
+            t.offset_to(*bad)
+
+
+@pytest.mark.parametrize('part, ok', [(2181, True), (None, False)])     # lowest tick expected on a 607ZZ
+def test_empty_jaws_stop_above_the_belt(fit, part, ok):
+    t = C.Taught(TABLE, fit.axes)
+    arm = C.sim_arm(fit, t.park, lambda: True, speed=700, part=part)
+    arm._estop = False
+    t.widen(arm)
+    phases = []
+
+    def go():
+        C.run(arm, t.plan('SLOT_A', 0, part='607ZZ'), lambda p, _: phases.append(p), monotonic()+40, 700,
+              t.hold('607ZZ'))
+    if ok:
+        go()
+        assert phases[-1] == 'RELEASE'
+    else:
+        with pytest.raises(C.CellError, match='empty'):
+            go()
+        assert phases == ['APPROACH_PICK', 'GRASP']
+    assert [t.hold(k) for k in ('607ZZ', '608ZZ')] == [2135, 2160]
+
+
+def test_only_one_program_inspects():
+    base = ['serve', 'x', '--servo', 'x', '--camera-model', 'x', '--camera', 'x']
+    for extra in (['--external-inspect'], ['--external-inspect', '--taught', 'x', '--belt-camera', 'x'], ['--taught', 'x']):
+        with pytest.raises(SystemExit):
+            C.main(base+extra)

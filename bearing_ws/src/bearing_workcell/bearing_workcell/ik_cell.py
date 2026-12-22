@@ -31,6 +31,7 @@ GRIPPER_FRAME = (-.011, -.00002, .00587)   # URDF gripper_frame seen from our TC
 # From ng_zone, away from the brick that stands on purpose at its +X side (x about 0.265 m).
 NG_SPOTS = [(-.06, -.02), (-.02, -.02), (-.06, .02), (-.02, .02)]
 NG_DROP = .006                             # released this far above the table
+HELD = 25                       # jaw ticks past the goal. Bench, 608ZZ: empty 0-4, holding 45-59
 START_REACH = 60                           # ticks (5 deg) from the folded park at torque on
 SPEED, ACC = 500, 25                       # simulated drive. 300 exceeds 15 s at A6 and B3
 
@@ -354,6 +355,17 @@ class Taught:
             raise CellError('JIG_GRASP_FAIL', f'Bearing {off[0]:+.1f}, {off[1]:+.1f} mm from the pick point')
         return off, 22*radius/p['radius_px'], glare
 
+    def offset_to(self, x, y, z):
+        """offset_mm for a pick point (m, arm base frame) from the team's inspection program."""
+        p = self.pick
+        dx, dy, dz = (1000*(a-b) for a, b in zip((x, y, z), p['at_m']))
+        if not abs(dz) < 5:             # another frame, or an unset point
+            raise CellError('JIG_GRASP_FAIL', f'Pick point ({x:.3f}, {y:.3f}, {z:.3f}) m is not on the belt')
+        # The team program cuts larger offsets to exactly the limit, so the limit itself is refused.
+        if not max(abs(dx), abs(dy)) < p['reach_mm']-.05:
+            raise CellError('JIG_GRASP_FAIL', f'Bearing {dx:+.1f}, {dy:+.1f} mm from the pick point')
+        return dx, dy
+
     def shifted(self, dx, dy, dz):
         """Taught pick pose moved by millimetres. Same target and weights as the team's solve_ik."""
         def frame(q):
@@ -408,9 +420,13 @@ class Taught:
             raise CellError('JIG_GRASP_FAIL', f'No free place {slot}/{idx}')
         return table[idx]
 
-    def plan(self, slot, idx, offset=(0., 0.)):
+    def hold(self, part):
+        """Jaw goal. A 607ZZ is 3 mm narrower than the 608ZZ of the bench runs: 25 ticks more, same squeeze."""
+        return self.jaw.get('hold_'+part, self.jaw['hold'])
+
+    def plan(self, slot, idx, offset=(0., 0.), part='608ZZ'):
         p = self.place(slot, idx)
-        wide, hold, free = (self.jaw[k] for k in ('pick', 'hold', 'release'))
+        wide, hold, free = self.jaw['pick'], self.hold(part), self.jaw['release']
         pick, mid, over = (self.shifted(*offset, z) for z in (0., self.pick['mid_mm'], self.pick['above_mm']))
         return [('ABOVE', [*over, wide], (6, 28)), ('DESCEND', [*mid, wide], (6, 28)),
                 ('DESCEND', [*pick, wide], (5, 18)), ('GRASP', [*pick, hold]),
@@ -463,7 +479,8 @@ def sim_arm(fit, ticks, permit, **bus):
     return arm
 
 
-def run(arm, steps, feedback, deadline, speed=None):
+def run(arm, steps, feedback, deadline, speed=None, empty_jaw=None):
+    """With empty_jaw (ticks), stop above the belt if the jaws closed on nothing."""
     seen = set()
     phases = {'ABOVE': 'APPROACH_PICK', 'GRASP': 'GRASP', 'TRANSFER': 'MOVE_PLACE', 'RELEASE': 'RELEASE'}
     slack = (35,)*5+(90,) if speed else None
@@ -476,6 +493,10 @@ def run(arm, steps, feedback, deadline, speed=None):
                  slack=slack, trim=trim[0] if trim else None)
         if speed and stage in ('GRASP', 'RELEASE'):
             sleep(.55)                  # jaw settling time of the team program
+        if empty_jaw is not None and stage == 'LIFT' and steps[n+1][0] != 'LIFT':
+            jaw = arm.axes[5]
+            if arm.read()[5] < jaw.angle(empty_jaw+HELD):
+                raise CellError('JIG_GRASP_FAIL', 'The jaws are empty after the lift')
 
 
 def fit_poses(poses, trays, belt_xy, start_base):
@@ -567,7 +588,7 @@ def serve(args):
     if taught:
         taught.reach_ng(fit, args.ng_shift_mm)
     park = taught.park if taught else fit.solve(*PARK, fit.jaw_open, 40)
-    belt = Camera(args.belt_camera) if taught else None
+    belt = Camera(args.belt_camera) if args.belt_camera else None     # the team's YOLO owns it otherwise
     rclpy.init()
     node = rclpy.create_node('bearing_ik_cell')
     log = node.get_logger()
@@ -635,7 +656,8 @@ def serve(args):
             log.error(str(exc))
         res.step_ms = round(1000*(monotonic()-start))
         return res
-    node.create_service(InspectPart, '/cell/inspect', inspect)
+    if not args.external_inspect:
+        node.create_service(InspectPart, '/cell/inspect', inspect)
 
     class Pick(PickServer):
         accepts = staticmethod(lambda g: routed_goal(g) and (g.target_slot != 'NG_ZONE' or taught is not None))
@@ -643,7 +665,13 @@ def serve(args):
 
         def execute_goal(self, goal, feedback):
             answer, memory['answer'] = memory['answer'], None
-            if answer is None or hypot(goal.pick_x_m-answer[0], goal.pick_y_m-answer[1]) > 1e-5:
+            if args.external_inspect:
+                try:
+                    memory['offset'] = taught.offset_to(goal.pick_x_m, goal.pick_y_m, goal.pick_z_m)
+                    memory['image'] = camera.read()
+                except CellError as exc:
+                    raise PickFailure(exc.code, str(exc)) from exc
+            elif answer is None or hypot(goal.pick_x_m-answer[0], goal.pick_y_m-answer[1]) > 1e-5:
                 raise PickFailure('JIG_GRASP_FAIL', 'Goal does not match the last inspection')
             until = monotonic()+1.       # /cell/state PICK may arrive just after the goal
             while not permit() and monotonic() < until:
@@ -653,17 +681,18 @@ def serve(args):
                 if taught:
                     # The master owns the count. Clear the NG area before a new run.
                     idx = state['data'].get('counters', {}).get('ng_total', 0) if reject else goal.pocket_idx
-                    steps = taught.plan(goal.target_slot, idx, memory['offset'])
+                    steps = taught.plan(goal.target_slot, idx, memory['offset'], goal.part_type)
                     log.info(f'{goal.target_slot}/{idx} = team '+taught.place(goal.target_slot, idx)['team'])
                 else:
                     _, steps = plan(fit, trays, answer, goal.target_slot, goal.pocket_idx)
                 with port:
-                    run(arm, steps, feedback, arm.deadline, taught.speed if taught else None)
+                    run(arm, steps, feedback, arm.deadline, taught.speed if taught else None,
+                        taught.hold(goal.part_type) if taught else None)
                 if not args.real:
                     log.info('SIMULATED ARM: placement not measured')
                     return 0.
                 if reject:              # nothing to measure there, but the belt must be empty
-                    if find_ring(belt.read()) is not None:
+                    if belt and find_ring(belt.read()) is not None:
                         raise PickFailure('JIG_GRASP_FAIL', 'A bearing is still on the belt')
                     return 0.
                 error = placed_error(memory['image'], camera.read(), view,
@@ -717,6 +746,8 @@ def main(argv=None):
     s.add_argument('--max-error-mm', type=float, default=5.)
     s.add_argument('--taught', type=Path, help='Bench-proven pocket table')
     s.add_argument('--belt-camera', help='With --taught: team D435i settings JSON or a still image')
+    s.add_argument('--external-inspect', action='store_true',
+                   help='With --taught: another program answers /cell/inspect and owns the belt camera')
     s.add_argument('--speed', type=int, help='Ticks/s with --taught. Default: the proven speed')
     s.add_argument('--ng-shift-mm', type=float, nargs=3, default=(0., 0., 0.), metavar=('X', 'Y', 'Z'),
                    help='With --taught: bench correction of the calculated reject spots')
@@ -724,8 +755,10 @@ def main(argv=None):
     if args.cmd == 'serve' and args.real and any(
             c and Path(c).suffix.lower() in ('.jpg', '.png') for c in (args.camera, args.belt_camera)):
         ap.error('--real needs live cameras, not still images')
-    if args.cmd == 'serve' and args.taught and not args.belt_camera:
-        ap.error('--taught needs --belt-camera')
+    if args.cmd == 'serve' and args.external_inspect and (not args.taught or args.belt_camera):
+        ap.error('--external-inspect needs --taught and no --belt-camera')
+    if args.cmd == 'serve' and args.taught and not (args.belt_camera or args.external_inspect):
+        ap.error('--taught needs --belt-camera or --external-inspect')
     if args.cmd == 'serve':
         return serve(args)
     if args.cmd == 'trays':
