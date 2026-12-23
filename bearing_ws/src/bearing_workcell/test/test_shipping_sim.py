@@ -91,3 +91,28 @@ def test_virtual_trip_starts_once_when_the_loaded_tb3_moves():
     assert d.state(cell('WAIT_TRAY', EMPTY)) is None and d.odom(.5, 0.) is None
     d.state(cell('TRAY_LOADED'))
     assert d.odom(.4, 0.) == ('SLOT_A', 6)
+
+
+def test_udp_trip_starts_once_even_when_docking_is_retried():
+    from bearing_workcell.shipping_sim import Trips
+    out = [[-.02*i, 0., 0.] for i in range(28)]
+    retry = [[.01*i, 0., -9.] for i in range(28)]
+    trips = Trips()
+
+    def count(rows, state='MOVING'):
+        return sum(trips.packet(dict(state=state, odom=o)) for o in rows)
+    assert [count(out), count(retry), count([[0, 0, 0]], 'DOCKED'), count(out)] == [1, 0, 0, 1]
+    assert Trips().packet(dict(state='MOVING', odom=[-.3, 0, 0])) is False      # joined on the way
+
+
+def test_udp_trip_starts_again_after_a_broken_off_one():
+    from bearing_workcell.shipping_sim import Trips
+    trips = Trips()
+
+    def go(*xs):
+        return [trips.packet(dict(state='MOVING', odom=[x, 0, 0])) for x in xs]
+    assert go(0, -.05, -.43) == [False, True, False]
+    trips.loaded()
+    assert go(-.43) == [False]                  # the Dobot moved while the TB3 stood away: no second tray
+    trips.loaded()
+    assert go(0, -.05) == [False, True]

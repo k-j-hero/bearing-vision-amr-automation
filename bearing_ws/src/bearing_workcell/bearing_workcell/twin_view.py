@@ -1,6 +1,7 @@
 """Private Gazebo Classic display process. Never import field drivers or serve control requests."""
 import argparse
 from contextlib import ExitStack, contextmanager
+from importlib import import_module
 import json
 from math import atan2, cos, pi, sin
 import os
@@ -23,6 +24,11 @@ JOINTS = (*ARM, 'table_mount', *LIGHTS)
 LIFT = .014
 BEYOND_URDF = .15           # rad. The folded park and travel poses pass the drawing's limits a little
 LAMP_XY = {}
+LOOKS = {'bench': 'field_look', 'web': 'web_look', 'web-top': 'web_top'}
+
+
+def looks(name):
+    return import_module('.'+LOOKS[name], __package__)
 
 
 def indicators(space):
@@ -45,7 +51,7 @@ def indicators(space):
             shape(link, 'strip_'+str(i), (0, 0, -i*LIFT), (.009, .011), color, False)
 
 
-def scene(directory, yaw, namespace, *, look=False, camera=False):
+def scene(directory, yaw, namespace, *, look=None, camera=False):
     root = ET.fromstring(world(True, directory, '608ZZ', suction=False, route_fixture=True, route_feed=True))
     root.set('version', '1.7')
     space = root.find('world')
@@ -90,8 +96,7 @@ def scene(directory, yaw, namespace, *, look=False, camera=False):
                 tag(element, 'joint_name', name)
     add_models(root, directory, namespace)
     if look:
-        from . import field_look
-        field_look.dress(root, namespace, camera)
+        looks(look).dress(root, namespace, camera)
     return ET.tostring(root, encoding='unicode')
 
 
@@ -244,8 +249,7 @@ def render(node, channel, server, client, args, namespace):
     recent = []
     rest = None
     if args.look:
-        from .field_look import Rest
-        rest = Rest(args.arm_start)
+        rest = looks(args.look).Rest(args.arm_start)
     movers = Movers(node, namespace, args.yaw, rest)
     if args.picture:
         node.create_subscription(CompressedImage, namespace+'/look/image_raw/compressed',
@@ -332,7 +336,7 @@ def main():
     parser.add_argument('--demo', action='store_true')
     parser.add_argument('--offsets', type=json.loads)
     parser.add_argument('--headless', action='store_true')
-    parser.add_argument('--look', action='store_true')
+    parser.add_argument('--look', choices=LOOKS)
     parser.add_argument('--picture', type=Path)
     parser.add_argument('--arm-start', type=json.loads)
     args = parser.parse_args()

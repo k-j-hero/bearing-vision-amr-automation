@@ -77,6 +77,31 @@ class Departures:
         return tray
 
 
+class Trips:
+    """The same event from part B's `tb3` packets, when no master reports: the TB3 leaves the dock."""
+    def __init__(self):
+        self.armed = self.stood = None      # not known until it is seen at the dock
+
+    def loaded(self):
+        """The Dobot took a tray: a trip that was broken off is over, and `odom` near zero starts the next one."""
+        if not self.armed:
+            self.armed = self.stood = None
+
+    def packet(self, row):
+        if row['state'] == 'DOCKED':
+            self.armed, self.stood = True, None
+            return False
+        x, y = map(float, row['odom'][:2])
+        if self.armed is None:
+            self.armed = hypot(x, y) < .01
+        if self.stood is None:
+            self.stood = x, y
+        if not self.armed or not hypot(x-self.stood[0], y-self.stood[1]) > MOVED_M:
+            return False
+        self.armed = False                  # once, also when docking is tried again on the way back
+        return True
+
+
 def box_mesh(x, y, z, size):
     """Triangles of a block centred on x, y with its underside at z."""
     a, b, h = size[0]/2, size[1]/2, size[2]
@@ -128,6 +153,14 @@ AMR_TEXT = {'WAIT_TRAY': '트레이 대기', 'TRAY_FULL': '트레이 완성', 'D
             'MOVING_NEXT': '하역장 도착', 'RETURN_DOCKED': '빈 트레이 복귀', 'LOAD_ERROR': '적재 오류',
             'RECOVERING_LOAD': '적재 재시도', 'RETURN_DOCK_ERROR': '복귀 도킹 오류', 'RECOVERING_RETURN_DOCK': '복귀 도킹 재시도',
             'RETURN_HANDOVER_ERROR': '트레이 회수 오류', 'RECOVERING_RETURN_HANDOVER': '트레이 회수 재시도'}
+
+
+def trip_status(state, age):
+    if state is None:
+        return status(None)
+    if state == 'DOCKED':
+        return '실물 TB3 도킹', False
+    return ('실물 TB3 이동 중', False) if age < 2 else ('실물 TB3 정지 또는 신호 대기', False)
 
 
 def status(cell):
@@ -693,7 +726,9 @@ def live(plant):
     from std_msgs.msg import String
 
     from .field_twin import CELL, ODOM, Observations
-    line, state, departures = plant.lines[0], Observations(), Departures()
+    from .telemetry import NODE as TELEMETRY_NODE, QUEUE, TOPIC, packet
+    line, state, departures, trips = plant.lines[0], Observations(), Departures(), Trips()
+    heard = [None, 0.]              # last state in a `tb3` packet and when
     rclpy.init(args=[])
     node = rclpy.create_node('shipping_sim', enable_rosout=False, start_parameter_services=False)
 
@@ -712,9 +747,27 @@ def live(plant):
                 and isfinite(at.x) and isfinite(at.y)):
             start(departures.odom(at.x, at.y))
 
+    def told(msg):
+        sources, row = node.get_publishers_info_by_topic(TOPIC), packet(msg.data)
+        if len(sources) != 1 or sources[0].node_name != TELEMETRY_NODE or not row:
+            return
+        if row['type'] == 'dobot' and row.get('suction') is True:
+            trips.loaded()
+        if row['type'] != 'tb3':
+            return
+        try:
+            left = trips.packet(row)
+        except (KeyError, TypeError, ValueError):
+            return
+        heard[:] = row['state'], monotonic()
+        if left and not state.snapshot().get('cell'):
+            start((SLOTS[0], CAPACITY))     # the packets carry no slot or count: assume a full tray A
+
     def start(tray):
         if tray:
+            print('Line 1: the real TB3 left the dock', flush=True)
             line.arrivals.append(tray)
+    node.create_subscription(String, TOPIC, told, QUEUE)
     node.create_subscription(Odometry, ODOM, moved, qos_profile_sensor_data)
     # Depth 10: a short TRAY_LOADED must not be overwritten by the state after it.
     node.create_subscription(String, CELL, receive,
@@ -723,7 +776,8 @@ def live(plant):
     def poll():
         for _ in range(10):
             rclpy.spin_once(node, timeout_sec=0.)
-        real = status(state.snapshot().get('cell'))
+        cell = state.snapshot().get('cell')
+        real = status(cell) if cell else trip_status(heard[0], monotonic()-heard[1])
         if real != line.real:
             line.real = real
             line.refresh()

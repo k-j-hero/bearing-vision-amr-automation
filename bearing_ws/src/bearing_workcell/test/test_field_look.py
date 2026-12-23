@@ -54,7 +54,7 @@ def test_taught_belt_pose_ends_on_the_drawn_belt(bench):
 
 @pytest.mark.parametrize('camera', [False, True])
 def test_world_is_still_display_only(tmp_path, bench, camera):
-    data = ET.fromstring(view.scene(tmp_path, BENCH['base_yaw_rad'], '/t', look=True, camera=camera))
+    data = ET.fromstring(view.scene(tmp_path, BENCH['base_yaw_rad'], '/t', look='bench', camera=camera))
     names = [m.get('name') for m in data.iter('model')]
     assert {'field_layout', 'so101', 'dobot_view', 'tb3_view', 'live_arm', 'live_dobot', 'live_tb3'} <= set(names)
     assert 'test_cell' not in names and not data.findall('.//collision')

@@ -36,6 +36,8 @@ def apply():
 
 class Rest:
     """A robot without a signal stands where it was last seen, or parked. Its live lamp stays off."""
+    LAMPS = C['live_lamps']
+
     def __init__(self, ticks=None):
         x, y, yaw = docked_base()
         self.pose = dict(arm=[(t-2048)*2*pi/4096 for t in ticks or C['park_ticks']], dobot=list(DOBOT_HOME),
@@ -45,11 +47,11 @@ class Rest:
         self.pose.update({k: state[k] for k in self.pose if k in state})
         return {**state, **self.pose}
 
-    @staticmethod
-    def lamps(state, hidden):
+    @classmethod
+    def lamps(cls, state, hidden):
         z = OFFSETS['table_height_abs']+.004
         return {'live_'+k: (x/1000, y/1000, z, 0.) if k in state else hidden
-                for k, (x, y) in C['live_lamps'].items()}
+                for k, (x, y) in cls.LAMPS.items()}
 
 
 def rot(roll=0., pitch=0., yaw=0.):
@@ -93,10 +95,11 @@ class Fixtures:
         if clear:
             tag(v, 'transparency', clear)
 
-    def rod(self, a, b, radius, color):
+    def rod(self, a, b, radius, color, clear=0.):
         a, b = np.array(a, float), np.array(b, float)
         x, y, z = b-a
-        self.part('rod', (a+b)/2, (radius, float(np.linalg.norm(b-a))), color, rot(0, atan2(hypot(x, y), z), atan2(y, x)))
+        self.part('rod', (a+b)/2, (radius, float(np.linalg.norm(b-a))), color, rot(0, atan2(hypot(x, y), z), atan2(y, x)),
+                  clear)
 
     def tag_code(self, name, x, y, z, side, number, turn=False):
         import cv2
@@ -225,7 +228,6 @@ class Fixtures:
 
     def marker_stand(self):
         """Upright ID10 facing the TB3, with the red blocks behind it. Placed by eye from the photos."""
-        import cv2
         x, y = C['dock_marker']
         z = -40
         self.part('stack', (x+75, y+10, C['floor']+80), (115, 216, 160), 'cb3422')
@@ -233,11 +235,17 @@ class Fixtures:
             self.part('joint', (x+17, y+10, C['floor']+13.3*(row+1)), (1, 214, 1.8), 'efece3')
         self.part('stand', (x+8, y, (z+C['floor'])/2), (8, 30, z-C['floor']), WHITE)
         self.part('stand', (x+10, y, z), (3, 70, 70), 'ffffff')
-        self.part('stand', (x+8.4, y, z), (.4, 50, 50), '070609')
+        self.upright_code(x+8.4, y, z, 50, 10)
+
+    def upright_code(self, x, y, z, side, number):
+        """A marker in the YZ plane, read from -X."""
+        import cv2
+        self.part('stand', (x, y, z), (.4, side, side), '070609')
         codes = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
         draw = getattr(cv2.aruco, 'generateImageMarker', None) or cv2.aruco.drawMarker
-        for row, col in np.argwhere(draw(codes, 10, 6)):
-            self.part('stand', (x+8, y+(2.5-col)*50/6, z+(2.5-row)*50/6), (.4, 50/6, 50/6), 'ffffff')
+        cell = side/6
+        for row, col in np.argwhere(draw(codes, number, 6)):
+            self.part('stand', (x-.4, y+(2.5-col)*cell, z+(2.5-row)*cell), (.4, cell, cell), 'ffffff')
 
     def lane(self):
         x, y = C['dock_deck']
@@ -250,14 +258,25 @@ class Fixtures:
             self.part('border', (x-100-far/2, y+s*203, z), (far, 12, .4), 'f0b51f')
 
 
-def dress(root, namespace, camera):
-    """Replace the plain bench with the photographed one, and add the overview camera when asked."""
-    space = root.find('world')
+def clear(space):
+    """Drop the plain bench and its lights. The moving models and their lamps stay."""
     for model in space.findall('model'):
         if not model.get('name').startswith(KEEP) or model.get('name') in DROP:
             space.remove(model)
     for old in space.findall('scene')+space.findall('light'):
         space.remove(old)
+
+
+def aim(eye, target, roll=0., lift=0.):
+    eye = np.array(eye, float)
+    dx, dy, dz = np.array(target)-eye
+    return vec((*((eye+[0, 0, lift])/1000), radians(roll), atan2(-dz, hypot(dx, dy)), atan2(dy, dx)))
+
+
+def dress(root, namespace, camera):
+    """Replace the plain bench with the photographed one, and add the overview camera when asked."""
+    space = root.find('world')
+    clear(space)
     space.append(ET.fromstring('<scene><ambient>.59 .59 .59 1</ambient><background>.51 .60 .65 1</background>'
                                '<shadows>false</shadows></scene>'))
     for name, direction, level in (('key', '.48 .3 -1', .405), ('fill', '1 .85 -.16', .16)):
@@ -281,22 +300,25 @@ def dress(root, namespace, camera):
         for paint in item.iter('material'):
             for key in ('ambient', 'diffuse'):
                 paint.find(key).text = color
-    eye = np.array(C['eye'])
-    dx, dy, dz = np.array(C['target'])-eye
-    view = vec((*((eye+[0, 0, -C['floor']])/1000), radians(C['roll_deg']), atan2(-dz, hypot(dx, dy)), atan2(dy, dx)))
+    view = aim(C['eye'], C['target'], C['roll_deg'], -C['floor'])
+    overview(space, namespace, camera, view, C['hfov_rad'], C['pixels'])
+
+
+def overview(space, namespace, camera, view, fov, pixels):
+    """Start the window at this view, and render it for a picture when asked."""
     gui = space.find('gui')
     if gui is not None:
         space.remove(gui)
     space.append(ET.fromstring(f'<gui><camera name="user_camera"><pose>{view}</pose></camera></gui>'))
     if camera:
-        width, height = C['pixels']
+        width, height = pixels
         # Classic renders a sensor of a static model in the world frame of that model.
         model = ET.SubElement(space, 'model', name='overview')
         tag(model, 'static', 'true')
         tag(model, 'pose', view)
         ET.SubElement(model, 'link', name='eye').append(ET.fromstring(
             f'<sensor name="{CAMERA}" type="camera"><always_on>true</always_on><update_rate>12</update_rate>'
-            f'<camera><horizontal_fov>{C["hfov_rad"]}</horizontal_fov><image><width>{width}</width>'
+            f'<camera><horizontal_fov>{fov}</horizontal_fov><image><width>{width}</width>'
             f'<height>{height}</height><format>R8G8B8</format></image><clip><near>.02</near><far>14</far></clip></camera>'
             f'<plugin name="look_rgb" filename="libgazebo_ros_camera.so"><ros><namespace>{namespace}</namespace></ros>'
             f'<camera_name>{CAMERA}</camera_name><frame_name>look_optical</frame_name></plugin></sensor>'))

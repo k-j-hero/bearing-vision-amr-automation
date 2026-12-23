@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# Run the laptop viewers from this source tree: field_view twin|ship|picture [options]
+# Run the laptop viewers from this source tree: field_view twin|ship|inspect|listen|picture [options]
 set -eo pipefail
 here=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 work=$(cd "$here/../.." && pwd)
 case "${1:-}" in
   twin) module=field_twin ;;
   ship) module=shipping_sim ;;
+  inspect) module=inspection_view ;;
+  listen) module=telemetry ;;
   # Needs the desktop's own Python (python3-gi) and no ROS.
   picture) shift; exec /usr/bin/python3 "$here/bearing_workcell/robodk_picture.py" "$@" ;;
-  *) echo "usage: field_view twin|ship|picture [options]" >&2; exit 2 ;;
+  *) echo "usage: field_view twin|ship|inspect|listen|picture [options]" >&2; exit 2 ;;
 esac
 shift
 args=("$@"); set --
@@ -26,11 +28,12 @@ export PYTHONPATH="$here:$PYTHONPATH" ROS_DOMAIN_ID="${FIELD_DOMAIN:-42}"  # not
 export RMW_IMPLEMENTATION="${RMW_IMPLEMENTATION:-rmw_cyclonedds_cpp}"
 # The field network has no multicast: ask the central Pi and the TB3 directly.
 if [ -z "${CYCLONEDDS_URI:-}" ] && [ "${ROS_LOCALHOST_ONLY:-0}" != 1 ]; then
+  # Its own address is listed too, so that two programs on this laptop find each other.
   # Name the interface: with two networks up, CycloneDDS may pick the wrong one.
   peers=""; first=${FIELD_PEERS:-192.168.110.135}; first=${first%% *}
   own=$(ip -4 route get "$first" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')
   if [ -z "$own" ]; then echo "No network route to $first" >&2; exit 1; fi
-  for ip in ${FIELD_PEERS:-192.168.110.135 192.168.110.172}; do peers+="<Peer address=\"$ip\"/>"; done
+  for ip in ${FIELD_PEERS:-192.168.110.135 192.168.110.172} "$own"; do peers+="<Peer address=\"$ip\"/>"; done
   export CYCLONEDDS_URI="<CycloneDDS><Domain id=\"any\"><General><Interfaces><NetworkInterface address=\"$own\"/></Interfaces><AllowMulticast>false</AllowMulticast></General><Discovery><ParticipantIndex>auto</ParticipantIndex><Peers>$peers</Peers></Discovery></Domain></CycloneDDS>"
 fi
 exec python3 -m "bearing_workcell.$module" "${args[@]}"

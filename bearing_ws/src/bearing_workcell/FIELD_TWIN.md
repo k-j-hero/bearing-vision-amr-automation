@@ -56,6 +56,19 @@ bash src/bearing_workcell/scripts/field_view twin --demo-cell --look --view-doma
 - 도킹 마커를 받지 못해도 중앙이 `TRAY_LOADED`를 보고하면 TB3가 도킹 위치에 있다고 보고 `/odom`을 따른다. 이때 위치는 도킹 허용 오차만큼 다를 수 있다.
 - 배치는 [config/field_look.json](config/field_look.json)에 있다. 소암 위치는 실물에서 성공한 12칸 자세를 사진 속 트레이에 맞춰 구했고 평균 2.8 mm 어긋난다. 소암을 다시 고정해 12칸을 새로 티칭하면 이 값도 다시 구해야 한다.
 
+### 파트 B 웹 뷰어와 같은 모습으로 보기
+
+`--look web`(위에서 보려면 `--look web-top`)은 벽돌 작업대 대신 파트 B [웹 뷰어](../bearing_logistics/scripts/digital_twin/README.md)의 배치, 모양과 색으로 그린다. 신호 처리와 위의 선택 인자는 `--look`과 같다.
+
+```bash
+bash src/bearing_workcell/scripts/field_view twin --nominal --look web --view-domain 92     # 실물 신호
+bash src/bearing_workcell/scripts/field_view twin --demo-cell --look web --view-domain 92   # 모의 공정
+```
+
+- 두봇, 소암, 트레이와 TB3 위치는 파트 B의 `dobot_teach_real.yaml`과 `so101_12pockets_ik_real.json`에서 계산한다. 다시 티칭하면 화면도 따라 바뀐다. 소암은 집게가 실제로 베어링을 무는 점을 12칸에 맞추므로 웹 뷰어보다 약 1 cm 옆에 선다. 웹 뷰어는 그 점에서 11 mm 떨어진 URDF 표시점을 맞춘다.
+- 트레이 0.5도와 TB3 0.83도의 기울기, 글자 라벨, 버튼, 상태 카드와 로그는 그리지 않는다. 공용 구역 상자와 대기 부채꼴은 그림일 뿐 안전 판정이 아니다.
+- TB3 모델은 `turtlebot3_description` 패키지에서 읽는다. 없으면 기존 TB3 모습으로 나온다.
+
 ## 표시와 한계
 
 | 화면 | 입력과 해석 |
@@ -67,9 +80,21 @@ bash src/bearing_workcell/scripts/field_view twin --demo-cell --look --view-doma
 | 도킹 마커 벽 위치의 보라색 표시등 | TB3 전면 카메라 노드의 `/amr/marker_pose`를 최근 1초 안에 수신했다. 터미널의 `dx`와 `dy`는 목표까지 남은 전방·좌측 오차(mm), `dyaw`는 방향 오차(도)다. 실제 도킹 판정은 B가 담당한다. |
 | 두봇 | `dobot_handover`의 `/dobot/joint_states`를 반영한다. 신호가 없으면 숨긴다. 현재 실물 노드는 이 토픽을 발행하지 않으므로 B의 수정이 필요하다. 대기 위치도 받은 관절값을 그대로 따른다. |
 | TB3 | `/odom`을 따른다. 도킹 마커가 보일 때 작업 셀 좌표에 맞추며, 한 번도 맞추지 못했으면 숨긴다. 마커가 없는 동안에는 바퀴 미끄러짐 오차가 쌓인다. |
-| 트레이·베어링 | **추정 표시다.** 위치 센서가 없으므로 흡착 상태(`/dobot/suction_active`), 집게 각도, 슬롯 상태와 수량으로 계산한다. 벨트 위 부품은 200 mm를 약 6.2초에 이동한다고 가정한다. |
+| 트레이·베어링 | **추정 표시다.** 위치 센서가 없으므로 흡착 상태(`/dobot/suction_active`), 집게 각도, 슬롯 상태와 수량으로 계산한다. 벨트 위 부품은 컨베이어가 MOVING인 동안만 200 mm를 약 6.2초에 가는 속도로 움직인다. 중간에 멈추면 그 자리에 서고, DONE이면 집기 위치에 선다. |
 | 터미널 | 셀·AMR 상태, 슬롯별 상태와 수량, 두봇·TB3 수신 여부를 표시한다. B의 상태가 2초 이상 갱신되지 않으면 셀 표시를 지운다. 5초마다 화면 속 로봇 끝점과 계산값의 차이를 출력한다. |
 
 노트북의 현장 ROS 프로세스는 구독 전용이다. 한 방향으로만 열린 로컬 소켓으로 관측값을 전달한다. 별도 Gazebo 프로세스는 전용 ROS 도메인, 루프백 주소, 임시 포트에서 실행한다. 기존 작업 셀의 카메라, 접촉, `ros2_control`, 컨베이어 제어, 집기 액션을 불러오지 않는다. 현장 실측, 공정 안전 판정, 공식 기록은 각 장비와 팀 제어기에서 확인한다.
 
 [관측값 검증](bearing_workcell/field_twin.py) · [Gazebo 화면](bearing_workcell/twin_view.py) · [컨베이어 상태 전송](bearing_workcell/twin_belt.py) · [시험](test/test_field_twin.py)
+
+## 팀원 신호 받기 (2026-12-23)
+
+- 팀원 프로그램이 이미 읽은 값을 UDP JSON 5종(`inspect`, `so101`, `dobot`, `conveyor`, `tb3`)으로 중앙 `192.168.110.135:5102`에 보내고, 팀원의 중계가 노트북으로 넘긴다. 팀원 프로그램에 아무것도 붙이지 않으며, 노트북은 아무것도 보내지 않는다.
+- 노트북에서 `scripts/field_view listen 192.168.110.111:5102 기록.jsonl`이 그 값을 `/twin/telemetry` 토픽으로 바꾸고 받은 시각과 함께 기록한다.
+- 화면은 도착한 시각을 기준으로 삼는다. 젯슨 시계가 약 14시간 느리기 때문이다.
+- 두봇은 `j_deg`가 있어야 팔이 움직인다. `/cell/state`가 없으면 베어링을 집고 놓는 시점은 집게 움직임으로 추정한다.
+- 터틀봇은 `MOVING`의 `odom`(m, m, 도)을 마지막 도킹 자리에 더해 움직이고, `DOCKED`가 오면 도킹 자리에 선다. 주행 중 `odom`이 0부터 다시 시작하면 재도킹으로 보고 서 있던 자리에서 잇는다. 그 사이 두봇이 트레이를 들었으면 새 주행으로 보고 도킹 자리에서 시작한다.
+- 중간에 멈춘 터틀봇을 두봇 동작 없이 손으로 되돌리고 다시 주행하면 재도킹과 구별할 수 없다. 이때는 `twin`과 `ship`을 다시 켠다.
+- RoboDK 1라인은 터틀봇이 도킹 자리를 떠난 것만 신호로 받는다. 슬롯과 수량은 신호에 없어 A, 6개로 둔다. 실적이 아니다.
+- 컨베이어: `--belt-modbus 192.168.110.141:5020`은 `reg[1]`을 0.1초마다 읽는다. 쓰기 기능은 없다. 직접 GPIO로 돌릴 때는 `conveyor` 패킷을 쓴다.
+- 검사 결과: `scripts/field_view inspect`가 젯슨 판정과 사진을 그대로 표시한다. 노트북에서 다시 판정하지 않는다.

@@ -19,7 +19,7 @@ SLOTS = {'SLOT_A': 'slot_a_origin', 'SLOT_B': 'slot_b_origin'}
 DOBOT = tuple(f'dobot_joint_{i}' for i in range(1, 5))
 PART = 'part_live'
 HIDDEN = (0., 0., -1., 0.)
-DECK_BACK, DECK_TOP = .064, .200    # deck centre behind base_link, tray support height
+DECK_BACK = .064                    # deck centre behind base_link
 # Dobot Magician links as in bearing_logistics.dobot_adapter (m)
 REAR, FORE, REACH, DROP, SHOULDER = .135, .147, .060, .055, .311
 # Part B's measured home, firmware joints (0.00, 3.02, 13.71, 0.00) deg: between the two trays.
@@ -41,6 +41,11 @@ def logistics_share():
 def docked_base():
     x, y, _ = OFFSETS['tb3_dock_deck']
     return x+DECK_BACK, y, 0.
+
+
+def deck_top():
+    """Height of the tray support on the AMR above the floor."""
+    return OFFSETS['tb3_dock_deck'][2]+OFFSETS['table_height_abs']
 
 
 def compose(a, b):
@@ -88,11 +93,13 @@ class Objects:
     def __init__(self, base_yaw):
         self.yaw, self.table = base_yaw, OFFSETS['table_height_abs']
         self.tray = {s: self.home(s) for s in SLOTS}
-        self.held_tray = None
+        self.held_tray = self.riding = None     # slot of the tray under the cup, and of the one on the AMR
         self.suction = False
-        self.feed = self.part = None
+        self.feed = self.ran = self.part = None     # seconds the belt has carried the part, last moving tick
         self.jaw = None             # [holding, extreme jaw angle] or 'released'
         self.seen = {}
+        self.ready = None           # jaw angle while open around the part, without a master's phase
+        self.placed = set()         # (slot, pocket) filled as seen from the jaws alone
 
     def home(self, slot):
         x, y, z = OFFSETS[SLOTS[slot]]
@@ -104,7 +111,7 @@ class Objects:
         deck = None
         if base:
             x, y, yaw = compose(tuple(base), (-DECK_BACK, 0., 0.))
-            deck = (x, y, DECK_TOP, yaw)
+            deck = (x, y, deck_top(), yaw)
         sucking = state.get('suction')
         if q and sucking is not None and sucking != self.suction:
             x, y, _ = cup(q)
@@ -112,9 +119,20 @@ class Objects:
                 near = min(SLOTS, key=lambda s: hypot(x-self.tray[s][0], y-self.tray[s][1]))
                 if hypot(x-self.tray[near][0], y-self.tray[near][1]) < .04:
                     self.held_tray = near
+                    self.riding = None if self.riding == near else self.riding
             else:
-                self.held_tray = None   # it stays where the cup left it until the master reports
+                left, self.held_tray = self.held_tray, None     # stays where the cup left it until the master reports
+                if left and not cell:
+                    x, y, _, _ = self.tray[left]
+                    if deck and hypot(x-deck[0], y-deck[1]) < .06:
+                        self.riding = left
+                    elif hypot(x-self.home(left)[0], y-self.home(left)[1]) < .04:
+                        self.tray[left] = self.home(left)
             self.suction = sucking
+        if cell:
+            self.riding = None
+        elif self.riding and deck:
+            self.tray[self.riding] = deck
         for slot, name in fsm.items():
             if slot == self.held_tray:
                 continue
@@ -132,14 +150,23 @@ class Objects:
         px, py, pz = OFFSETS['conveyor_pick_zone']
         half = BENCH['bearings']['608ZZ'][2]/2
         stop = (px, py, pz+self.table+half, 0.)
-        if state.get('belt') == 'MOVING':
-            self.feed = now if self.feed is None else self.feed
-            left = max(0., 1-(now-self.feed)/FEED_S)*FEED_M
-            self.part, self.jaw = (px, py-left, *stop[2:]), None
+        belt, phase = state.get('belt'), cell[0] if cell else None
+        if belt == 'MOVING':
+            self.feed = 0. if self.feed is None else self.feed+(now-self.ran if self.ran is not None else 0.)
+            self.ran = now
+            left = max(0., 1-self.feed/FEED_S)*FEED_M
+            self.part, self.jaw, self.ready = (px, py-left, *stop[2:]), None, None
             return
+        self.ran = None
         if self.feed is not None:
+            # A short DONE can fall between two packets: the time run or the next phase tells as well.
+            if (belt != 'DONE' and self.feed < .9*FEED_S
+                    and phase not in ('INSPECT', 'PICK', 'PLACE_OK', 'PLACE_NG')):
+                return                      # the belt stopped on the way, and so did the part
             self.feed, self.part = None, stop
-        phase = cell[0] if cell else None
+        if cell is None:
+            self.grasp(q)
+            return
         if phase not in ('INSPECT', 'PICK', 'PLACE_OK', 'PLACE_NG'):
             if phase is not None and state.get('belt') != 'DONE':
                 self.part = self.jaw = None
@@ -162,6 +189,40 @@ class Objects:
                 x, y, z = jaw_point(q, self.yaw)
                 self.part = (x, y, z, 0.)
 
+    def grasp(self, q):
+        """Without the master's phase: jaws that close where the part lies take it, and opening leaves it.
+
+        Samples may be seconds apart, so the closed jaws may first be seen on their way up.
+        """
+        if not q or self.part is None:
+            return
+        grip, jaws = q[5], jaw_point(q, self.yaw)
+        if self.jaw is None or self.jaw == 'released':
+            if self.ready is not None and grip < self.ready-JAW_CHANGE:
+                self.jaw, self.ready = [True, grip], None
+            elif hypot(jaws[0]-self.part[0], jaws[1]-self.part[1]) < .03 and abs(jaws[2]-self.part[2]) < .06:
+                self.ready = max(grip, self.ready or grip)
+                return
+            else:
+                self.ready = None
+                return
+        self.jaw[1] = min(self.jaw[1], grip)
+        if grip <= self.jaw[1]+JAW_CHANGE:
+            self.part = (*jaws, 0.)
+            return
+        self.jaw = 'released'
+        near = []
+        for slot, tray in self.tray.items():
+            for i, (dx, dy) in enumerate(V2.pockets()):
+                x, y, _ = compose((tray[0], tray[1], tray[3]), (dx, dy, 0.))
+                near.append((min(hypot(x-p[0], y-p[1]) for p in (self.part, jaws)), slot, i))
+        distance, slot, i = min(near)
+        if distance < .02:
+            if (slot, i) in self.placed:        # a pocket filled twice means a new, empty tray
+                self.placed = {p for p in self.placed if p[0] != slot}
+            self.placed.add((slot, i))
+            self.part = None
+
     def update(self, state, now):
         self.trays(state)
         self.live_part(state, now)
@@ -170,13 +231,13 @@ class Objects:
         cell = state.get('cell')
         counts = dict(zip(SLOTS, (c[1] for c in cell[3:]))) if cell else {}
         if cell:
-            self.seen = counts
+            self.seen, self.placed = counts, set()
         for slot, tray in self.tray.items():
             letter = slot[-1].lower()
             poses['tray_'+letter] = tray
             for i, (dx, dy) in enumerate(V2.pockets()):
                 x, y, yaw = compose((tray[0], tray[1], tray[3]), (dx, dy, 0.))
-                shown = i < self.seen.get(slot, 0)
+                shown = i < self.seen.get(slot, 0) or (slot, i) in self.placed
                 z = tray[2]+V2.seat_m+BENCH['bearings']['608ZZ'][2]/2
                 poses[f'part_{letter}{i+1}'] = (x, y, z, yaw) if shown else HIDDEN
         poses[PART] = self.part or HIDDEN
@@ -328,7 +389,7 @@ def demo(t):
     top = table+V2.height_m
     rest, a_up, a_on = DOBOT_HOME, dobot_solve(ax, ay, .28), dobot_solve(ax, ay, top)
     deck = OFFSETS['tb3_dock_deck']
-    d_up, d_on = dobot_solve(*deck[:2], .30), dobot_solve(*deck[:2], DECK_TOP+V2.height_m)
+    d_up, d_on = dobot_solve(*deck[:2], .30), dobot_solve(*deck[:2], deck_top()+V2.height_m)
     dobot = path([(0, rest), (18, rest), (19, a_up), (20, a_on), (20.5, a_on), (21.5, a_up), (23.5, d_up),
                   (24.5, d_on), (25, d_on), (26, d_up), (29, rest)], t)
     count = 5 if t < 15 else 6

@@ -15,12 +15,15 @@ import urllib.request
 
 from .field_arm import _bounds
 from .settings import ARM, BENCH, CFG, NET, OFFSETS, STATES, timeout
-from .twin_belt import decode, endpoint
-from .twin_cell import DOBOT, FORE, REAR, Odometry, demo
-from .twin_view import BEYOND_URDF
+from .joint_relay import ticks as tick_angles
+from .telemetry import NODE as TELEMETRY_NODE, QUEUE, TOPIC as TELEMETRY, packet
+from .twin_belt import STATES as BELT, decode, endpoint, poll
+from .twin_cell import DOBOT, FORE, REAR, Odometry, compose, demo, docked_base, inverse
+from .twin_view import BEYOND_URDF, LOOKS, looks
 
 PERIOD = BENCH['poll_ms'] / 1000
 FRAME = 'so101_base_link'
+DOCK_LIMIT_MM = 30.
 CELL = '/cell/state'
 MARKER = '/amr/marker_pose'
 DOBOT_STATES, SUCTION, ODOM = '/dobot/joint_states', '/dobot/suction_active', '/odom'
@@ -69,6 +72,10 @@ class Observations:
         self.values = {}
         self.bounds = _bounds()
         self.odometry = Odometry()
+        self.dock = self.stand = docked_base()      # where `odom` counts from, and the last DOCKED place
+        self.lifted = False         # the Dobot took a tray since the last `odom`: the next trip starts at the dock
+        self.driven = None          # its last `odom` since then
+        self.rover = None           # its place from UDP packets, kept until the next one
         self.docked = docked        # the operator says the TB3 stands at the dock when its odometry starts
 
     def accept(self, key, stamp, value, ttl):
@@ -77,12 +84,15 @@ class Observations:
         if -.05 <= age < ttl and stamp > self.values.get(key, (0,))[0]:
             self.values[key] = (stamp, monotonic()+ttl-max(0., age), value)
 
+    def reachable(self, angles):
+        return all(lo-BEYOND_URDF <= q <= hi+BEYOND_URDF for q, (lo, hi) in zip(angles, self.bounds, strict=True))
+
     def joints(self, msg):
         if (msg.header.frame_id != FRAME or len(msg.name) != len(ARM)
                 or len(msg.position) != len(ARM) or set(msg.name) != set(ARM)):
             return
         angles = [msg.position[msg.name.index(name)] for name in ARM]
-        if not all(lo-BEYOND_URDF <= q <= hi+BEYOND_URDF for q, (lo, hi) in zip(angles, self.bounds, strict=True)):
+        if not self.reachable(angles):
             return
         stamp = msg.header.stamp
         self.accept('arm', stamp.sec*10**9+stamp.nanosec, angles, timeout('camera_frame'))
@@ -128,6 +138,59 @@ class Observations:
             stamp = msg.header.stamp
             self.accept('dobot', stamp.sec*10**9+stamp.nanosec, angles, timeout('camera_frame'))
 
+    def drive(self, row, now):
+        """Place of the TB3 from its own packet. `odom` counts metres and degrees from where it stood docked."""
+        if row['state'] == 'DOCKED':
+            marker = [float(row.get(k, 0.) if 'odom' in row else row[k]) for k in ('dx_mm', 'dy_mm', 'dyaw_deg')]
+            if not all(map(isfinite, marker)):
+                raise ValueError
+            if hypot(*marker[:2]) > DOCK_LIMIT_MM:      # a distance to the marker, not a docking error
+                marker = [0., 0., 0.]
+            self.dock = self.stand = Odometry().base((0., 0., 0.), marker)
+            self.driven = None
+            self.accept('marker', now, marker, timeout('camera_frame'))
+            return self.dock
+        if 'odom' not in row:
+            return None
+        x, y, yaw = map(float, row['odom'])
+        if not all(map(isfinite, (x, y, yaw))) or hypot(x, y) > 5.:
+            raise ValueError
+        now_at = x, y, radians(yaw)
+        if self.driven and self.rover and hypot(x, y) < .05 and hypot(x-self.driven[0], y-self.driven[1]) > .1:
+            # A docking retry counts from zero again where the TB3 stands. After a load it is a new trip instead,
+            # also when the last one was broken off and somebody put the TB3 back.
+            self.dock = self.stand if self.lifted else compose(self.rover, inverse(now_at))
+        self.driven, self.lifted = now_at, False
+        return compose(self.dock, now_at)
+
+    def telemetry(self, msg):
+        """One of part B's UDP packets, passed on by the central Pi. Goes by arrival time, not its own clock."""
+        row, now = packet(msg.data), time_ns()
+        try:
+            kind = row['type']
+            if kind == 'so101':
+                angles = tick_angles(json.dumps(row['ticks']))
+                if angles and self.reachable(angles):
+                    self.accept('arm', now, angles, timeout('camera_frame'))
+            elif kind == 'dobot':
+                if type(row.get('suction')) is bool:
+                    self.accept('suction', now, row['suction'], float('inf'))
+                    self.lifted |= row['suction']
+                if row.get('j_deg'):
+                    joints = page_joints(dict(zip(('j1', 'j2', 'j3', 'j4'), row['j_deg'], strict=True)))
+                    if joints:
+                        self.accept('dobot', now, joints, timeout('camera_frame'))
+            elif kind == 'conveyor' and row['state'] in BELT:
+                # The controller ends a move with DONE or FAULT. An IDLE in between comes from another sender.
+                belt = self.values.get('belt')
+                if row['state'] == 'IDLE' and belt and belt[2] == 'MOVING' and monotonic() < belt[1]:
+                    return
+                self.accept('belt', now, row['state'], timeout('conveyor_step')+(2. if row['state'] == 'MOVING' else 0.))
+            elif kind == 'tb3':
+                self.rover = self.drive(row, now)
+        except (KeyError, TypeError, ValueError):
+            return
+
     def suction(self, msg):
         self.accept('suction', time_ns(), bool(msg.data), float('inf'))  # published on change only
 
@@ -155,6 +218,7 @@ class Observations:
                 self.docked or rows.get('cell', ('', ''))[1] == 'TRAY_LOADED'):
             marker = [0., 0., 0.]           # loaded means docked, within the docking tolerance
         base = self.odometry.base(rows.pop('odom', None), marker)
+        base = base or self.rover
         if base:
             rows['tb3'] = base
         return rows
@@ -186,7 +250,7 @@ def page_joints(row):
     return [a, b, pi/2+c-b, -c]
 
 
-def observe(pipe, viewer, listen, page=None, docked=False, tb3_domain=None):
+def observe(pipe, viewer, listen, page=None, docked=False, tb3_domain=None, belt=None):
     import rclpy
     from geometry_msgs.msg import PoseStamped
     from rclpy.qos import DurabilityPolicy, QoSProfile
@@ -198,7 +262,9 @@ def observe(pipe, viewer, listen, page=None, docked=False, tb3_domain=None):
     from std_msgs.msg import Bool, String
     from .joint_relay import LATEST, NODE, RELAY
 
-    state, seen = Observations(docked), {}
+    state, seen, moving = Observations(docked), {}, {}
+    if belt:
+        Thread(target=poll, args=(belt, moving), daemon=True).start()
     if page:
         Thread(target=dobot_page, args=(page, seen), daemon=True).start()
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
@@ -226,6 +292,7 @@ def observe(pipe, viewer, listen, page=None, docked=False, tb3_domain=None):
             node.create_subscription(JointState, STATES, only(STATES, ARM_NODES, state.joints), 1)
             # On Wi-Fi the Jetson is out of reach and the central Pi passes the same samples on.
             node.create_subscription(JointState, RELAY, only(RELAY, (NODE,), state.joints), LATEST)
+            node.create_subscription(String, TELEMETRY, only(TELEMETRY, (TELEMETRY_NODE,), state.telemetry), QUEUE)
             node.create_subscription(JointState, DOBOT_STATES, only(DOBOT_STATES, ('dobot_handover',), state.dobot), 1)
             node.create_subscription(Bool, SUCTION, only(SUCTION, ('dobot_handover',), state.suction),
                                      QoSProfile(depth=1))
@@ -250,6 +317,8 @@ def observe(pipe, viewer, listen, page=None, docked=False, tb3_domain=None):
                         except BlockingIOError:
                             break
                         state.belt(data, peer[0])
+                if moving:
+                    state.accept('belt', moving['stamp'], moving['state'], timeout('modbus_io'))
                 if seen.get('joints'):
                     state.accept('dobot', seen['stamp'], seen['joints'], timeout('camera_frame'))
                 payload = json.dumps([monotonic(), state.snapshot()], allow_nan=False).encode()
@@ -336,7 +405,10 @@ def main(argv=None):
     parser.add_argument('--headless', action='store_true')
     parser.add_argument('--config', type=Path, help='Same commissioned config.yaml as Jetson')
     parser.add_argument('--belt-listen', type=endpoint, metavar='IP:PORT')
-    parser.add_argument('--look', action='store_true', help='The photographed brick bench instead of the plain one')
+    parser.add_argument('--belt-modbus', type=endpoint, metavar='IP:PORT',
+                        help="Read register 1 of part B's conveyor server")
+    parser.add_argument('--look', nargs='?', const='bench', choices=LOOKS,
+                        help='The photographed brick bench (default) or the scene of the web viewer')
     parser.add_argument('--picture', type=Path, metavar='JPG', help='With --look, keep the overview in this file')
     parser.add_argument('--tb3-docked', action='store_true',
                         help='The TB3 stands at the dock now: follow /odom from there without a marker')
@@ -354,12 +426,11 @@ def main(argv=None):
     if args.look and not (args.nominal or args.demo_cell) or (args.picture or args.arm_start) and not args.look:
         parser.error('--look goes with --nominal or --demo-cell, --picture and --arm-start with --look')
     if args.look:
-        from . import field_look
-        field_look.apply()
+        looks(args.look).apply()
     try:
         env = viewer_env(args.view_domain)
         if args.demo or args.demo_cell:
-            if args.belt_listen or args.config:
+            if args.belt_listen or args.belt_modbus or args.config:
                 raise ValueError('No field telemetry during the demo')
             yaw = BENCH['base_yaw_rad']
         else:
@@ -386,7 +457,7 @@ def main(argv=None):
         if args.headless:
             cmd.append('--headless')
         if args.look:
-            cmd.append('--look')
+            cmd.extend(['--look', args.look])
         if args.picture:
             cmd.extend(['--picture', str(args.picture.resolve())])
         if args.arm_start:
@@ -397,7 +468,8 @@ def main(argv=None):
                 if args.demo_cell:
                     play(sender, viewer)
                 elif not args.demo:
-                    observe(sender, viewer, args.belt_listen, args.dobot_page, args.tb3_docked, args.tb3_domain)
+                    observe(sender, viewer, args.belt_listen, args.dobot_page, args.tb3_docked, args.tb3_domain,
+                            args.belt_modbus)
                 else:
                     viewer.wait()
             except KeyboardInterrupt:
