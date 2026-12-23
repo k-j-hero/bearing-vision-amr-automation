@@ -157,3 +157,18 @@ SSAFY GMS 총 할당 크레딧(`30,000 Credit`) 한도와 운영 타임아웃(`A
   - **Before**: 4개 엔드포인트 모두 다중 Tool-Calling 왕복 구조, 복구 조치 이력·SOP 개정 누적 DB 부재, Track B가 고비용(`30 C`) `gemini-2.5-flash`에 의존
   - **After**: Single-Shot JSON 전환으로 구조화 응답 + 4구역 히트맵/Time Capsule/Living KB/Pareto 완비 및 Track B 크레딧 **7.5배 절감(`30 C → 4 C`)**
 - **캡처/증빙 경로**: `mes_app/`, `docs/07_LLM모델선정_및_AI활용기록.md` 1.2~1.3절, `docs/logs/DECISION_LOG.md` (`DEC-051`)
+
+### [단계: 완료] [2026-12-23] [담당: 파트 B] 5-노드 실물 최종 통합 · 커플드 도킹 보정 · UDP 텔레메트리 · 발표 자산 확보
+- **사용 에이전트**: Antigravity (파트 B)
+- **프롬프트 요약**:
+  - `HANDOFF_20261223.md` 절차에 따라 SO-101 `NG_ZONE` 티칭·상공 검증, TB3→Dobot 강체 주차 오차 보정 및 커플드 워터마크 재보정, 파트 A 대시보드용 비블로킹 UDP JSON 텔레메트리(5종), `6/6` 만재 원테이크·`NG_ZONE` 3종·`NO_PART` 발표 영상 촬영 및 공식 `logs/exp/` 박제를 완수해 줘.
+- **결과 요약**:
+  - `so101_ng_router.py`/`so101_run_pocket.py`/`so101_teach_real.json`: `NG_ZONE` 실물 티칭(`wrist_roll=2013` 유지) + 상공 검증 `0.42mm` + 양방향 엔코더 인터록(`Dobot Y<=-140mm` · `SO-101 pan<=1120`) 전건 통과
+  - `dobot_dock_comp.py`/`precision_dock_core.py`/`dobot_teach_real.yaml`/`today_imp1_20261222.py`: PnP yaw 레버암 노이즈 진폭을 잡기 위해 `lever_gain=0.0` 및 커플드 워터마크(`[12.51, 210.50, 131.43] ↔ [198.69mm, -3.10mm, -1.19°]`) 확정
+  - `demo_full_6slot_final`(`int5_20261223_095135`): `6/6` 만재 원테이크 완주(`dock_pos_err_mm=2.24mm, dock_yaw_err_deg=0.05°, 252,306ms, fail_code=NONE`)
+  - `demo_ng_clips`: 동적 2D 비전 오프셋(`dx=-6.74~-8.18mm`)으로 `608ZZ`(`od=22.19mm`, `0.68/1.00mm`) · `606ZZ`(`od=17.25mm`, `0.78/0.31mm`) · `607ZZ NG`(`p_defect=1.0000`, `1.26/0.81mm`) + `NO_PART` 0회 구동 완주
+  - Read-Only MES AI 진단(`/api/agent/diagnose` `CAL_MARKER_MISS`) 라이브 GMS 응답(3줄 진단 + 타임라인 + Living KB 과거 사례 힌트) 확인
+- **Before → After (전후 비교)**:
+  - **Before**: `NG_ZONE` 고정 `CONV_PICK`으로 편위 정지 시 `~9mm` 파지 미스, `lever_gain=1.0`으로 PnP 노이즈 증폭, `demo_baseline` 도킹 오차 `8.60mm / 2.51°`, `LiveState.snapshot()` `"running"` 누락으로 MES 복귀 버튼 비활성화
+  - **After**: 동적 2D 보정 `NG_ZONE` 3/3 픽 `0.68~1.26mm` · 투하 `0.31~1.00mm`, `demo_full_6slot_final` 도킹 **`2.24mm / 0.05°`** (`-74% / -98%`), `tb3` 상대 `odom` 포함 5종 UDP JSON 중계 완비
+- **캡처/증빙 경로**: `logs/exp/imp1_dock_comp/`, `logs/exp/demo_full_6slot/`, `logs/exp/demo_full_6slot_final/`, `logs/exp/demo_ng_clips/`, `docs/logs/EXPERIMENT_WORKLOG.md`, `docs/05_Gate별_통합체크리스트.md`

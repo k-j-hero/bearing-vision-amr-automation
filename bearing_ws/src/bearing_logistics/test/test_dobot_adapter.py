@@ -45,8 +45,17 @@ def test_dobot_initialize_and_load_return() -> None:
 
 def test_dobot_estop_aborts_immediately() -> None:
     class HangingTransport(MockDobotTransport):
+        def __init__(self) -> None:
+            super().__init__()
+            self._hang = False
+
+        def home(self) -> int:
+            idx = super().home()
+            return idx
+
         def get_current_queued_index(self) -> int:
-            return 0  # never advances
+            # Allow startup home() to complete; hang only during motion execution.
+            return 0 if self._hang else super().get_current_queued_index()
 
     transport = HangingTransport()
     ctrl = DobotHandoverController(
@@ -56,6 +65,7 @@ def test_dobot_estop_aborts_immediately() -> None:
         transport=transport,
     )
     ctrl.initialize()
+    transport._hang = True
 
     result_box = []
     t = threading.Thread(
