@@ -172,3 +172,33 @@ def test_precision_dock_stops_immediately_when_marker_missing() -> None:
     # Never sends positive forward motion when marker is invisible
     assert all(lin <= 0.0 for lin, _ang in provider.cmd_history)
     assert provider.stops >= 1
+
+
+def test_two_stage_wheel_frame_math_and_visual_trim_bounds() -> None:
+    from bearing_logistics_py.precision_dock_core import (
+        TwoStageDockConfig,
+        compute_goal_axle_pose,
+        compute_visual_trim_omega,
+        plan_stage1_maneuver,
+        wheel_lat_err_m,
+    )
+
+    cfg = TwoStageDockConfig()
+    # Verified live parked & -220mm straight-reverse points (2026-12-22):
+    assert abs(wheel_lat_err_m(0.00042, -0.00296, cfg) * 1000.0) < 0.2
+    assert abs(wheel_lat_err_m(0.22003, -0.00913, cfg) * 1000.0) < 0.2
+
+    # At ideal Stage S pose (dx=pre_guide_dx_m, dy=ref_dy - dx*slope, dyaw=ref_dyaw), goal delta = ~0
+    dy_s = cfg.ref_dy_m - cfg.pre_guide_dx_m * cfg.slope
+    gx, gy, psi = compute_goal_axle_pose(cfg.pre_guide_dx_m, dy_s, cfg.ref_dyaw_deg, cfg.pre_guide_dx_m, cfg)
+    assert abs(gx) < 1e-4 and abs(gy) < 1e-4 and abs(psi) < 1e-6
+
+    # Left offset (+40mm) -> marker appears shifted right (-40mm) -> turn right first (t1 < 0) then left (t2 > 0)
+    t1, d, t2 = plan_stage1_maneuver(0.340, cfg.ref_dy_m - 0.340 * cfg.slope - 0.040, cfg.ref_dyaw_deg, cfg)
+    assert d > 0.15 and t1 < 0.0 and t2 > 0.0
+
+    # Stage 2 visual trim stays strictly bounded within ±visual_trim_max_radps
+    assert compute_visual_trim_omega(0.10, +0.050, 0.5, cfg) == cfg.visual_trim_max_radps
+    assert compute_visual_trim_omega(0.10, -0.050, -0.5, cfg) == -cfg.visual_trim_max_radps
+    # Positive lat_err (marker LEFT) -> positive omega (steer LEFT)
+    assert compute_visual_trim_omega(0.10, cfg.ref_dy_m - 0.10 * cfg.slope + 0.005, 0.0, cfg) > 0.0

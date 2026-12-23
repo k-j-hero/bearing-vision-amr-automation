@@ -754,3 +754,312 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
 - **티칭 검사** · 합성 자료로 현장 양식, 트레이 검사 보고서와 보정 후보를 연결했다. 해제 높이 3.35 mm의 모의 티칭에서 개도 0.100 및 0.105 rad는 각각 적재 36건과 NG 3건이 통과했다. 0.105 rad에서 최소 외벽 여유는 0.994 mm, 하강 중 최소 포켓 여유는 0.019 mm였다. 0.10501 및 0.18 rad, 잘못된 포켓 배열·높이와 누락된 외벽 검사는 거부했다.
 - **회귀** · 로컬 기준과 PR #9 병합본에 A 수정분을 각각 적용한 별도 폴더에서 ROS 2 Humble 패키지 5개를 빌드했다. 두 구성 모두 루프백에서 A 1,812건, B 46건이 통과했다. 출력 수축, 집게 파지력·퇴피, 인접 부품과의 실제 간섭, 실물 안착과 도킹은 확인하지 않았다.
 - **반올림 대조** · 같은 합성 티칭에서 해제 목표를 설계값 3.40 mm로 설정하면 606ZZ의 SLOT_A 3번에서 엔코더 반올림 후 수평 오차가 0.3157 mm로 0.3 mm 상한을 넘어 거부됐다. 3.35 mm 사례의 최대 수평 오차는 0.2851 mm다. 현장에서 목표 높이를 일괄 변경하지 않고 실제 축과 포켓별 경로를 검증한다.
+
+## 2026-12-21 · 파트 B · ③ 별도 RPi5 Docker 환경 구축 및 실물 Dobot Magician 스모크 테스트 완료
+
+- **환경 구성 (`192.168.110.135`, RPi5 8GB · Debian 13 trixie)**: RPi5의 Ubuntu 22.04 커널 호환 리스크 및 기존 SD카드 보존을 위해 호스트는 유지하고 `docker.io 26.1.5` + `chrony` + `bearing-rpi-master:humble`(`ros:humble-ros-base` ARM64, `rmw_cyclonedds_cpp`, `ROS_DOMAIN_ID=42`, `--net=host --device=/dev/dobot`) 컨테이너 구성 (`bearing_interfaces` + `bearing_logistics` `colcon build 0.60s`).
+- **`udev` 누락 보완 (`99-bearing-ot.rules`)**: 실물 Dobot Magician USB ID가 **`1a86:55d4` (QinHeng USB Single Serial, `/dev/ttyACM0`, SN `565B000068`)**로 확인되어 규칙 추가 → `/dev/dobot -> ttyACM0` (`0666`) 고정 완료.
+- **비이동 프로브 & 실구동 스모크 테스트 (`pydobotplus 0.1.2`, `vel=25%, acc=25%`)**:
+  - 기기 응답: `"Dobot 3.0"`, 초기 비홈 자세 `(-52.74, 0.00, -10.37)` / `j=(0.0, -9.17, 102.26, 0.0)`
+  - `clear_alarms()` (`LIMIT_AXIS23_NEG / LIMIT_AXIS2_NEG / LIMIT_AXIS3_POS` 해제) → `home()` 완료 (**`40.6s`** → `(149.92, -0.01, 99.97)` / `j=(0.00, 3.02, 13.71, 0.00)`)
+  - 석션 펌프: 최초 무응답 원인 확인(`GetEndEffectorSuctionCup` 펌웨어 ACK는 `0x01 0x01` 정상 → 에어펌프 단자 미결착 발견) → 재결착 후 **`suck(True)` 2.0s → `suck(False)` 물리 동작 확인 완료**.
+- **실물 발견 반영 (`dobot_adapter.py`)**: 콜드 `home()` 소요 시간이 `40.6s`로 `handover_timeout_s(20s)`를 초과함에 따라 `initialize()` 전용 `home_timeout_s=60.0` 파라미터 분리 추가.
+- **추가 산출물 (현장 1:1 출력물 & 트레이 거치대)**:
+  - `BEARING_TB3_FLOOR_GUIDE_MAT_1to1_A4_6PAGES.pdf` (A4 6장, `100mm` 눈금 `99.991mm`, `03a`/`03b` 바퀴 외곽 무간섭 스윕 검증 `-0.48mm`, 실물 카메라 높이 `Z=103mm` 표기)
+  - `06_table_dual_slot_unified_v1.{3mf,_mm.stl}` (`130×238×6.0mm`, `Euler=-4`, `SLOT_A↔B` 피치 `140.000mm`, `+0.40mm` 정밀 안착 유격, `26.9g`, 중간 `119×40mm` 타공 최소 출력시간).
+
+## 2026-12-21 · 파트 B · 실물 Dobot Magician 3점 티칭(`dobot_jog_teach.py`) 및 `SLOT_A/B ↔ TB3_DOCK` 왕복 완주
+
+- **단일키 조그·티칭 CLI (`dobot_jog_teach.py` / `~/bearing_bin/dobot_jog.sh`)**: `WASD`/방향키(`X/Y`), `R/F`(`Z`), `0~6`(`0.1~20mm` 간격), `U/O/I`(`R/j4` 팁 회전), `V`(석션), `Z/X/C`(자동 YAML 저장), `MIN_LOCAL_Z_MM=-85.0` 적용.
+- **실측 티칭 좌표 (`dobot_teach.yaml`, `r=0.0°`, `table_height_abs_mm=180.0`)**:
+  - `SLOT_A`: `local=(137.01, -50.01, -50.07)` / `r=145.8mm` / `j1=-20.05°, j4=+20.05°`
+  - `SLOT_B`: `local=(137.01, +49.99, -50.07)` / `r=145.8mm` / `j1=+20.05°, j4=-20.05°` *(실측 피치 `100.00mm`)*
+  - `TB3_DOCK`: `local=(4.01, 200.99, -4.07)` / `r=201.0mm` / `j1=+88.86°, j4=-88.86°` *(박스 데크 높이 차 `+46.0mm`)*
+- **`j4` 회전 검증**: 소프트웨어 `R` `4.3° → 34.3° → 64.3° → 4.3°` 명령으로 물리 석션 팁 회전 확인 (`r = j1 + j4`).
+- **`dobot_adapter.py` 실물 반영**: `min_local_z_mm: -15.0 → -70.0`, `cruise_z = max(sz, dz) + 45.0` (`+40.93mm`, 상승 후 수평 이동으로 박스 간섭 회피).
+- **실물 왕복 계측 (`vel=25%, acc=25%, dwell=0.6s`)**:
+  - `home()`: **`23.9s`** (웜 상태) / `40.6s` (콜드 상태) → `(150.07, -0.01, 100.10)`
+  - `SLOT_A ↔ TB3_DOCK`: `LOAD` **`13.3s`** (직전 `13.4s`) · `RETURN` **`11.5s`** (직전 `11.5s`) — 육안 성공 확인
+  - `SLOT_B ↔ TB3_DOCK`: `LOAD` **`12.7s`** · `RETURN` **`10.6s`** (초기 흡착 누기 → 원인: 3D 출력 트레이 미세 핀홀 누기 확인 및 보완)
+  - `SLOT_B` 최종 보정 (`local_Z: -50.07 → -51.07mm`, `world_Z: 128.93mm`) 후 재왕복: `LOAD` **`11.0s`** · `RETURN` **`10.8s`** — **육안 성공 확인** (`dobot_teach_real.yaml` 백업).
+
+## 2026-12-21~22 · 파트 B · 실물 TB3 Waffle Pi 정밀 도킹(`imp1`) 5/5 완주 및 ④ 컨베이어(`141`)↔③ 마스터(`135`) 실물 Modbus TCP `:5020` 검증
+
+- **실물 TB3 Waffle Pi 카메라 캘리브레이션 & `nv21` 대응 (`192.168.110.172`, `~/bearing_tb3/` 격리)**:
+  - `camera_ros` (`640×480`, `enc=nv21`, Pi Camera 센터크롭 `fx=1299.3, fy=1292.2, cx=311.1, cy=257.4`, `hFOV ≈ 27.7°`) 실측 및 체스보드(`8×6`, `25mm`, 15장) **`reproj_rms = 0.1194 px`** 달성 (`19.35cm` 추정 vs `19~20cm` 실측).
+  - 정차 기준 포즈(`n=20`): `target_dx=200.24mm (std=0.05mm)`, `ref_dy=-2.97mm (std=0.04mm)`, `ref_dyaw=-1.09° (std=0.28°)`.
+  - **2대 근본 원인 해결**: ① `aruco_pose_core.py` `0.25m` 경계의 `IPPE_SQUARE↔ITERATIVE` 전환이 `dyaw` 미러 플립(`-5.48°↔+3.76°`) 유발 → **`pnp_mode="iterative"` 단일 모드** 추가. ② 기존 3-Step `TURN2 (±14~16°)`가 가이드(`03a`/`03b`, 내벽 `±165mm`) 내부에서 회전하며 `-36.4mm` 충돌 → **`PRE_GUIDE_DX=+180mm` 오픈 구역 3-Step 정렬 + 가이드 안 직진 진입(무회전)** 2-Stage 구조 전환.
+  - 직진 왕복 드리프트 실측(`-220mm → +220mm`): `Δdy_rev=-6.17mm`, `Δdy_fwd=+6.25mm` (**왕복 오차 `0.08mm`**) → 카메라-바퀴 기울기 `slope=+0.02830 (α=+1.621°)` 보정 반영.
+- **TB3 정밀 도킹 Before → After 정량 비교 (`5케이스`: `center_1`, `left_40`, `right_40`, `yaw_plus8`, `yaw_minus8`)**:
+  - **Before (반응형 P-제어, `task-3653`)**: `FAIL (COM_TIMEOUT, 30.1s)`, `pos_err = 12.53mm`, `yaw = -0.63°`.
+  - **Mid (2-Stage 기본, `PRE_GUIDE=220mm`, `task-3837`)**: **`PASS 5/5`** (전원 1회 기동), `err_ref mean=2.10mm / max=4.64mm`, `dy=-0.93±1.71mm`, `yaw_err mean=0.86°`, `17.67s`.
+  - **After (`imp1`: Stage 2 `wheel_lat_err` 시각 추종 `±0.045 rad/s` + `PRE_GUIDE=180mm` + `turn_deadband=0.25°`, `task-3849`)**: **`PASS 5/5`** (전원 1회 기동, 충돌 0건), **`err_ref mean=1.02mm (-51%) / max=1.61mm (-65%)`**, **`dy=-2.44±0.89mm (-48% std)`**, **`yaw_err mean=0.81° / max=1.76°`**, `18.76s` (`PLAN→EXEC` 회전 오차 `0.00°~0.11°`).
+- **본 코드 통합 (`bearing_logistics/`, 파트 A 무변경)**: `aruco_pose_core.py`(`pnp_mode="iterative"`), `aruco_dock_detector_node.py`(`nv21/nv12` + `pnp_mode`), `precision_dock_core.py`(`TwoStageDockConfig`·`wheel_lat_err_m`·`compute_goal_axle_pose`·`compute_visual_trim_omega`·`plan_stage1_maneuver`), 단위 테스트 보강.
+- **④ 컨베이어 RP5 (`192.168.110.141`, `~/conveyor_staging/20261222/`) 속도·거리 실측 및 ③ 마스터(`135`) 실물 Modbus TCP `:5020` 검증**:
+  - `17HS4401` (`CCW dir=1`, `gpiod 1.6.3` + `perf_counter` 하이브리드 정밀 타이머, 지터 `0.3~0.4 µs`).
+  - 속도 한계 탐색: `MIN TargetSpeed=0.00552 (90.6Hz)`, `MAX TargetSpeed=0.00002 (실측 ~6,180Hz)`.
+  - 무탈조 선형성 검증 (`5,000 steps` 동일 거리 대조): `500Hz` **`100.9mm`** (`10.25s`) · `1,000Hz` **`101.0mm`** (`5.80s`) · `2,000Hz` **`100.0mm` (`누적 10,000 steps = 201.0mm`, `3.75s`)** → **`49.7512 steps/mm` (`0.02010 mm/step`)**, 베어링 실물 `200mm` (`9,950 steps`, `6.228s`, 순항 `40.2mm/s`) **탈조·슬립 0%**.
+  - `pymodbus 3.16.3` (`SimDevice`, 격리 `.venv`) `:5020` 실서버 가동 → **③ 마스터(`135`) → ④ 컨베이어(`141:5020`) 실물 4-Phase Req/Ack(`IDLE[0,0] → MOVING[1,1] → DONE[1,3] latched → CLEAR[0,0]`) PASS (`10.90s`, 실측 구동 `10.205s` → `ratio 0.0000006 → 0.0000025` 조정으로 `6.23s` 램프 정합)**, `135` `real_cell.yaml` IP(`192.168.110.141`)·`step_pulses(9950)`·`max_step_freq_hz(2000)` 반영.
+
+## 2026-12-22 · 파트 B(스테이징 격리) · 실물 SO-101 4코너 보정 · `Jump(Z=75mm)` · `12/12` 포켓 Pick→Place 완주
+
+- **격리 환경 (`Jetson 192.168.55.1:~/so101_staging/20261222/`, `/dev/so101 -> ttyACM0`, 파트 A `bearing_workcell/`·`~/part-a-20261212/` 무변경)**:
+  - `so101_new_calib.urdf` + `my_follower_arm.json` (EEPROM 완전 일치, 영점 `2048.0`) + 6/6 STS3215 (`P=16, D=32, I=0, DZ=(1,1)` 확인).
+- **발견 및 해결한 4대 근본 원인**:
+  1. **`MoveL` 비틀림 & `wrist_roll` 부호 오류**: 실측 4코너(`A0/A2/A3/B3`) FK 분석 결과 트레이가 `base_link` 대비 **`yaw = +6.04°`**, **`scale ≈ 1.026× ~ 1.044×`**, **`jaw_yr ≈ 0.0°` (`roll-pan = +31~33 tk`)** 확인 → `jaw_yaw_deg = 0.0°`로 12포켓 재계산(`roll` 편차 `-68 tk → -3 ~ +2 tk`, IK 오차 `≤ 0.019mm`) 및 `so101_movel_anchor.py` `TRAY/BASE` 축 전환(`[C]`) 반영.
+  2. **이동 중 바닥 근접(딥 현상)**: `A0→A2` 직행 시 비동기 관절 속도로 중간 `Z`가 `+36.8mm → +21.8mm` (`-15mm`)까지 하강 → **전 구간 `Jump(SAFE_Z = +75mm)` + 비례 속도 `SyncWrite(0x83, addr=42, 6B)` + 완전 정지 대기** 의무화 (`so101_jump_hover_test.py`·`so101_run_pocket.py`, 횡이동 `act_Z = +69.0 ~ +72.0mm` 유지).
+  3. **`P=16, I=0` 정적 마찰 데드밴드**: `tol=35 tk` 조기 종료로 `A2/A3/B3`가 `5.29~8.01mm`까지 밀림 → 정지 대기 + **폐루프 `trim_deadband`** (`APPROACH rounds=6, max=24 tk`, `PLACE rounds=4, max=10 tk`) 적용:
+     - `SLOT_A_P1`: `err 1.75mm →` **`0.59mm` (`-66%`, `d=[0, 2, 0, 0, 0]`)**
+     - `SLOT_A_P2`: `err 2.44mm →` **`0.76mm` (`-69%`, `d=[1, 2, 0, 0, 1]`)**
+     - `SLOT_B_P1`: `err 2.58mm(APP) →` **`0.54 ~ 0.83mm` (`dX=0.0, dY=0.0`)**
+     - `SLOT_B_P3`: `err` **`0.25 ~ 0.35mm` (`d=[1, 0, 1, -2, 1]`)**
+  4. **그리퍼 과개방 트레이 충돌**: 실측 파지 엔코더 `2205~2219` 대비 `2380` 과개방 → **`grip_open_release = 2280`** (트레이 릴리스), **`grip_open_pick = 2340`** (컨베이어 픽업), **`grip_close = 2160`** 분리 적용 (육안 충돌 0건).
+- **최종 12포켓 프레임 확정 (`so101_12pockets_ik.json`, `ex/ey` 직교도 `90.10°`, 스케일 `1.0263 / 1.0271`, `SLOT_B` 미세 트림 `[+1.5, -1.5, 0.0]mm`)**:
+  - **`SLOT_A` (`P0~P5`)**: `6/6` 안착 PASS (`err = 0.59 ~ 2.28 mm`).
+  - **`SLOT_B` (`P0~P5`)**: `6/6` 전수 안착 최종 PASS (`B0=0.94mm`, `B1=0.54mm[dX=0.0, dY=0.0]`, `B2=2.01mm`, `B3=0.35mm`, `B4=1.18mm[+1.0mm +Y 트림 반영]`, `B5=2.76mm[최원거리 253mm]`).
+  - **동결 보존**:
+    - Jetson 읽기 전용 스냅샷: `~/so101_staging/20261222_FINAL_12POCKETS_PASS/` (`chmod -R a-w`, `SHA256SUMS.txt` 포함)
+    - 리포지토리(`bearing_logistics/`): `config/so101_12pockets_ik_real.json` (`sha256: 34b6821a6b3d...`), `config/so101_teach_real.json` (`6c5c02eaba77...`), `scripts/so101_staging/` (`so101_run_pocket.py`, `so101_movel_anchor.py`, `so101_jump_hover_test.py`, `so101_jog_teach.py`, `SHA256SUMS.txt`).
+  - 잔여 `±1~1.5mm` 편차는 `CONV_PICK` 수동 베어링 놓기 편차로 확인 → **다음 단계 `D435i` 비전 중심 보정 + 컨베이어(`141:5020`) 연동**으로 해소 예정.
+
+## 2026-12-22 · 파트 B(스테이징 격리) · ④ 컨베이어(`141`) + ② `D435i` RGB(`/dev/video6`) + `SO-101` 실물 E2E 1사이클 완주
+
+- **카메라 고정 설정 (`d435i_camera_config_real.json`, `/dev/v4l/by-id/...` 영구 경로)**:
+  - **`D435i RGB` (`/dev/video6`, SN `302643060447`, `1280×720@30fps`)**: 수동 노출 `AE=1, EXP=100, GAIN=64, AWB=0, WB=4600K` 고정 (`dt=33.6ms`, 전체 포화 `sat250=0.78~0.85%`, 베어링 내부 글레어 `0.08%`).
+  - **`Innomaker 720p` (`/dev/video0`, `1280×720@10fps`)**: 셀 전체 탑뷰(트레이 `SLOT_A/B` · `SO-101` · ArUco · 컨베이어 동시 관측).
+- **OpenCV 외경+상면 내경 이중 검출 (`belt_poly` ROI + `threshold=75` + `RETR_CCOMP`)**:
+  - 외경 `(965.8, 352.6)px` vs 상면 내경 `(965.0, 352.5)px` (**차이 `0.8 px = 0.18 mm`**), `glare_pixel_ratio = 0.08%`, 픽업 존 해상도 `4.35 px/mm (0.230 mm/px)`.
+- **컨베이어(`141`) ↔ `D435i` 2차 원근 보정 (`d435i_belt_calib_real.json`) 및 정밀 정지**:
+  - 실측 5점(`0, 20, 50, 80, 110mm`): `3.900 → 3.810 → 3.992 → 4.080 px/mm` (평균 `3.9495 px/mm`, 방향 `(+0.9999, -0.0150)`).
+  - 2차 다항 `mm(u)` 잔차: **`[+0.17, -0.34, +0.19, +0.02, -0.04] mm` (`max = 0.34 mm`)**.
+  - **2회 폐루프 정밀 정지 (`u=732.90 → u_pick=965.0`)**: `[ITER 1]` `+46.63mm (2320 steps, 2.43s)` → `u=926.50` / `[ITER 2]` `+8.90mm (443 steps, 0.80s)` → **`u=964.50` (`final_err = +0.50 px = +0.12 mm`!)**.
+- **실물 E2E 픽·적재 완주**: 정지된 베어링을 `SO-101`(`Jump Z=75mm`, `trim_deadband`, `release=2280`)로 픽업해 `SLOT_A_P0`에 적재 완료 (`APPROACH err=0.62mm`, `PLACE err=0.83mm`, `37.34s`, `RC=0`).
+- **후속 관찰 (`e2e_after_overhead.jpg` · `ZOOM_CLOSED_JAW_BRIGHT.jpg`)**:
+  - 닫힌 집게(`grip_close=2164`) 실측 중심 `(u_jaw=1010, v_jaw=357.5)` (왼쪽 고정 턱 안쪽 `u=976`, 오른쪽 이동 턱 안쪽 `u=1044`) 대비 기존 목표 `965`가 **`45px(10.4mm)` 왼쪽**에 치우쳐 있었음을 확인.
+  - 베어링 높이(`7mm`) 시차(`u_top-u_bot≈+10px`, `v_top-v_bot≈-18px`) 반영 시 **`u_top_ref=1020.0, v_top_ref=339.5`** 산출 (`d435i_belt_calib_real.json` 반영, 재검증 대기).
+  - 픽업 하강 중 베어링 스침 방지: `grip_open_pick=2460` + `DYN_CONV_APP(+42) → MID(+18)` 수직 정지·`trim` 적용(`task-4709`, 육안 하강 간섭 0건 확인).
+  - **최종 픽업 정지선 실물 확정 (`task-4756 → 4771 → 4785 → 4795 → 4806`)**:
+    - `u_pick=1020.0` (아래턱 접촉) → `995.0` (아주 살짝 스침) → **`982.0 px`** (무간섭 완벽 합격!).
+    - `v_pick=339.5` (오른쪽 치우침) → `317.8` (반대 접촉) → **`328.5 px`** (정중앙!).
+    - `APP(+44mm → +36mm)`: `wrist_flex` 리밋 해소로 `APP err 7.97mm →` **`0.38 ~ 1.19mm`**.
+    - **`task-4806` 최종 실측**: 컨베이어 **`u=980.33` (`rem=+0.38mm`, `glare=0.06%`)**, `DYN_CONV_PICK err=` **`0.45mm` (`d=[0, 2, -1, -1, -1]`)**, `grip_open_pick=2500`, `MID(+22mm)` — **사용자 육안 "완벽해 합격" 확정**.
+  - **풀 E2E 1사이클 (`task-4823`, `SLOT_A_P0`)**: 컨베이어 **`u=982.00` (`rem=+0.00px / +0.00mm`, `glare=0.00%`)** → `DYN_CONV_APP(+36) err=0.87mm` → `DYN_CONV_PICK err=0.56mm` → `SLOT_A_P0_PLACE err=0.88mm` (`1m 02s`, `RC=0`).
+- **전 장비 네트워크·서비스 실연동 무로봇 검증 (SO-101·Dobot·TB3 일시 미보유 상태)**:
+  - **`135 (192.168.110.135 고정)` ↔ `Jetson (192.168.55.1)` + `노트북 (192.168.110.105)` CycloneDDS 단일 바인딩 동시 수신 검증**:
+    - `135`가 `usb1 + wlan0` 이중 NIC 중 하나를 임의 선택해 Wi-Fi 측으로 DDS 신호가 나가지 않는 현상 방지 → `cyclonedds_live.xml`을 **`address="192.168.110.135"` 단일 바인딩**(`pi-wifi` 방식)으로 고정하고 `Jetson` `cyclonedds_jetson.xml` `Peers`에 `192.168.110.135` 추가(`Jetson→192.168.110.135` ping `0% loss, 1.923ms`, 파트 A `jetson.bash` 무변경).
+    - **3-노드 동시 수신 실측 (`ROS_DOMAIN_ID=42`, `/dds_tri_probe`, 10Hz 20건)**: `RPI135_PUB=20` → **`JETSON_RX=20/20 (100%)` · `LAPTOP_RX=20/20 (100%)` 동시 수신 완료**.
+  - **ROS 2 `bearing_interfaces/srv/InspectPart` 실왕복**: `WAIT_SERVICE ok=True (0.1ms)`, RTT **`17.50ms`** (에코), 실물 `D435i` **`d435i_inspect_service.py`** 호출 **`rtt=932.8ms` (`step_ms=906ms`, 빈 벨트 `fail_code='CAL_MARKER_MISS'`, `glare=0.0`)**.
+  - **IT↔OT HTTP & Modbus**: `135 → 노트북 MES (192.168.110.105:8000/api/health)` **`HTTP 200`** (`db_connected=true`, `gms_configured=true`, `/api/runs` 조회 정상) · `135 Docker → 141:5020` Modbus TCP **`[0, 0] err=False`**.
+- **`Innomaker 720p` 트레이 12포켓 자동 안착 검수기(`tray_seat_inspector.py` · `overhead_tray_calib_real.json`)**:
+  - `ArUco DICT_4X4_50 id=0` 고정 기준(`(603.0, 487.0)px`, 1시간 운영 변동 `0.00px / 1.25px`) + 10실측 포켓 `Homography`(`reproj mean=1.53px, max=3.27px`).
+  - `EMPTY(0/12)` · `ONE(1/12)` · `FULL(11/12)` 실물 3장(36개 포켓 관측) 검증: **`36/36 (100%)` 정확 분류** (가려진 `SLOT_B_P3`는 `OCCLUDED` 안전 분리, `ONE` `A0=0.83mm`, `FULL` `mean_place_err_mm=1.66mm, max=2.53mm`).
+- **전 장비 코드·설정 공유 번들**: `bearing_ws/src/bearing_logistics/scripts/conveyor_staging/` (`141` 전체), `scripts/so101_staging/` (`Jetson` + 뷰어/E2E, 비밀번호 환경변수화), `config/real_cell_135_live.yaml`, `config/so101_my_follower_arm_calib.json`, `scripts/so101_staging/README_REAL_BRINGUP.md`.
+
+### 2026-12-22 오후 · D435i 2단계 비전 검사 (`OpenCV` 규격 계측 + `YOLO11n-cls` 표면 결함 노트북 검증)
+
+- **OpenCV 치수 계측기(`bearing_size_classifier.py`) & `d435i_inspect_service.py` 개선**:
+  - **현상**: 기존 `/cell/inspect`는 `part_type="608ZZ"`가 하드코딩돼 있었고, 매 호출 시 카메라 오픈/해제(`step_ms≈906ms`)로 지연이 컸다. 또한 `D435i` 약 42° 기울기로 베어링 상면이 `~94×70px` 타원으로 투영돼, 단순 등가원 지름(`d_eq=sqrt(4A/π)`)은 실물 `608ZZ`(21.9mm)를 `18.25~18.40mm`(`607ZZ`)로 오판정했다.
+  - **조치**: `fitEllipse` 장축(`ell_maj_px`) × 원근 도함수 `mm_per_px(u)` 적용 + `607ZZ` `[17.9, 20.4]mm`=`OK`, `606ZZ`/`608ZZ`=`NG`(`fail_code="NONE"`). `d435i_inspect_service.py`는 상시 오픈 `VideoCapture`(`BUFFERSIZE=1`, `grab()` flush, 실패 시 재연결)로 전환. `collect_bearing_crops.py`·`cam_preview_server.py` `/snap/d435i`(오버레이 없는 원본 `q=96`)·적응형 임계값(`belt_med+32`) 추가.
+  - **결과 (Before → After)**:
+    - 실물 `608ZZ` 4장(`bearing_d435i.jpg`, `e2e_stop_3.jpg`, `stop_final.jpg`, `stop_1017.jpg`): `d_eq` `18.25~18.40mm`(**`0/4`** `608ZZ`) → `ell_maj×mpp(u)` **`21.57~21.90mm`**(**`4/4` `608ZZ`**, 최대 오차 `-0.33mm`).
+    - 합성 기울기+원근 스윕(`606/607/608 × u=300..982`): **`5/15` (`max_err=5.49mm`) → `15/15` (`max_err=0.48mm`)**. 경계 10/10 · 글레어 차단 · 범위 외 노이즈 차단 · 빈 벨트 2/2 PASS.
+    - 전 영역 실물 `607ZZ` 40장(`20개 앞·뒷면`, `u=238~1115, v=245~455`, `logs/dev/bearing_dataset_20261222/`): `1D mm_per_px(u)` **`25/40 (62.5%)`**, `std=1.33mm`, `[17.16, 22.59]mm` → **`2D px_per_mm(u,v)=2.5997+0.000388u+0.003701v`** **`40/40 (100.0%)`**, `std=0.56mm`, `[17.93, 20.02]mm`. (`606ZZ`/`608ZZ` 교차검증 후 서비스 반영 예정)
+- **실물 데이터 수집 (`logs/dev/bearing_dataset_20261222/`, `.gitignore` 대상)**:
+  - `normal` (`607ZZ` 20개 × 앞·뒷면): **40장** (`g01~g04`), `EXP=100, GAIN=64, WB=4600K`, `mean=106~108`, `circ=0.849~0.895`.
+  - `defect_real` (네임펜 마킹 8개 × 앞·뒷면): **16장** (`g01` 8장 + `g02` 8장), 모두 `1~3px` 미세 점·테두리 노치·가는 선 형태.
+- **노트북(`RTX 4050`, `torch 2.14.1`, `ultralytics 8.4.216`) 4-way 비교 실험(`train_and_eval_defect_ablation.py`, `synth_defect_generator.py`)**:
+  - `g01~g03` 정상 30장 → `train`, **`g04` 미학습 정상 10장** → `test` 고정(개체 누수 차단).
+  - 미학습 `10 norm (g04) + 16 defect_real`:
+    - `OpenCV BlackHat` (`thr=130.3`): `ACC=46.2%`, `F1=30.0%`, **`AUC=0.456`**, `TP=3 FN=13 FP=1 TN=9`, `1.4ms`
+    - `YOLO11n-cls SYNTH v1` (실물 불량 **0장**): `ACC=50.0%`, `F1=31.6%`, **`AUC=0.781`**, `TP=3 FN=13 FP=0 TN=10`, `2.6ms`
+    - `YOLO11n-cls SYNTH v2` (미세 결함 보정, 실물 불량 **0장**): `ACC=53.8%`, `F1=53.8%`, `AUC=0.562`, `TP=7 FN=9 FP=3 TN=7`, `2.8ms`
+  - 미학습 `10 norm (g04) + 8 defect_real (g02)`:
+    - `OpenCV BlackHat`: `ACC=61.1%`, `F1=36.4%`, **`AUC=0.406`**, `TP=2 FN=6 FP=1 TN=9`
+    - `YOLO11n-cls SYNTH v2` (실물 불량 **0장**): `ACC=66.7%`, `F1=62.5%`, `AUC=0.750`, `TP=5 FN=3 FP=3 TN=7`
+    - `YOLO11n-cls SYNTH v2 + 실물 8장(g01)`: **`ACC=77.8%`, `F1=66.7%`, `AUC=0.900`, `TP=4 FN=4 FP=0 TN=10`, `3.0ms`**
+  - **시사점**: `OpenCV BlackHat`은 각인·이음새에 취약해 동전 던지기 이하(`AUC 0.406~0.456`). `YOLO11n-cls`는 합성만으로도 실물 정상 `10/10 FP=0` + `AUC=0.781`을 보였고, 실물 8장 혼합으로 `AUC=0.900`까지 도메인 갭이 크게 줄어듦.
+- **타이트 크롭(`112px`, 베어링 ~85%) + `224px` + 2-Fold 누수 차단 4종 모델 대결(`benchmark_tight_models.py`, RTX 4050)**:
+  - **원인**: `160px`(검정 벨트 여백 55%)에서 `stride=32` 최종 특징맵이 `5×5`로 뭉개져 `1~2 px` 미세 네임펜 점(`D12/D13/D14/D16`)이 손실됨.
+  - **조치**: 베어링 외곽 기준 `tight_crop(side=1.24×ell_maj)` + `224px` 확대 입력으로 `YOLOv8n/v8s` vs `YOLO11n/11s`를 **2-Fold 교차검증**(미학습 실물 불량 **16장 전부** + 미학습 정상 **10장** = 26장)으로 비교.
+  - **결과 (미학습 실물 26장 기준)**:
+    - `YOLOv8n-cls`: `AUC=0.806`, `@0.50: 69.2% (TP=8/16, FP=0/10)`, `@0.32: 76.9% (TP=10/16, FP=0/10)`, `2.4ms`
+    - **`YOLOv8s-cls`**: **`AUC=0.969`**, **`@0.50: 92.3% (TP=14/16, FP=0/10)`**, **`3.0ms`** *(단일 **`v8s_foldA`**는 미학습 `g04` 10장 `0.052~0.237` + 미학습 `g02` 8장 `0.704~1.000`으로 **`18/18 = 100.0%`**, 마진 `+0.467`!)*
+    - `YOLO11n-cls`: `AUC=0.594`, `@0.50: 65.4% (TP=7/16, FP=0/10)`, `3.7ms`
+    - `YOLO11s-cls`: `AUC=0.875`, `@0.50: 76.9% (TP=10/16, FP=0/10)`, `@0.21: 84.6% (TP=12/16, FP=0/10)`, `3.7ms`
+  - **교훈(가설→실증 반전)**: 초기 추론(`YOLO11n-cls` 우세 예상)과 달리 **`YOLOv8s-cls`가 `YOLO11n-cls`를 `AUC +0.375`, `ACC +26.9%p`로 압도**했고 추론도 더 빨랐다(`3.0ms` vs `3.7ms`).
+- **`YOLOv8s-cls v1` 라이브 블라인드 홀드아웃(`eval_holdout_live.py`, 신규 재마킹 16건, `u=932~977`)**:
+  - **1단계 OpenCV 치수**: **`16/16 (100.0%)` `607ZZ`** (`mean=18.59mm`, **`std=0.19mm`**, `[18.26, 19.01]mm`).
+  - **2단계 `YOLOv8s-cls v1`**: **`14/16 (87.5%)`** (`12건 p=0.98~1.00`, `#06 p=0.57`, `3.1~7.4ms`).
+  - **미검 2건 근본 원인**: `#05`(`p=0.1051`, `u=954.4`)·`#12`(`p=0.1100`, `u=954.2`) 모두 **내륜(`inner race`)** 위 마킹. `synth_defect_generator.py`의 구멍 제외 마스크(`haxes*1.12`)가 내륜을 통째로 지워 합성 결함이 단 한 건도 생성되지 않았던 사각지대 → `0.98`로 축소 + `inner_race_arc/dot` 추가 후 **`v2` 재학습·동일 홀드아웃 재평가 진행**.
+- **`YOLOv8s-cls v2` 동일 미학습 홀드아웃(`h01~h16`, 학습 누수 0%) 검증 (`train_v2_inner_race.py`)**:
+  - **Before (`v1`) → After (`v2`)**:
+    - **`#05`**: `0.1051 (FAIL)` → **`0.9979 (PASS)`**
+    - **`#06`**: `0.5702 (PASS)` → **`0.9997 (PASS)`**
+    - **`#12`**: `0.1100 (FAIL)` → **`0.3695` (`3.4×` 상승, `thr=0.35` 시 `16/16`)**
+    - **전체 (`@0.50`)**: **`14/16 (87.5%) → 15/16 (93.8%)`** (15건이 `p=0.9716~1.0000` 확신, `avg=7.3ms`)
+  - **차기 검증**: 정상(`normal`) 실물 오탐(`FP=0`) 체크 후 최적 임계값(`0.35~0.50`) 확정 → Jetson(`ultralytics 8.3.161`) 호환 로드 확인 및 `/cell/inspect` 연동 예정.
+- **Jetson(`ultralytics 8.3.161`, CUDA) 실탑재 · 샷 노이즈 원인 규명 · `YOLOv8s-cls v3` 완결 (`train_v3_noise_robust.py`)**:
+  - **호환성 확인**: `torch 2.5.0a0+872d972e41.nv24.08`, `CUDA=True`, `ultralytics 8.3.161`에서 `.pt` 무변경 로드 OK, `h05` 4자리 완벽 일치(`0.9979 == 0.9979`), Jetson 단독 추론 **`mean=17.09ms (14.47~18.78ms)`**.
+  - **라이브 실측 중 발견한 노이즈 버그**: `D435i GAIN=64` 정지 프레임 간 샷 노이즈(`mean diff=4.07, max=36/255`)가 `v2`(약한 노이즈 `σ=0.8~2.2` 학습)에서 미세 점으로 오인돼 깨끗한 정지 정상품에서 **`p_def=[0.299, 0.509, 0.997, 0.930, 0.129]` (`mean=0.573, OK=2/5`)**로 출렁임.
+  - **조치**: 정상·불량 **양쪽 모두**에 `D435i GAIN=64` 실제 수준 샷 노이즈(`σ=1.5~6.5`) + JPEG 지터 증강 적용한 **`YOLOv8s-cls v3`** 재학습 (홀드아웃 `h01~h17` 학습 미투입).
+  - **결과 (Before `v2` → After `v3`)**:
+    - 노트북 미학습 홀드아웃: `defect` **`15/16 (93.8%)`** (`#12: 0.3695 → 0.8829`), `#17 normal`: `0.0490 →` **`0.0164`**, 모의 노이즈 10회 `σ=5`: `max=0.027` (**`10/10 PASS`**).
+    - **Jetson 실물 라이브 10연속 (`GAIN=64`, 단일 프레임)**: `p_def` `mean=0.573, max=0.997 (OK=2/5)` → **`[0.008, 0.017, 0.039, 0.022, 0.014, 0.010, 0.064, 0.022, 0.015, 0.008]` (`mean=0.0218, max=0.0637, OK=10/10`, `105.1ms` = 기존 `906ms` 대비 `8.6×` 단축!)**.
+    - **`135 Docker ↔ Jetson /cell/inspect` 라이브 ROS 2 5연속 실측 (`YOLO_VOTE_FRAMES=1`)**: **`5/5 607ZZ/OK(NONE)`**, `p_def = 0.0049~0.0236`, `OD = 18.43~18.47mm`, **`step_mean = 107.0ms` (`90~154ms`), `RTT_mean = 115.3ms` (`95.6~174.1ms`, 기존 `932.8ms` 대비 `8.1×` 단축)**.
+- **TB3(`192.168.110.172`, `~/bearing_tb3/ref_park_today.sh`) 완전 주차 재캘리브레이션 (`n=20`)**:
+  - `target_dx_mm`: `200.24 →` **`198.08 mm (std=0.03, [198.03, 198.13])`**
+  - `target_dy_mm`: `-2.97 →` **`-3.00 mm (std=0.02, [-3.03, -2.97])`**
+  - `target_dyaw`: `-1.09° →` **`-0.83° (std=0.15°, [-1.17, -0.42])`**
+  - 마커 픽셀 `(331.4, 273.1)`, `K.cx=311.1`, `hL-hR=-2.27px` (`logs/dev/tb3_ref_20261222.png`).
+  - **새 기준 `imp1` 5회 실주행 재검증 (`run_today_imp1_20261222.sh`, 재부팅 후)**: **`PASS 5/5 (100%)`** — `center_1=0.93mm`, `left_40=2.53mm`, `right_40=2.74mm`, `yaw_plus8=1.48mm`, `yaw_minus8=0.54mm` → **`err_ref mean=1.64mm / max=2.74mm`**, **`err_zero mean=1.65mm`**, **`dy=-1.55±1.08mm`**, **`yaw_err mean=0.97° / max=1.46°`**, `time mean=25.73s` (충돌 0건).
+
+- **Dobot Magician 3-포인트 웹 UI(`dobot_web_ui.py`) 구축 및 재티칭 동기화 (`dobot_teach_real.yaml`)**:
+  - `SLOT_A`: `[137.01, -50.01, 129.93]` → **`[137.51, -50.51, 128.43]`** (`Δ=(+0.5, -0.5, -1.5)mm`, `local_Z=-51.57`)
+  - `SLOT_B`: `[137.01, 49.99, 128.93]` → **`[138.51, 48.99, 128.43]`** (`Δ=(+1.5, -1.0, -0.5)mm`, `local_Z=-51.57`)
+  - `TB3_DOCK`: `[4.01, 200.99, 175.93]` → **`[14.01, 210.99, 131.43]`** (`Δ=(+10.0, +10.0, -44.5)mm`, `local_Z=-48.57`) — *실제 Waffle Pi 상판 실측 확정*
+- **`607ZZ` (`18.9×5.9mm`) 실물 재장착 첫 E2E (`141` 컨베이어 → `D435i` → `SO-101` → `SLOT_A_P0`, `task-5510`)**:
+  - `CONV`: `u=294.00 (+140mm)` → `u=850.50 (+30.62mm)` → **`u=978.00, v=343.50 (rem=+0.92mm, glare=0.00%, 12.63s)`**.
+  - `SO-101` (`--grip-open-pick 2500 --pick-dz-mm -0.5`, `grip_close=2160`): **`DYN_CONV_PICK err=0.58mm`** (`d=[0,1,1,0,0]`) → **`SLOT_A_P0_PLACE err=1.20mm`** (`d=[0,-1,-2,-1,2]`), **`1m 03s` `RC=0`**.
+  - `Innomaker` 상단 확인(`vision_snapshots/e2e_dyn_after.jpg`): **`SLOT_A_P0` 정중앙 완벽 안착**, Dobot `J1=-90.0°` 우90° 대기로 간섭·가림 0건 확인.
+
+
+
+
+- **가림 내성(Latched) 12포켓 상단 트레이 추적기(`tray_seat_tracker.py`) 구축·검증**:
+  - **기준 원본 확보**: `Innomaker 720p` `/snap/overhead` 원본(`q=96`, 오버레이 제거)으로 실물 `EMPTY`(`aruco_id0=(602.8, 488.5)`) 및 `FULL`(`(602.8, 488.8)`, 드리프트 `0.3px`) 확보 (`logs/dev/tray_tracker_20261222/`).
+  - **EMPTY vs FULL 12포켓 분리도**: `SAD = 36.0~55.8`, `NCC = 0.17~0.39` (전 포켓 완전 분리).
+  - **8개 시나리오 자체 검증 (`--self-test`)**: `EMPTY(0/12)` · `1-프레임 디바운스(0/12)` · `FULL 3연속(12/12)` · `검정 SO-101/흰색 Dobot 동시 가림(12/12 유지, OCC=12)` · `ArUco 가림(12/12 유지)` · `reset 전 빈 트레이(12/12 유지)` · `reset_slot("SLOT_A")(A=0/6, B=6/6)` · `빈 트레이 위 검정 팔 5연속(0/12 오탐 0건)` → **`8/8 PASS`**.
+
+- **`607ZZ` `SLOT_B` 포켓 미세 보정 (`so101_12pockets_ik_real.json`)**:
+  - `SLOT_B_P3`: 사용자 육안 `PASS` (`pick=0.66mm`, `place=1.44mm`).
+  - `SLOT_B_P5`: 초기 좌하단 약 `3mm` 치우침 확인 → **`(-3.0, -3.0, 0.0)mm` 오프셋 적용** (`ik_err=0.009mm, tilt=0.012°`, Jetson 백업 `so101_12pockets_ik.bak_20261222.json`).
+
+## 2026-12-22 · 파트 B · 실물 5-노드 ISA-95 전구간 통합 테스트 완주 (`int5_20261222_175950` / `int5_20261222_180543`)
+
+- **대상 구성 (`run_real_5node_integrated_test.py`)**: ① 노트북 MES(`:8000` FastAPI+Vue+PG16 Docker) ↔ ④ 컨베이어 RP5(`141`) ↔ ② Jetson(`D435i` + `YOLOv8s-cls v3` + `SO-101`) ↔ ③ 마스터 RPi5(`135` `Dobot Magician` + `:8081` 브리지) ↔ ⑤ `TB3 Waffle Pi`(`172` 2-Stage `imp1` 도킹).
+- **발생 장애 및 근본 수정 (Before → After)**:
+  1. **Corridor Mutex 미검증으로 SO-101·Dobot 충돌(`task-5659`)**: 중첩 따옴표(`bash -lc '...python3 -c "..."...'`)로 `[SO101 PARK]`가 무음 실패했으나 Dobot `LOAD_TO_AMR`이 그대로 진입 → **영구 인터록 적용**: SFTP `/tmp/so101_park_left90.py` + `rc==0` + `"SO101_PARKED_LEFT90_VERIFIED"` + **실시간 엔코더 `pos[0] <= 1120` 확인 실패 시 즉시 `ABORT` (Dobot 차단)**. 양팔 기본 대기자세 확정(`SO-101 LEFT90` / `Dobot RIGHT90 J1=-90°`).
+  2. **MES `/api/ingest/*` HTTP 422**: 페이로드 `records` → `rows` + `source_line_hash`(SHA-256) + `recorded_at` 스키마 일치화.
+  3. **TB3 원격 종료(`task-5690`) & 속성 오류(`task-5702`)**: `pkill -9 -f "...|aruco_dock_detector_node|..."`가 자기 자신을 종료 → SFTP `/tmp/tb3_int_run.sh` 분리 실행; `node.odom` → `node.odom_pose` 수정.
+  4. **오클릭 복구(`task-5711`)**: `TB3_WAITING_MES_RETURN` 중 브라우저에서 `RESET_SLOT` 오클릭으로 `SLOT_A` 표시가 `READY_EMPTY`로 초기화됨 → `:8081/bridge/command` `RESUME_RETURN` 수동 전송으로 즉시 복구 및 복귀 도킹 완주 *(후속 개선 메모: `ON_AMR` 주행 중 `RESET_SLOT` 오클릭 방지 확인 모달/가드 강화 권장)*.
+- **실물 계측 결과 (`fail_code=NONE`, `bearing_mes_pg` 적재 확인)**:
+  - **전반부 (`int5_20261222_175950`, `CYCLE` `607ZZ/OK`, `total=65,461ms`)**:
+    - ④ 컨베이어 닫힌루프 3스텝 공급: `u=326.92 (+137.24mm)` → `u=880.50 (+23.55mm)` → `u=979.00, v=349.50 (rem=+0.69mm, glare=0.00%, 14.43s)`.
+    - ② `SO-101` 동적 Pick→Place(`SLOT_A_P0`): `DYN_CONV_PICK err=0.58mm` → **`SLOT_A_P0_PLACE err=1.20mm`** → `LEFT90` 퇴피 엔코더 검증 `[1030, 1764, 2277, 3054, 1062, 2277] (OK=True)`.
+    - ③ `Dobot LOAD_TO_AMR`: **`16,298ms`** (`RIGHT90 → SLOT_A → TB3_DOCK Z=-48.57`).
+  - **후반부 (`int5_20261222_180543`, `BATCH` `607ZZ/OK`, `total=145,772ms`)**:
+    - ⑤ `TB3` L자 왕복(좌측 후방): 출항 `-400.7mm → -89.6° → -400.4mm` → 복귀 `+400.7mm → +90.0°` → 2-Stage `imp1` 도킹 **`err_ref_mm=3.05mm (dx=-0.45mm, dy=0.01mm)`, `yaw_err_deg=0.94°`, `dock_ms=39,828ms`**.
+    - ③ `Dobot RETURN_TO_SLOT`: **`16,314ms`** (`TB3_DOCK → SLOT_A → RIGHT90 (0.00, -180.00, 85.0)`).
+  - **PostgreSQL `runs` 확인**: `int5_20261222_175126 (CYCLE 65288ms, 1.2mm)` · `int5_20261222_175950 (CYCLE 65461ms, 1.2mm)` · `int5_20261222_180543 (BATCH 145772ms, 3.05mm / 0.94°)`.
+
+
+
+
+
+
+
+
+
+## 2026-12-22 · 파트 B · 8단계 전수 검토 반영 및 2026-12-23 타 PC 인수인계
+
+- **배경 · 검토 요약**: `feat/b-mes-and-recovery` 브랜치에서 `AGENTS.md`, `docs/00~08`, `bearing_interfaces/`, `bearing_description/`, `bearing_logistics/`, `bearing_workcell/` 접점, `jetson_edge/`, `mes_app/`, `logs/`, Git/CI(`pr_guard`) 전수 검토 완료.
+  - **PR Guard 사전 점검**: `origin/main...HEAD` 8개 커밋 + 작업 트리 전체 `CRLF 0 / BOM 0 / 금지 확장자 0 / 10MB 초과 0 / 비밀키 추적 0 / 타 파트 침범 0`.
+- **금일 적용 조치 (`DEC-069`)**:
+  1. `docs/bringup/markers/BEARING_PRINT_MARKERS_A4_100PCT.pdf`: 루트에서 마커 폴더로 이동.
+  2. `bearing_ws/src/bearing_logistics/config/tray_refs/{tray_empty_raw.jpg,tray_full_raw.jpg}`: `logs/dev/`(gitignore)에서 추적 경로로 복사 및 `tray_seat_tracker.py` 기본 경로 갱신(`--self-test` 출력은 `logs/dev/tray_tracker_20261222` 유지).
+  3. `bearing_ws/src/bearing_logistics/scripts/so101_staging/d435i_inspect_service.py`: 미검출(난반사 미만) 시 `NO_PART` 규약(`UNKNOWN / NONE / NONE`) 반환으로 수정. *(모델 `v2→v3`·임계값은 내일 현장 확인 대기)*
+  4. `bearing_ws/src/bearing_logistics/bearing_logistics_py/precision_dock_core.py`: `TwoStageDockConfig` 기본값 최신 재캘리브(`0.19808`, `-0.00300`, `-0.83°`) 반영.
+  5. `bearing_ws/src/bearing_logistics/config/network/{chrony_rpi_master.conf,cyclonedds_live_135.xml}`: `192.168.110.0/24`(`.135`) 반영 및 `.141` Modbus 전용 미포함 주석 추가.
+  6. `mes_app/backend/app/models.py` + `mes_app/backend/tests/test_mes_backend_unit.py`: `RunIngestRow` `CYCLE`/`BATCH` 교차 `null` 검증 추가 및 단위 테스트 보강.
+  7. `bearing_ws/src/bearing_logistics/scripts/run_real_5node_integrated_test.py`: `/bridge/health`에 `ros_master_alive: true` 추가, `log_run()` 비적용 컬럼 `None` 전송으로 정합화.
+  8. `docs/bringup/HANDOFF_20261223.md`: 내일(12/23) 타 PC Antigravity 즉시 인수인계 문서 생성.
+- **검증 상태**: Windows 셸에 Python 실행기 부재로 단위 테스트 실실행 미수행 → 내일(12/23) WSL/Ubuntu에서 `pytest`(MES·`bearing_logistics`), `npm run build`, `colcon build` 실행 필수.
+
+
+## 2026-12-22 · 파트 B · SO-101 `NG_ZONE` 불량·이종 품번 투하 분기 선구현
+
+- **현상(근거)**: 정식 ROS 2 FSM(`cycle_fsm.py`)에는 `NG_ZONE` 분기가 존재하나, 실물 스테이징(`so101_run_pocket.py`)은 `SLOT_A/B_P0..P5`만 허용했고 통합 스크립트(`run_real_5node_integrated_test.py`)도 `verdict=="NG"` 또는 이종 품번(`606ZZ`/`608ZZ`) 분기 없이 항상 `OK`로 `--pocket`에 적재했다. 또한 `so101_12pockets_ik_real.json`에는 `NG_ZONE`/`NG_APPROACH` 실물 티칭 좌표가 아직 없다.
+- **조치(이유)**:
+  1. `bearing_ws/src/bearing_logistics/scripts/so101_staging/so101_ng_router.py` 신규 추가: `cycle_fsm.py` 및 `AGENTS.md §5.1·§5.4` 규약과 동일한 순수 Python 라우팅(`PLACE_OK` / `PLACE_NG` / `SKIP_NO_PART` / `ABORT_FAULT`), `NG_APPROACH`/`NG_ZONE`(및 `NG_ZONE_APPROACH`/`NG_ZONE_PLACE`) 조회 가드(**미티칭 시 임의 추정 좌표 구동 금지 · `KeyError` 즉시 차단**), `DEC-068 LEFT90`(`pan <= 1120`) 확인 헬퍼.
+  2. `so101_run_pocket.py` 확장: `NG_ZONE`(별칭 `NG`) 지원, `--teach-json` 폴백 조회, `--hover-only`(상공 정지 육안 확인), `--park-left90`(종료 시 `LEFT90` 퇴피 및 엔코더 검증). 미티칭 시 시리얼 오픈 전 `RC=3`으로 안전 중단.
+  3. `run_real_5node_integrated_test.py` 확장: `--target-part`/`--part-type`/`--verdict`/`--fail-code`/`--inspect-json` 입력으로 `route_inspect_target()` 분기 적용. `SKIP_NO_PART`는 미구동·로그 미오염 종료, `PLACE_NG`는 슬롯 카운트·Dobot/TB3 미기동 및 `CYCLE/NG/fail_code=NONE/place_err_mm=None` 기록(`--ng-hover-only`는 `ng_total`/`runs.csv` 미오염), `park_so101_left90()` 공통 헬퍼 추출.
+  4. `bearing_ws/src/bearing_logistics/test/test_so101_ng_router.py` 단위 테스트 추가.
+  5. `docs/bringup/HANDOFF_20261223.md`에 내일 실물 `NG_ZONE` 30초 티칭 및 `--hover-only` 검증 절차 반영.
+- **검증 상태**: Windows 호스트 Python 실행기 부재로 `pytest` 실실행 미수행 → 내일(12/23) WSL/Ubuntu에서 `pytest bearing_ws/src/bearing_logistics/test/test_so101_ng_router.py` 실행 및 Jetson 실물 티칭·`--hover-only` 검증 필수.
+
+## 2026-12-22 · 파트 B · 디지털 트윈 v2 + 양방향 읽기 전용 인터록 + MES 오클릭 가드 + 문서 동기화 공지
+
+- **디지털 트윈 v2 (`bearing_ws/src/bearing_logistics/scripts/digital_twin/index.html`)**:
+  - 버그 수정: Dobot `attach` 시 `J1` 추종 90° 트레이 회전 제거(`world` 프레임 유지 + `srcYaw→dstYaw` 보간), D435i/Innomaker `body.lookAt()` → 로컬 `Matrix4.makeBasis(right, up, -forward)` 정렬, `POCKET_OFFSETS` X 부호 반전 수정(`71.0mm → A 1.27~2.94mm / B 2.84~4.46mm`), 컨베이어 `CONV_PICK` 실측 FK 정합(`[191.4, -21.1, 231.4]mm`).
+  - 고도화: `Corridor Mutex` 3D 박스, 실시간 `SO-101 pan <= 1120` / `Dobot Y <= -140mm` 게이트, `Gazebo 구 HOME(+90°)` 경고, `NG_ZONE` 추정 미리보기, `NO_PART` 스킵, `12/22 task-5659` 충돌 재현, 계약 로그 티커(`CYCLE`/`BATCH` `null`).
+  - 검증: `node --check` **`JS_SYNTAX_OK`**, `http://127.0.0.1:8787/` `HTTP 200`.
+- **양방향 읽기 전용 하드웨어 엔코더 인터록 (`run_real_5node_integrated_test.py`, `so101_ng_router.py`, `test_so101_ng_router.py`)**:
+  - `verify_so101_parked_left90()`: `Dobot LOAD_TO_AMR` (`--skip-so101` 포함) 및 `RETURN_TO_SLOT` 직전에 SFTP 읽기 전용 스크립트로 `pan <= 1120` 확인, 실패 시 `RC=6` 차단.
+  - `verify_dobot_parked_right90()`: `SO-101 PLACE_OK`/`PLACE_NG` 직전에 `Dobot Y <= -140.0mm` 확인, 실패 시 `RC=8` 차단.
+- **MES `ON_AMR` 오클릭 가드 (`mes_app/frontend/src/App.vue`)**: `confirmResetSlotGuard()` 추가로 `ON_AMR` 상태에서 `RESET_SLOT` 실행 시 슬롯 이름 직접 입력 요구 (`task-5711` 재발 방지).
+- **스펙 문서 공지 (`docs/00·02·03·06·08`)**: 기존 Gazebo/설계 이력을 보존하면서 상단에 `DEC-068`/`DEC-069` 실물 확정 변경 공지(`suction_tray_v2`, `607ZZ`, 2-카메라, 물리버튼 미사용, `RIGHT90`/`LEFT90` 인터록) 추가.
+- **검증 상태**: Windows 호스트 Python 실행기 부재로 `pytest` / `npm run build` 미실행 → 내일(12/23) Ubuntu/WSL에서 실행 확인 필수.
+
+## 2026-12-23 · 파트 B · `HANDOFF_20261223` 검증 · `NG_ZONE` 실물 티칭 · TB3→Dobot `(ΔX,ΔY,ΔR)` 보정 통합 완주
+
+- **로컬 Git 복구 & Ubuntu 빌드/테스트 실실행 (`8533313` 기반)**:
+  - T7 exFAT `.git/objects/{13,77}` 손상으로 `git fetch` 실패 → 신규 클론 `.git` 교체로 `origin/feat/b-mes-and-recovery` (`8533313`) 정상 동기화 (`.env`/`logs/dev/`/`vision_snapshots/`/`node_modules/` 보존).
+  - `mes_app/backend` (`test_mes_backend_unit.py`): **`10/10 PASS (0.71s)`** (`test_run_ingest_row_enforces_cycle_batch_nulls` 포함).
+  - `mes_app/frontend` `npm run build`: **`PASS (671ms)`**.
+  - `colcon build --symlink-install` (`bearing_interfaces` + `bearing_logistics`): **`PASS (15.3s)`**.
+  - **`test_dobot_adapter.py` 버그 수정**: `home_timeout_s=60.0` 반영 이후 `HangingTransport`가 `initialize()` 단계에서 60초 블로킹되던 문제를 `home()` 완료 후 행잉으로 수정 → **`bearing_logistics` `pytest 64/64 PASS (2.29s)`** (`test_so101_ng_router.py` 12/12 + `test_dobot_dock_comp.py` 5/5 포함).
+  - **Jetson 모델 SHA-256 일치 확인**: `bearing_defect_v8s_v2_224.pt`(Jetson) == `bearing_defect_v8s_v3_224.pt`(노트북) (`6583cb68...`).
+  - **Master RPi5 (`.135`) `chrony` 확인**: `/etc/chrony/conf.d/bearing-ot.conf`에 `allow 192.168.110.0/24` 기적용 확인.
+- **SO-101 `NG_ZONE` 실물 티칭 및 상공 검증 (`so101_teach_real.json`, `so101_run_pocket.py`)**:
+  - 미티칭 상태 안전 가드 `RC=3` 차단 확인 → 프리드라이브로 `NG_ZONE = [3010, 2020, 2452, 2737, 2013, 2279] (FK +53.6, -150.9, +2.6mm)` 저장, `NG_APPROACH = [2974, 1835, 2434, 2899, 2013, 2279] (FK +60.9, -142.8, +42.6mm, ik_err=0.006mm)` 산출 저장 (`wrist_roll=2013` 유지 패치로 `90°` 손목 뒤틀림 방지).
+  - **`Dobot RIGHT90 (Y=-180.0mm, J1=-90.0°)` 확인 후 `--hover-only --no-pick --park-left90`**: `NG_ZONE_APPROACH` **`err=0.42mm (lag=2tk)`** → `LEFT90` 퇴피 (`pan=1030 <= 1120`, `33.44s`, `RC=0`).
+- **TB3→Dobot 강체 `(ΔX, ΔY, ΔR)` 주차 오차 보정 (`dobot_dock_comp.py`) 및 3대 버그 수정**:
+  - 실측 TB3 ArUco 정밀도 (`N=12` 중앙값): `dx=+1.61mm (std=0.02)`, `dy=-4.50mm (std=0.01)`, `dyaw=-1.18° (std=0.11°)` → 데크 중심 기준 `(ΔX, ΔY, ΔR)` 강체 변환 + 안전 클램프(`±12mm / ±5°`) 구현.
+  - **버그 1 (`MES` 버튼 비활성화 근본 원인)**: `run_real_5node_integrated_test.py` `LiveState.snapshot()`에 `"running": True` 누락으로 `App.vue`가 `TB3 복귀 회수` 버튼을 비활성화(전날 `RESET_SLOT` 오클릭 원인!) → `running: True, paused: False, batch_paused: False, estop_latched: False` 추가.
+  - **버그 2 (`today_imp1_20261222.py` `P4 ±87°` 제자리 회전)**: `STAGE_DY_TOL_MM=2.0/YAW=1.0`으로 조인 상태에서 `gx=0.2mm, gy=4.94mm`가 `abs(gy)>5.0mm` 백업 가드를 0.06mm 차로 통과해 `T1=-87.2°→D=4.0mm→T2=+88.4°` 회전하며 `lat +4.94→+9.67mm` 악화 (`int5_20261223_081257`, `82.3s FAIL`) → **`abs(gy)>2.0mm` + `|T1|>45° & D<60mm` 시 100mm 후진** 및 균형 문턱(`STAGE_DY_TOL_MM=4.0`, `STAGE_YAW_TOL_DEG=1.5`) 적용.
+  - **버그 3 (실측 통합 통과 `int5_20261223_081257` + `int5_20261223_081845`, `exp_tag=imp1_dock_comp`)**:
+    - 전반부 `CYCLE`: 컨베이어 4스텝 `u=981.75 (rem=+0.06mm)` · SO-101 `SLOT_A_P0_PLACE` **`err=0.45mm`** · `LEFT90 (pan=1030)` · `Dobot LOAD_TO_AMR` **`16,374ms`** (`total=69,624ms`, `fail_code=NONE`).
+    - 후반부 `BATCH` (브라우저 `TB3 복귀 회수` 직접 클릭!): TB3 2-Stage 도킹 **`19,693ms` (`82.3s → 19.7s, 4.2× 단축`), `err_ref=3.15mm`, `yaw_err=0.02°` (`dx=-0.61mm, dy=+0.09mm, dyaw=-0.85°`)** → **`[DOCK_COMP] dobot=(+0.70, -2.98mm, -0.02°)`** 적용 `Dobot RETURN_TO_SLOT` **`16,358ms`** (`total=67,369ms`, `fail_code=NONE`, `RIGHT90` 복귀) → 사용자 육안 확인 **"대성공"**.
+- **실물 4케이스 전종 분류·투하 검증 (`exp_tag=imp1_dock_comp`, `Dobot RIGHT90` / `SO-101 LEFT90` 인터록 전건 통과, `fail_code=NONE`)**:
+  - `607ZZ OK (정상)`: `od=18.65mm`, `place=0.45mm` → `SLOT_A_P0` → Dobot → TB3 → Dobot 보정반납 (`int5_20261223_081257` / `_081845`).
+  - `607ZZ NG (불량)`: `od=18.65mm`, `ell_maj=81.45px`, `YOLOv8s-cls v3` **`p_defect=1.0000`** → `pick=0.75mm`, `NG_ZONE_DROP=0.85mm` (`ng_20261223_082413`, `56,070ms`).
+  - `608ZZ NG (대규격)`: `od=21.84mm` (실측 `21.90mm`, `-0.06mm`), `ell_maj=95.37px`, `p_defect=0.0170` → `pick=0.99mm`, `NG_ZONE_DROP=0.81mm` (`ng608_20261223_082629`, `55,949ms`).
+  - `606ZZ NG (소규격)`: `od=16.99mm`, `ell_maj=74.21px`, `p_defect=0.1085` → `pick=0.74mm`, `NG_ZONE_DROP=1.06mm` (`ng606_20261223_082824`, `56,635ms`).
+  - **1D 원근 편향 재확인**: 진입부(`u≈271~292`)는 정지존(`u≈989~991`) 대비 전 사이즈 `+1.9~+2.4mm` 크게 계측됨(`606: 18.86→16.99`, `607: 20.86→18.65`, `608: 24.23→21.84`) → **반드시 Stop-and-Pick 정지존(`u≈982`) 도달 후 최종 규격 판정 원칙 검증 완료**.
+- **공식 실험 데이터 Export**: `logs/exp/imp1_dock_comp/{runs.csv,events.jsonl}` (고정 15컬럼, `LF`).
+
+## 2026-12-23 · 파트 B · `6/6` 만재 원테이크(`demo_full_6slot`) · Dobot 보정 극성 `180°` 실측 확정 · UDP 릴레이 연동
+
+- **비블로킹 UDP JSON 텔레메트리 (파트 A `.111:5102` 연동, `b24f27a` + 최종 패치)**:
+  - RPi5 `.135` `/tmp/udp_relay_5102.py` (`0.0.0.0:5102 → 192.168.110.111:5102`) 가동 — Jetson(`55.1` USB-C 내부망)의 `so101`·`inspect` 패킷과 LAN `dobot`·`conveyor`·`tb3` 5종 중계.
+  - `d435i_inspect_service.py` 동폴더 `from telemetry_udp import UdpTelemetryEmitter` 폴백 추가, `e2e_conv_vision_so101.py` `emit_so101`/`emit_conveyor`, `run_real_5node_integrated_test.py` `1Hz` 컨베이어 하트비트 연동 (`bearing_logistics pytest 69/69 PASS`).
+- **`6/6` 만재 원테이크 (`exp_tag=demo_full_6slot`, `run_id=int5_20261223_090822`, `--prefill-count 5 --pocket SLOT_A_P5 --back-mm 550 --side-mm 400 --turn-deg -90`)**:
+  - 컨베이어 3스텝 `u=978.00 (rem=+0.92mm)` · `SO-101` `SLOT_A_P5` (`6/6 만재`) `pick=0.61mm` → `LEFT90 (pan=1030)` · `Dobot LOAD_TO_AMR` **`16,355ms`** · `TB3` L자 출항(`-550.2mm → -89.3° → -400.2mm`) → **브라우저 `TB3 복귀 회수` 클릭** → `TB3` 2-Stage 도킹 **`err_ref=1.49mm, yaw_err=1.21° (61,068ms)`** → `Dobot RETURN_TO_SLOT` `16,495ms` → `RIGHT90` (`fail_code=NONE`).
+- **Dobot `TB3_DOCK` 보정 극성 실측 3점 피팅 (Before → After)**:
+  - 현상: `demo_full_6slot` `RETURN` 시 `map=0.0°, lever=1.0`으로 `Y=215.36mm` 이동하며 두봇 정면 왼쪽으로 치우침.
+  - 3점 실측 수렴: `215.36mm (map=0°, lever=1)` 많이 왼쪽 → `209.61mm (pure_linear)` ~5mm 왼쪽 → `205.30mm (map=180°, lever=1)` ~3mm 왼쪽 → **`dobot_dock_comp.py` 기본값 `tb3_to_dobot_yaw_deg=180.0, lever_gain=1.0` + `dobot_teach_real.yaml` / `135` Docker `TB3_DOCK Y: 210.99 → 208.0mm`** 확정 후 `(13.49, 202.31, R=-1.50°)` 반납 검증 완료.
+- **공식 실험 데이터 Export**: `logs/exp/demo_full_6slot/{runs.csv,events.jsonl}`.
+
+## 2026-12-23 · 파트 B · 커플드 워터마크 재보정 · `demo_full_6slot_final` · `demo_ng_clips` 4컷 완주 (실물 최종 마감)
+
+- **Dobot `TB3_DOCK` ↔ TB3 ArUco 커플드 워터마크 재보정 & `lever_gain=0.0` 확정**:
+  - 배경: `lever_gain=1.0` 적용 시 PnP yaw 노이즈(`±1.5°`)가 레버암(`270mm × sin(ψ)`)으로 증폭되어 `±7mm` 진동 발생. 또한 `TB3_DOCK` 티칭값과 ArUco 워터마크 기준점이 분리되어 있어 반납 편차 누적.
+  - 조치: `int5_20261223_093430` 정위치(`err_ref=0.48mm`) 무동작 상태에서 한 쌍으로 동시 박제 — **Dobot `TB3_DOCK=[12.51, 210.50, 131.43]mm`**(`dobot_teach_real.yaml` + `.135` Docker) ↔ **TB3 ArUco `N=20` 중앙값 `dx=198.69mm (std=0.034), dy=-3.10mm (std=0.022), dyaw=-1.19° (std=0.201°)`**(`dobot_dock_comp.py`, `precision_dock_core.py`, `today_imp1_20261222.py`, `run_real_5node_integrated_test.py`), **`lever_gain=0.0`** 기본값 적용(`test_dobot_dock_comp.py` 갱신).
+  - 결과: 워터마크 기준점에서 Dobot 보정량 `(0.000, 0.000, 0.000°)` 검증 완료. `today_imp1_20261222.py`는 `STAGE_DY_TOL_MM=5.0, STAGE_YAW_TOL_DEG=2.2°, MAX_PASSES=5`로 복원.
+- **중단 장애 해결 (`int5_20261223_094539` — TB3 배터리 방전)**:
+  - 현상: `6/6` 적재 + `Dobot LOAD_TO_AMR` 정중앙 안착(`12.962, 210.443, R=+0.40°`) 직후 TB3 후진 `-435.2mm` 지점에서 전원 차단(`100% ping loss`).
+  - 조치: 배터리 교체/재기동 후 전 노드 상태·인터록(`Dobot Y=-180.00mm`, `SO-101 pan=1030`, `:5020` 닫힘, `.135` UDP 중계) 무동작 재확인 → 재촬영 진행.
+- **최종 `6/6` 만재 원테이크 완주 (`exp_tag=demo_full_6slot_final`, `run_id=int5_20261223_095135`)**:
+  - 컨베이어 3스텝(`u=331.5→880.9→978.5px, rem=+0.80mm, glare=0.00%`) → `SO-101 SLOT_A_P5` (`6/6`, 픽 `0.68mm`, 기록 `place=1.2mm`, `LEFT90 pan=1030`, `CYCLE=68,856ms`).
+  - `Dobot LOAD_TO_AMR` `(12.51, 210.50, R=0.0°, 16,484ms)` → `TB3` L자 출항(`-550.0mm → -89.2° → -400.3mm`) → 브라우저 MES `TB3 복귀 회수 (SLOT_A)` 클릭 → 2-Stage 정밀 도킹(**`dock_pos_err_mm=2.24mm, dock_yaw_err_deg=0.05°, 58,574ms`**).
+  - `Dobot RETURN_TO_SLOT` 커플드 보정(`raw=(-0.07, -0.86mm, -1.24°) → (12.377, 212.737, R=-0.05°)`, `16,426ms`) → `RIGHT90` 복귀 (`BATCH=252,306ms`, `fail_code=NONE`).
+- **동적 2D 비전 보정 `NG_ZONE` 3종 + `NO_PART` 촬영 완주 (`exp_tag=demo_ng_clips`, `SLOT_A 3/6` 유지, Dobot/TB3 미기동)**:
+  - 문제·조치: 첫 시도(`ng_608zz_20261223_100312`)에서 `608ZZ`가 `v=367.57`(기준 `328.5` 대비 `~9mm` 측면 편위)에 정지하자 고정 `CONV_PICK`을 쓰는 `so101_run_pocket.py NG_ZONE`이 파지 미스 → `(dx_mm, dy_mm)` 동적 2D 오프셋 픽 + `NG_ZONE`(`wrist_roll=2013` 유지) + `LEFT90` 단일 원테이크 실행으로 전환.
+  - `608ZZ NG` (대규격, `ng_608zz_20261223_100813`): `od=22.19mm`, `p_defect=0.1169`, `dx=-7.34mm` → 픽 `0.68mm`, `NG_ZONE` `1.00mm`, `pan=1035` (`81,932ms`).
+  - `606ZZ NG` (소규격, `ng_606zz_20261223_101040`): `od=17.25mm`, `p_defect=0.0194`, `dx=-6.74mm` → 픽 `0.78mm`, `NG_ZONE` `0.31mm`, `pan=1036` (`80,923ms`).
+  - `607ZZ NG` (표면 결함, `ng_607zz_20261223_101305`): `od=19.00mm`, **`p_defect=1.0000`**, `dx=-8.18mm` → 픽 `1.26mm`, `NG_ZONE` `0.81mm`, `pan=1035` (`80,814ms`).
+  - `NO_PART` (빈 벨트): `DETECT=[]` → 로봇 0회 구동, `runs.csv` 미오염, `NO_PART_SKIPPED` 이벤트 기록.
+- **Before → After 핵심 요약 (`bearing_mes_pg`)**:
+  - TB3 도킹 오차: `demo_baseline` **`8.60mm / 2.51°`** → `demo_imp1` **`2.45mm / 0.65°`** → `demo_full_6slot_final` **`2.24mm / 0.05°`** (`-74.0%` 위치 오차, `-98.0%` 각도 오차).
+- **공식 실험 데이터 Export**: `logs/exp/demo_full_6slot_final/{runs.csv,events.jsonl}` (`runs=2, events=9`), `logs/exp/demo_ng_clips/{runs.csv,events.jsonl}` (`runs=3, events=7`).
+- **하드웨어 인수인계 완료**: 실물 영상 5종·실물 사진 3장·백업 설정 파일 확인 후 `SO-101 LEFT90 (pan=1035)`, `Dobot RIGHT90 (Y=-180.0mm)` 안전 대기 상태로 인수인계 가능 확인.

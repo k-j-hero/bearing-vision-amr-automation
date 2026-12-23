@@ -295,3 +295,92 @@ class PrecisionDockController:
                 self._sleep(self.tick_s)
         finally:
             provider.stop()
+
+
+# ------------------------------------------------------------------------------
+# Verified Real-TB3 Hybrid 2-Stage Wheel-Frame Geometric Docking (imp1, 2026-12-22)
+# - Avoids in-place rotation inside 03a/03b wheel-flank guides by aligning at
+#   open-floor staging point S (pre_guide_dx_m = 0.180m, +14mm clear at ±25°).
+# - Compensates measured camera-to-wheel yaw slope (alpha = asin(slope)).
+# - Stage 2 drives straight into guide with gentle live lateral visual trim
+#   (max ±0.045 rad/s, ZERO in-place rotation).
+# - Live result (5/5, 1 pass): err_ref mean=1.02mm max=1.61mm yaw=0.81°.
+# ------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class TwoStageDockConfig:
+    l_cam_m: float = 0.076
+    target_dx_m: float = 0.19869     # 2026-12-23 coupled watermark with Dobot TB3_DOCK [12.51,210.50,131.43] (n=20)
+    ref_dy_m: float = -0.00310       # 2026-12-23 coupled watermark (std=0.022mm)
+    ref_dyaw_deg: float = -1.19      # 2026-12-23 coupled watermark (std=0.201deg)
+    slope: float = 0.02830           # d(dy_cam)/d(forward_m) = sin(alpha)
+    pre_guide_dx_m: float = 0.180
+    stage_dx_tol_mm: float = 12.0
+    stage_dy_tol_mm: float = 5.0
+    stage_yaw_tol_deg: float = 2.0
+    final_pos_tol_mm: float = 10.0
+    final_yaw_tol_deg: float = 3.0
+    max_stage_passes: int = 3
+    turn_deadband_deg: float = 0.25
+    visual_trim_max_radps: float = 0.045
+    visual_trim_k_lat: float = 4.0
+    visual_trim_k_hdg: float = 0.8
+
+
+def wheel_lat_err_m(dx_m: float, dy_cam_m: float, cfg: TwoStageDockConfig) -> float:
+    """Lateral error (m) relative to straight-in wheel path toward (dx=0, dy=ref_dy_m)."""
+    return dy_cam_m - (cfg.ref_dy_m - dx_m * cfg.slope)
+
+
+def compute_goal_axle_pose(
+    dx_m: float,
+    dy_cam_m: float,
+    dyaw_cam_deg: float,
+    goal_dx_from_park_m: float,
+    cfg: TwoStageDockConfig,
+) -> tuple[float, float, float]:
+    """Compute exact (gx, gy, g_yaw_rad) of base_footprint in robot wheel frame."""
+    alpha = math.asin(max(-0.5, min(0.5, cfg.slope)))
+    ca, sa = math.cos(alpha), math.sin(alpha)
+    psi = math.radians(dyaw_cam_deg - cfg.ref_dyaw_deg)
+
+    tz = cfg.target_dx_m + dx_m
+    mx_w = cfg.l_cam_m + tz * ca - dy_cam_m * sa
+    my_w = tz * sa + dy_cam_m * ca
+
+    goal_tz = cfg.target_dx_m + goal_dx_from_park_m
+    goal_dy_cam = cfg.ref_dy_m - goal_dx_from_park_m * cfg.slope
+    g_mx_w = cfg.l_cam_m + goal_tz * ca - goal_dy_cam * sa
+    g_my_w = goal_tz * sa + goal_dy_cam * ca
+
+    gx = mx_w - (g_mx_w * math.cos(psi) - g_my_w * math.sin(psi))
+    gy = my_w - (g_mx_w * math.sin(psi) + g_my_w * math.cos(psi))
+    return gx, gy, psi
+
+
+def compute_visual_trim_omega(
+    dx_m: float,
+    dy_cam_m: float,
+    heading_err_rad: float,
+    cfg: TwoStageDockConfig,
+) -> float:
+    """Compute bounded steering trim during Stage 2 straight-in drive (zero in-place spin)."""
+    lat_err = wheel_lat_err_m(dx_m, dy_cam_m, cfg)
+    w = cfg.visual_trim_k_lat * lat_err + cfg.visual_trim_k_hdg * heading_err_rad
+    lim = abs(cfg.visual_trim_max_radps)
+    return max(-lim, min(lim, w))
+
+
+def plan_stage1_maneuver(
+    dx_m: float,
+    dy_cam_m: float,
+    dyaw_cam_deg: float,
+    cfg: TwoStageDockConfig,
+) -> tuple[float, float, float]:
+    """Return (turn1_rad, drive_m, turn2_rad) for Stage 1 open-floor alignment at pre_guide_dx_m."""
+    gx, gy, g_yaw = compute_goal_axle_pose(dx_m, dy_cam_m, dyaw_cam_deg, cfg.pre_guide_dx_m, cfg)
+    drive_m = math.hypot(gx, gy)
+    turn1 = math.atan2(gy, gx)
+    turn2 = math.atan2(math.sin(g_yaw - turn1), math.cos(g_yaw - turn1))
+    return turn1, drive_m, turn2
