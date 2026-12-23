@@ -49,6 +49,7 @@ const compareResult = ref(null);
 
 const aiDiag = ref(null);
 const aiHealth = ref(null);
+const healthExpTag = ref("");
 const aiQuestion = ref("최근 도킹 오차와 병목 대기 시간을 요약해줘");
 const aiQueryRes = ref(null);
 const aiReportRes = ref(null);
@@ -256,7 +257,7 @@ async function runHealthBrief() {
     aiHealth.value = await apiJson("/api/agent/health-brief", {
       method: "POST",
       body: JSON.stringify({
-        exp_tag: activeTab.value === "analytics" ? (compareFilter.value.baseline_exp_tag || null) : (snapshot.value?.exp_tag || null),
+        exp_tag: healthExpTag.value || null,
         recent_batches: 12,
       }),
     });
@@ -283,6 +284,92 @@ async function runAgentQuery(presetQuestion = null) {
   } finally {
     busyAi.value = false;
   }
+}
+
+function escHtml(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function renderInlineMd(text) {
+  return escHtml(text)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*([^*\n]+)\*/g, "<em>$1</em>");
+}
+
+function renderMarkdown(md) {
+  const lines = String(md ?? "").replace(/\r\n/g, "\n").split("\n");
+  const out = [];
+  let inList = false;
+  let inTable = false;
+  let tableHeaderDone = false;
+
+  const closeList = () => {
+    if (inList) { out.push("</ul>"); inList = false; }
+  };
+  const closeTable = () => {
+    if (inTable) { out.push("</tbody></table></div>"); inTable = false; tableHeaderDone = false; }
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) {
+      closeList();
+      closeTable();
+      continue;
+    }
+    if (line.startsWith("|") && line.endsWith("|")) {
+      closeList();
+      const cells = line.slice(1, -1).split("|").map((c) => c.trim());
+      const isSep = cells.every((c) => /^:?-{2,}:?$/.test(c));
+      if (isSep) {
+        if (inTable && !tableHeaderDone) {
+          out.push("</thead><tbody>");
+          tableHeaderDone = true;
+        }
+        continue;
+      }
+      if (!inTable) {
+        out.push('<div class="md-table-wrap"><table><thead>');
+        out.push("<tr>" + cells.map((c) => `<th>${renderInlineMd(c)}</th>`).join("") + "</tr>");
+        inTable = true;
+        tableHeaderDone = false;
+      } else {
+        if (!tableHeaderDone) { out.push("</thead><tbody>"); tableHeaderDone = true; }
+        out.push("<tr>" + cells.map((c) => `<td>${renderInlineMd(c)}</td>`).join("") + "</tr>");
+      }
+      continue;
+    } else {
+      closeTable();
+    }
+    if (/^-{3,}$/.test(line)) {
+      closeList();
+      out.push("<hr />");
+      continue;
+    }
+    const h = line.match(/^(#{1,4})\s+(.*)$/);
+    if (h) {
+      closeList();
+      out.push(`<h${h[1].length}>${renderInlineMd(h[2])}</h${h[1].length}>`);
+      continue;
+    }
+    const li = line.match(/^[-*]\s+(.*)$/) || line.match(/^\d+\.\s+(.*)$/);
+    if (li) {
+      if (!inList) { out.push("<ul>"); inList = true; }
+      out.push(`<li>${renderInlineMd(li[1])}</li>`);
+      continue;
+    }
+    closeList();
+    out.push(`<p>${renderInlineMd(line)}</p>`);
+  }
+  closeList();
+  closeTable();
+  return out.join("");
 }
 
 async function runAgentReport() {
@@ -821,6 +908,12 @@ onUnmounted(() => {
 
           <div class="card">
             <h2>3. AI 장애 진단 · 병목 브리핑 <span class="small">(Read-Only · 제어 0%)</span></h2>
+            <div class="field" style="margin-bottom: 6px;">
+              <select v-model="healthExpTag" aria-label="병목 분석 대상 exp_tag">
+                <option value="">전체 실험 (ALL)</option>
+                <option v-for="t in uniqueExpTags" :key="'hb-' + t" :value="t">{{ t }}</option>
+              </select>
+            </div>
             <div class="row" style="margin-bottom: 8px;">
               <button class="info" :disabled="busyAi" @click="runDiagnose()" style="flex: 1;">
                 현재 상태 즉시 진단
@@ -1239,7 +1332,7 @@ onUnmounted(() => {
               </span>
               <span class="badge" v-for="t in (aiQueryRes.tools_used || [])" :key="t">{{ t }}</span>
             </div>
-            <div class="pre">{{ aiQueryRes.answer }}</div>
+            <div class="md-view" v-html="renderMarkdown(aiQueryRes.answer)"></div>
             <details style="margin-top: 6px;">
               <summary class="small" style="cursor: pointer; color: var(--accent);">조회된 Read-Only DB 원천 수치 근거 보기</summary>
               <pre class="pre" style="margin-top: 6px; max-height: 180px; overflow: auto;">{{ JSON.stringify(aiQueryRes.supporting_data, null, 2) }}</pre>
@@ -1263,7 +1356,7 @@ onUnmounted(() => {
               </span>
               <span v-if="copyNotice" class="small" style="color: var(--accent);">{{ copyNotice }}</span>
             </div>
-            <div class="pre" style="max-height: 280px; overflow: auto;">{{ aiReportRes.markdown }}</div>
+            <div class="md-view" style="max-height: 440px; overflow: auto;" v-html="renderMarkdown(aiReportRes.markdown)"></div>
           </template>
         </div>
       </div>
