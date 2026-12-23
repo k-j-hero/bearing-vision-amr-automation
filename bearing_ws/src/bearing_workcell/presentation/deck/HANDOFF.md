@@ -62,7 +62,7 @@ v3 구성(14장, "AI를 쓴 세 곳" 포함)과 v5 중 무엇으로 갈지 물�
 
 **저장소**
 
-- 파트 B의 `feat/b-mes-and-recovery`는 PR #17로 `main`에 병합됐다. 파트 A 브랜치를 막던 소유권 문제의 원인이 없어졌으므로, `main`을 합치고 PR 검사를 돌린 뒤 `feat/a-v3-field-validation` → `main` PR을 만들 차례다. 병합과 검사는 아직 하지 않았다.
+- 파트 B의 `feat/b-mes-and-recovery`는 PR #17로 `main`에 병합됐다. 파트 A 브랜치를 막던 소유권 문제의 원인이 없어졌으므로, `main`을 합치고 PR 검사를 돌린 뒤 `feat/a-v3-field-validation` → `main` PR을 만들 차례다. 저장소에는 아직 합치지 않았다. 12/23 복제본(`main` `adffc09`)에서 시험한 결과, 충돌은 `docs/logs/EXPERIMENT_WORKLOG.md` 한 곳이고 HEAD 쪽 4줄(현상·조치·범위·결과)을 남기면 풀린다. 합친 뒤 PR 검사는 통과했다. 합치기 전에는 파트 B 파일 3개 때문에 실패한다.
 
 ## 고치는 방법
 
