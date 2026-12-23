@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>시스템 구성도</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{width:1920px;height:1080px;background:#F4F3EE;color:#12202B;font-family:'IBM Plex Sans KR','Noto Sans CJK KR','Noto Sans KR','Malgun Gothic',sans-serif;position:relative;overflow:hidden}
+h1{position:absolute;left:96px;top:56px;font-size:52px;font-weight:700}
+.sub{position:absolute;left:96px;top:128px;font-size:26px;color:#46545F}
+.box{position:absolute;background:#FCFBF8;border:2px solid #12202B;border-radius:10px;padding:22px 24px}
+.it{background:#E3E9EA}
+.box h2{font-size:32px;font-weight:700;line-height:1.25}
+.box p{font-size:25px;line-height:1.42;color:#2B3A45}
+.box .dev{position:absolute;left:0;right:0;bottom:0;padding:14px 24px 16px;border-top:2px solid #12202B;background:#12202B;border-radius:0 0 7px 7px}
+.box .dev p{color:#F4F3EE;font-weight:600}
+.ai{color:#B0430C!important;font-weight:700}
+.lab{position:absolute;font-size:24px;font-weight:600;white-space:nowrap;line-height:1.2}
+.d{color:#17646C}
+svg{position:absolute;left:0;top:0}
+</style></head><body>
+<h1>시스템 구성</h1>
+<p class="sub">2026-12-23 실물 최종 실행 기준 · 컴퓨터 5대가 로봇 3대와 컨베이어를 움직이고, 1대가 화면으로 보여 준다</p>
+<svg width="1920" height="1080" viewBox="0 0 1920 1080" role="img" aria-label="장비 연결선">
+<defs>
+<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#12202B"/></marker>
+<marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#17646C"/></marker>
+</defs>
+<g fill="none" stroke="#12202B" stroke-width="4">
+<path d="M456 346H552" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M732 456V580" marker-end="url(#a)"/>
+<path d="M732 520H276V580" marker-end="url(#a)"/>
+<path d="M732 520H1098V580" marker-end="url(#a)"/>
+<path d="M1368 700H1464" marker-start="url(#a)" marker-end="url(#a)"/>
+</g>
+<g fill="none" stroke="#17646C" stroke-width="4" stroke-dasharray="12 8">
+<path d="M912 700H1008" marker-end="url(#b)"/>
+<path d="M1300 580V456" marker-end="url(#b)"/>
+</g>
+</svg>
+<div class="box it" style="left:96px;top:236px;width:360px;height:220px"><h2>SSAFY GMS</h2><p class="ai">AI · Gemini 언어 모델</p><p>장애 원인과 조치를<br>세 줄로 설명</p></div>
+<div class="box it" style="left:552px;top:236px;width:560px;height:220px"><h2>운영 노트북</h2><p>통합 실행 프로그램 · 공정 순서 지휘</p><p>MES · FastAPI, Vue, PostgreSQL</p><p class="ai">AI · 장애 진단 에이전트 (조회만)</p></div>
+<div class="box it" style="left:1212px;top:236px;width:612px;height:220px"><h2>디지털 트윈 노트북</h2><p>Gazebo · 실물 신호대로 움직이는 작업대</p><p>RoboDK · 포장과 출하 (가상)</p><p>보기 전용, 로봇 명령은 보내지 않음</p></div>
+
+<div class="box" style="left:96px;top:580px;width:360px;height:320px"><h2>컨베이어<br>라즈베리파이</h2><p>베어링을 검사 위치까지<br>보내고 정지</p><div class="dev"><p>컨베이어 벨트</p></div></div>
+<div class="box" style="left:552px;top:580px;width:360px;height:320px"><h2>TB3 내장<br>라즈베리파이</h2><p>전면 카메라로 마커를 보고<br>정밀 도킹 (ROS 2)</p><div class="dev"><p>TurtleBot3 Waffle Pi</p></div></div>
+<div class="box" style="left:1008px;top:580px;width:360px;height:320px"><h2>중앙<br>라즈베리파이 5</h2><p>트레이 옮기기 제어<br>상태 신호 모아서 전달</p><div class="dev"><p>Dobot Magician</p></div></div>
+<div class="box" style="left:1464px;top:580px;width:360px;height:320px"><h2>Jetson Orin Nano</h2><p class="ai">AI · YOLO 불량 검사</p><p>OpenCV 크기 측정<br>팔 위치 계산 (역기구학)</p><div class="dev"><p>SO-101<br>D435i · 탑뷰 카메라</p></div></div>
+
+<p class="lab" style="left:462px;top:306px">HTTPS</p>
+<p class="lab" style="left:296px;top:484px">실행 명령 · Wi-Fi, SSH</p>
+<p class="lab" style="left:1380px;top:660px">USB-C</p>
+<p class="lab d" style="left:936px;top:660px">UDP</p>
+<p class="lab d" style="left:1322px;top:496px">상태 신호 5종 · UDP JSON</p>
+
+<svg width="1920" height="1080" viewBox="0 0 1920 1080" aria-hidden="true"><path d="M96 966H176" stroke="#12202B" stroke-width="4" marker-end="url(#a)"/><path d="M560 966H640" stroke="#17646C" stroke-width="4" stroke-dasharray="12 8" marker-end="url(#b)"/></svg>
+<p class="lab" style="left:192px;top:951px;font-weight:400">명령과 데이터 연결</p>
+<p class="lab" style="left:656px;top:951px;font-weight:400">화면 표시용 상태 신호 (검사, SO-101, Dobot, 컨베이어, TB3)</p>
+<p class="lab ai" style="left:1500px;top:951px">AI를 쓰는 곳</p>
+</body></html>

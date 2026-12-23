@@ -26,6 +26,7 @@
 
 | 파일 | 내용 |
 |---|---|
+| [system_architecture.png](captures/system_architecture.png) | 12/23 최종 실행 기준 시스템 구성도 (원본 [system_architecture.html](system_architecture.html)) |
 | [photo_cell.jpg](captures/photo_cell.jpg) | 실물 작업대 (12/23) |
 | [result_608_ng.jpg](captures/result_608_ng.jpg) | 젯슨 판정: 608ZZ, 외경 22.19 mm, 규격이 달라 NG |
 | [result_607_defect_ng.jpg](captures/result_607_defect_ng.jpg) | 젯슨 판정: 607ZZ, 외경 19.00 mm, 불량 확률 1.00으로 NG |
@@ -40,7 +41,9 @@
 - **12/23 09:30~09:51의 `607ZZ OK` 신호에는 외경과 불량 확률이 없다**(`od_mm` 0, `p_defect` 없음). 모델 결과 화면으로 쓰지 않는다. `result_live_twin.jpg`의 검사 칸도 이 신호다.
 - **도킹 "8.60 mm → 2.24 mm"는 쓰지 않는다.** `demo_baseline`(8.60 mm)과 `demo_imp1`(2.45 mm)은 AI 에이전트를 시험하려고 `mes_app/backend/scripts/seed_agent_scenarios.py`에 써 넣은 가상 값이다(`mode=sim`). 대신 작업 로그의 실측값을 쓴다: 도킹 실패(12.53 mm, 30초 초과) → 제어 개선 후 5/5 성공, 평균 1.02 mm. 최종 전체 공정에서는 2.24 mm / 0.05°였다.
 - **6구 만재 영상은 6개를 모두 로봇이 채운 것이 아니다.** 5개를 미리 놓고 마지막 1개를 로봇이 놓았다(`--prefill-count 5`).
-- **`runs.csv`의 `place_err_mm` 1.2는 여러 실행에서 같은 값이다.** 매번 잰 정밀도로 소개하기 전에 팀원에게 확인한다.
+- **적재 오차 1.2 mm는 쓰지 않는다.** `run_real_5node_integrated_test.py` 939행에 `place_err_mm=1.20`으로 고정되어 있어 매번 잰 값이 아니다.
+- **전체 공정 실행에서 YOLO가 판정했다고 말하지 않는다.** 그 프로그램은 판정을 실행할 때 입력으로 받는다. YOLO 판정은 `demo_ng_clips`(불량 분류 영상)에서 보여 준다.
+- **최종 실행은 운영 노트북이 SSH로 각 장비에 명령했다.** 중앙 라즈베리파이가 ROS 2로 전체를 지휘하는 구조는 설계와 별도 시험이다. "노트북이 꺼져도 공정이 계속된다"는 최종 실행에는 맞지 않는다.
 - **RoboDK의 수량은 가상이다.** 실물 신호는 TB3 출발에만 쓰인다.
 - **AI 에이전트는 로봇을 제어하지 않는다.** 조회와 설명만 한다.
 
