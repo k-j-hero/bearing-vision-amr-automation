@@ -27,19 +27,20 @@ class DockCompensationConfig:
     # Proven wheel-frame geometry (matches precision_dock_core.TwoStageDockConfig)
     l_cam_m: float = 0.076
     deck_center_x_m: float = 0.0042  # deck center relative to TB3 axle (+forward)
-    target_dx_m: float = 0.19808     # 2026-12-22 recalibrated parked ref (n=20)
-    ref_dy_m: float = -0.00300       # 2026-12-22 recalibrated parked ref (n=20)
-    ref_dyaw_deg: float = -0.83      # 2026-12-22 recalibrated parked ref (n=20)
+    target_dx_m: float = 0.19869     # 2026-12-23 coupled watermark with dobot_teach_real.yaml [12.51,210.50,131.43] (n=20)
+    ref_dy_m: float = -0.00310       # 2026-12-23 coupled watermark (std=0.022mm)
+    ref_dyaw_deg: float = -1.19      # 2026-12-23 coupled watermark (std=0.201deg)
     slope: float = 0.02830           # camera-to-wheel tilt sin(alpha)
 
     # Rigid-body rotation mapping TB3 reference +X (forward toward marker) -> Dobot base XY.
-    # Matches digital_twin/index.html real alignment (tb3.rotation.z = ref_dyaw_deg = -0.83 deg).
-    # Verify once with a +30mm hover check on real hardware.
-    tb3_to_dobot_yaw_deg: float = 0.0
+    tb3_to_dobot_yaw_deg: float = 180.0
     # Sign mapping TB3 yaw residual psi (CCW+) to Dobot R/j4 delta deg.
     r_sign: float = 1.0
     # Optional XY polarity multiplier (keep +1.0 for standard right-handed frames).
     xy_scale: float = 1.0
+    # Lever-arm weight: default 0.0 (safe linear dx/dy + R) so PnP +/-1.5 deg jitter
+    # never injects +/-7mm lateral spikes inside 03a/03b physical wheel guides.
+    lever_gain: float = 0.0
 
     # Hard safety clamps: refuse Dobot motion outside these bounds (return DOCK_TOL_EXCEED).
     max_xy_comp_mm: float = 12.0
@@ -92,13 +93,12 @@ def compute_dobot_dock_compensation(
     psi_deg = ((psi_deg + 180.0) % 360.0) - 180.0
     psi_rad = math.radians(psi_deg)
 
-    # Marker position relative to deck center in CURRENT TB3 wheel frame
+    # Exact rigid-body shift vs linear (no lever-arm amplification) shift
+    psi_eff = psi_rad * float(cfg.lever_gain)
     cur_vx, cur_vy = _marker_from_deck_in_wheel_frame(dx_m, dy_m, cfg)
-    # Rotate into FIXED reference-parked TB3 frame (TB3 rotated CCW by +psi_rad).
-    cp, sp = math.cos(psi_rad), math.sin(psi_rad)
+    cp, sp = math.cos(psi_eff), math.sin(psi_eff)
     cur_m_in_ref_x = cur_vx * cp - cur_vy * sp
     cur_m_in_ref_y = cur_vx * sp + cur_vy * cp
-    # Deck center relative to fixed marker in reference TB3 frame = -marker_from_deck
     cur_deck_x, cur_deck_y = -cur_m_in_ref_x, -cur_m_in_ref_y
 
     # Reference parked deck center relative to fixed marker (psi == 0)

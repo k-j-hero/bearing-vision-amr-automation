@@ -1,0 +1,4 @@
+run_id,exp_tag,jig_ver,mode,record_type,part_type,verdict,total_ms,handover_wait_ms,recovery_ms,place_err_mm,dock_pos_err_mm,dock_yaw_err_deg,fail_code,timestamp
+ng_608zz_20261223_100813,demo_ng_clips,v1,real,CYCLE,608ZZ,NG,81932,0,0,,,,NONE,2026-12-23T10:09:11.653
+ng_606zz_20261223_101040,demo_ng_clips,v1,real,CYCLE,606ZZ,NG,80923,0,0,,,,NONE,2026-12-23T10:11:38.070
+ng_607zz_20261223_101305,demo_ng_clips,v1,real,CYCLE,607ZZ,NG,80814,0,0,,,,NONE,2026-12-23T10:14:02.658

@@ -22,20 +22,20 @@ from nav_msgs.msg import Odometry
 from rclpy.node import Node
 
 L_CAM_M = 0.076
-TARGET_DX_M = 0.19808
-REF_DY_M = -0.00300
-REF_DYAW_DEG = -0.83
+TARGET_DX_M = 0.19869
+REF_DY_M = -0.00310
+REF_DYAW_DEG = -1.19
 SLOPE = 0.02830
 ALPHA = math.asin(SLOPE)
 
 UNDOCK_BACK_M = 0.220        # Extra-safe straight reverse distance out of guides
 PRE_GUIDE_DX_M = 0.180       # Tweak 2: shorter lever arm (+14mm clear at ±25°!)
 STAGE_DX_TOL_MM = 12.0
-STAGE_DY_TOL_MM = 4.0
-STAGE_YAW_TOL_DEG = 1.5
+STAGE_DY_TOL_MM = 5.0
+STAGE_YAW_TOL_DEG = 2.2
 FINAL_POS_TOL_MM = 10.0
 FINAL_YAW_TOL_DEG = 3.0
-MAX_STAGE_PASSES = 4
+MAX_STAGE_PASSES = 5
 LIN_SPEED = 0.06
 ANG_SPEED = 0.22
 

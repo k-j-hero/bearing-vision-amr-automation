@@ -37,13 +37,28 @@ def test_pure_back_shift_maps_along_minus_tb3_forward() -> None:
 
 
 def test_yaw_lever_arm_shifts_deck_center() -> None:
-    cfg = DockCompensationConfig(slope=0.0, tb3_to_dobot_yaw_deg=0.0, ref_dy_m=0.0, ref_dyaw_deg=0.0)
+    cfg = DockCompensationConfig(slope=0.0, tb3_to_dobot_yaw_deg=0.0, ref_dy_m=0.0, ref_dyaw_deg=0.0, lever_gain=1.0)
     # Distance from deck center (0.0042) to marker (0.076 + 0.19808 = 0.27408) is ~0.26988m
     res = compute_dobot_dock_compensation(0.0, 0.0, 1.0, cfg)
     assert res.safe is True
     assert math.isclose(res.dr_deg, 1.0, abs_tol=1e-6)
     expected_y_mm = -((cfg.l_cam_m + cfg.target_dx_m - cfg.deck_center_x_m) * math.sin(math.radians(1.0)) * 1000.0)
     assert math.isclose(res.deck_shift_y_tb3_mm, expected_y_mm, abs_tol=0.05)
+
+
+def test_default_linear_mode_avoids_lever_amplification() -> None:
+    # Real 2026-12-23 demo_full_6slot RETURN pose: raw=(-0.69, -1.67mm, -2.04deg)
+    # Default lever_gain=0.0 tracks safe linear dx/dy without +/-7mm PnP yaw lever spikes.
+    cfg = DockCompensationConfig()
+    res = compute_dobot_dock_compensation(-0.69, -1.67, -2.04, cfg)
+    assert res.safe is True
+    assert abs(res.dy_dobot_mm) < 2.0
+    assert math.isclose(res.dr_deg, -0.85, abs_tol=1e-6)
+
+    # Also verify lever_gain=1.0 applies full rigid-body lever arm when explicitly enabled
+    cfg_lev = DockCompensationConfig(tb3_to_dobot_yaw_deg=180.0, lever_gain=1.0)
+    res_lev = compute_dobot_dock_compensation(-0.69, -1.67, -2.04, cfg_lev)
+    assert abs(res_lev.dy_dobot_mm) > 2.5
 
 
 def test_yesterday_real_int5_pose_compensation() -> None:
@@ -57,7 +72,7 @@ def test_yesterday_real_int5_pose_compensation() -> None:
 
 
 def test_safety_clamp_rejects_excessive_xy_and_yaw() -> None:
-    cfg = DockCompensationConfig(max_xy_comp_mm=12.0, max_yaw_comp_deg=5.0)
+    cfg = DockCompensationConfig(max_xy_comp_mm=12.0, max_yaw_comp_deg=5.0, lever_gain=1.0)
     bad_xy = compute_dobot_dock_compensation(20.0, 0.0, cfg.ref_dyaw_deg, cfg)
     assert bad_xy.safe is False
     assert "XY compensation" in bad_xy.reason

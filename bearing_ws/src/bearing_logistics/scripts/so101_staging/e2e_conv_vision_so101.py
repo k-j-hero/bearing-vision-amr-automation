@@ -92,18 +92,37 @@ print(json.dumps(best[1] if best else None))
 
 
 def move_conv_mm(rp5: paramiko.SSHClient, mm: float) -> dict:
+    udp_tgt = os.environ.get("TELEMETRY_UDP_TARGET", "192.168.110.135:5102")
     cmd = f"""python3 -u - <<'PY'
-import sys, json
+import sys, json, socket, time
 sys.path.insert(0, "/home/rp5/conveyor_staging/20261222")
 from conveyor_driver import RealGpiodDriver, load_config
+_tgt = {udp_tgt!r}
+_sk = None
+_ad = None
+if _tgt and ":" in _tgt:
+    try:
+        _h, _p = _tgt.rsplit(":", 1); _ad = (_h.strip(), int(_p.strip()))
+        _sk = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); _sk.setblocking(False)
+    except Exception:
+        _sk = None
+def _emit(st, reg1, tmm):
+    if _sk is None or _ad is None: return
+    try:
+        _sk.sendto(json.dumps({{"type":"conveyor","ts":round(time.time(),4),"state":st,"reg1":int(reg1),"target_mm":round(float(tmm),2)}}, separators=(",",":")).encode(), _ad)
+    except Exception:
+        pass
 cfg = load_config("/home/rp5/conveyor_staging/20261222/conveyor_config.json", "/home/rp5/conveyor_staging/20261222/conveyor_calib.json")
 steps = int(round({mm} * float(cfg["motion"]["steps_per_mm"])))
 drv = RealGpiodDriver(cfg)
 try:
+    _emit("MOVING", 1, {mm})
     res = drv.move_one_step(steps)
+    _emit("DONE" if res.ok else "FAULT", 3 if res.ok else 2, {mm})
     print(json.dumps({{"ok": res.ok, "steps": res.steps_done, "elapsed_s": round(res.elapsed_s, 3)}}))
 finally:
     drv.close()
+    if _sk is not None: _sk.close()
 PY"""
     _, out, _ = rp5.exec_command(cmd, timeout=25)
     txt = out.read().decode().strip().splitlines()
@@ -128,6 +147,11 @@ from so101_jog_teach import STSBus, load_calib
 from so101_jump_hover_test import move_sync_settled
 from so101_run_pocket import trim_deadband
 from so101_movel_anchor import CALIB_PATH, IK_JSON_PATH, SO101Kinematics, URDF_PATH
+try:
+    from telemetry_udp import UdpTelemetryEmitter as _UdpEm
+    _em = _UdpEm("192.168.55.100:5102")
+except Exception:
+    _em = None
 
 ids, limits = load_calib(CALIB_PATH)
 kin = SO101Kinematics(URDF_PATH, CALIB_PATH)
@@ -174,6 +198,12 @@ def step(lbl, tgt, dwell=0.12, do_trim=False, t_rounds=5, t_max=16, check=False)
     if ok and do_trim:
         act, comp = trim_deadband(bus, ids, tgt, limits, rounds=t_rounds, tol_tk=1, max_comp_tk=t_max, speed=90)
         lag = max((abs(a - t) for a, t in zip(act[:5], tgt[:5]) if a is not None), default=-1)
+    # Non-blocking UDP telemetry (zero extra UART reads)
+    if _em is not None and all(v is not None for v in act[:6]):
+        try:
+            _em.emit_so101(act, [float(r) for r in kin.ticks_to_q(act[:5])] + [0.0])
+        except Exception:
+            pass
     if check and all(v is not None for v in act[:5]):
         pt = kin.fk(kin.ticks_to_q(tgt[:5]))[:3, 3] * 1000.0
         pa = kin.fk(kin.ticks_to_q(act[:5]))[:3, 3] * 1000.0

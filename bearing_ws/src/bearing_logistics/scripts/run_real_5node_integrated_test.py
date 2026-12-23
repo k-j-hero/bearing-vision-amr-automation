@@ -306,10 +306,20 @@ dev.clear_alarms()
 dev._set_queued_cmd_start_exec()
 def wq(idx, tmo=25.0):
     ts = time.monotonic()
+    last_emit = 0.0
     while time.monotonic() - ts < tmo:
         try:
             if int(dev._get_queued_cmd_current_index()) >= idx: return True
         except Exception: pass
+        # Stream live Dobot joints at ~8 Hz inside the SAME serial thread (zero collision)
+        now_m = time.monotonic()
+        if udp_sock is not None and (now_m - last_emit) >= 0.12:
+            last_emit = now_m
+            try:
+                ps = dev.get_pose()
+                _emit((ps.position.x, ps.position.y, ps.position.z), ps.position.r, j_deg=(ps.joints.j1, ps.joints.j2, ps.joints.j3, ps.joints.j4))
+            except Exception:
+                pass
         time.sleep(0.03)
     return False
 def mv(x, y, z, r=0.0):
@@ -366,7 +376,7 @@ CPID=$!
 ros2 run bearing_logistics aruco_dock_detector_node.py --ros-args \\
   -p image_topic:=/camera/image_raw -p camera_info_topic:=/camera/camera_info \\
   -p calibration_yaml:=$CALIB -p marker_id:=10 -p marker_size_m:=0.050 \\
-  -p target_dx_m:=0.19808 >/tmp/det_pre.log 2>&1 &
+  -p target_dx_m:=0.19869 >/tmp/det_pre.log 2>&1 &
 DPID=$!
 sleep 2.2
 timeout 6 python3 -u -c "
@@ -410,10 +420,11 @@ def tb3_run_outbound_and_wait_return(
     side_mm: float = 400.0,
     turn_deg: float = -90.0,
     timeout_s: float = 240.0,
+    telemetry_udp: str = "",
 ) -> tuple[bool, float, float, int, dict[str, float]]:
     """Run TB3 L-shaped outbound (-40cm -> turn right 90° -> -40cm), wait for MES button, then return + 2-Stage imp1 dock."""
     tb3_py = f"""
-import math, time, json, sys, rclpy
+import math, socket, time, json, sys, rclpy
 sys.path.insert(0, '/home/turtlebot2/bearing_tb3')
 import today_imp1_20261222 as imp1
 
@@ -422,6 +433,37 @@ node = imp1.Imp1TwoStageNode()
 t0 = time.monotonic()
 while (node.odom_pose is None) and time.monotonic() - t0 < 8.0:
     rclpy.spin_once(node, timeout_sec=0.05)
+
+# Non-blocking 10 Hz relative odom UDP stream (origin = docking seat start pose)
+_udp_tgt = {telemetry_udp!r}
+_udp_sk = None
+_udp_ad = None
+if _udp_tgt and ':' in _udp_tgt:
+    try:
+        _h, _p = _udp_tgt.rsplit(':', 1)
+        _udp_ad = (_h.strip(), int(_p.strip()))
+        _udp_sk = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        _udp_sk.setblocking(False)
+    except Exception:
+        _udp_sk = None
+_o0 = tuple(node.odom_pose) if node.odom_pose is not None else (0.0, 0.0, 0.0)
+_tb3_st = ['MOVING']
+def _emit_odom():
+    if _udp_sk is None or _udp_ad is None or node.odom_pose is None:
+        return
+    try:
+        x, y, yw = node.odom_pose
+        dx0, dy0 = x - _o0[0], y - _o0[1]
+        c0, s0 = math.cos(-_o0[2]), math.sin(-_o0[2])
+        rx = dx0 * c0 - dy0 * s0
+        ry = dx0 * s0 + dy0 * c0
+        ryaw = math.degrees(math.atan2(math.sin(yw - _o0[2]), math.cos(yw - _o0[2])))
+        msg = {{'type': 'tb3', 'ts': round(time.time(), 4), 'state': _tb3_st[0], 'odom': [round(rx, 4), round(ry, 4), round(ryaw, 2)]}}
+        _udp_sk.sendto(json.dumps(msg, separators=(',', ':')).encode('utf-8'), _udp_ad)
+    except Exception:
+        pass
+node.create_timer(0.10, _emit_odom)
+_emit_odom()
 
 # 1) Outbound L-shape: reverse 40cm -> turn right 90° (-90°) -> reverse 40cm
 print('TB3_OUTBOUND_START', flush=True)
@@ -461,7 +503,7 @@ out = {{
     'yaw_err_deg': float(fin.get('yaw_err_ref_deg', 0.0)),
     'dx_mm': float(fin.get('dx_mm', 0.0)),
     'dy_mm': float(fin.get('dy_mm', 0.0)),
-    'dyaw_deg': float(fin.get('dyaw_deg', -0.83)),
+    'dyaw_deg': float(fin.get('dyaw_deg', -1.19)),
     'dock_ms': dock_ms,
 }}
 print('TB3_DOCK_JSON=' + json.dumps(out), flush=True)
@@ -482,7 +524,7 @@ ros2 run camera_ros camera_node --ros-args -p width:=640 -p height:=480 >/tmp/ca
 ros2 run bearing_logistics aruco_dock_detector_node.py --ros-args \\
   -p image_topic:=/camera/image_raw -p camera_info_topic:=/camera/camera_info \\
   -p calibration_yaml:=$CALIB -p marker_id:=10 -p marker_size_m:=0.050 \\
-  -p target_dx_m:=0.19808 >/tmp/det_int.log 2>&1 &
+  -p target_dx_m:=0.19869 >/tmp/det_int.log 2>&1 &
 ros2 run bearing_logistics twist_mux_node.py >/tmp/mux_int.log 2>&1 &
 sleep 2.2
 set +e
@@ -537,7 +579,7 @@ exit $EXIT_RC
     raw_pose = {
         "dx_mm": float(dock_info.get("dx_mm", 0.0)),
         "dy_mm": float(dock_info.get("dy_mm", 0.0)),
-        "dyaw_deg": float(dock_info.get("dyaw_deg", -0.83)),
+        "dyaw_deg": float(dock_info.get("dyaw_deg", -1.19)),
     }
     return (
         bool(dock_info.get("success", False)),
@@ -653,6 +695,11 @@ def park_so101_left90(rpi: paramiko.SSHClient, rpi_pw: str, state: LiveState, st
         "b = STSBus('/dev/so101')\n"
         "try:\n"
         f"    ok, pos, lag, dt_s = move_sync_settled(b, ids, {SO101_LEFT90_STANDBY_TICKS!r}, lim, speed=180, acc=18)\n"
+        "    try:\n"
+        "        from telemetry_udp import UdpTelemetryEmitter\n"
+        "        _em = UdpTelemetryEmitter('192.168.55.100:5102'); _em.emit_so101(pos); _em.close()\n"
+        "    except Exception:\n"
+        "        pass\n"
         "    print(f'SO101_PARK_POS={pos} OK={ok} LAG={lag} DT={dt_s:.2f}', flush=True)\n"
         f"    if not ok or int(pos[0]) > {SO101_LEFT90_PAN_MAX_TICK}:\n"
         "        sys.exit(3)\n"
@@ -726,6 +773,7 @@ def run_so101_ng_zone_drop(
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--pocket", default="SLOT_A_P0", help="Target pocket for OK bearings (default SLOT_A_P0)")
+    ap.add_argument("--prefill-count", type=int, default=0, help="Initial filled pocket count displayed on SLOT_A (e.g. 5 for 6/6 full demo)")
     ap.add_argument("--target-part", default="607ZZ", help="Expected OK bearing type (default 607ZZ)")
     ap.add_argument("--part-type", default="607ZZ", help="Inspected part type (overridden by --inspect-json)")
     ap.add_argument("--verdict", default="OK", choices=["OK", "NG", "NONE"], help="Inspected verdict (overridden by --inspect-json)")
@@ -740,7 +788,7 @@ def main() -> int:
     ap.add_argument("--side-mm", type=float, default=400.0)
     ap.add_argument("--turn-deg", type=float, default=-90.0)
     ap.add_argument("--no-dock-comp", action="store_true", help="Disable TB3-to-Dobot (dX,dY,dR) parking compensation")
-    ap.add_argument("--tb3-to-dobot-yaw", type=float, default=0.0, help="Rotation mapping TB3 +X -> Dobot XY (deg)")
+    ap.add_argument("--tb3-to-dobot-yaw", type=float, default=180.0, help="Rotation mapping TB3 +X -> Dobot XY (deg)")
     ap.add_argument("--r-sign", type=float, default=1.0, help="Sign mapping TB3 yaw residual -> Dobot R delta")
     ap.add_argument("--telemetry-udp", default=None, help="Optional UDP JSON telemetry target host:port (e.g. 192.168.110.135:5102)")
     ap.add_argument("--exp-tag", default="dev_test")
@@ -768,17 +816,23 @@ def main() -> int:
     rp5_pw = os.environ.get("RP5_PASS") or rpi_pw
 
     state = LiveState(args.run_id, args.exp_tag, "v2_suction_real", 6)
+    if args.prefill_count > 0:
+        state.slot_a_cnt = min(6, max(0, int(args.prefill_count)))
+        state.slot_a_fsm = "LOADING"
+        state.ok_total = state.slot_a_cnt
+        state.by_part[args.target_part] = state.slot_a_cnt
     telemetry = UdpTelemetryEmitter(args.telemetry_udp)
     telemetry.emit_inspect(
         part_type=insp_pt, verdict=insp_vd, fail_code=insp_fc,
     )
     srv = start_bridge_server(state, BRIDGE_PORT)
     print(f"[BRIDGE] Listening on http://0.0.0.0:{BRIDGE_PORT} | MES={MES_URL} | run_id={args.run_id}", flush=True)
-    # Periodic SSE heartbeat so MES shows ot_bridge_online=True
+    # Periodic SSE heartbeat + 1 Hz conveyor state UDP beacon
     stop_hb = threading.Event()
     def hb_loop():
         while not stop_hb.is_set():
             state.push()
+            telemetry.emit_conveyor("IDLE", 0, 0.0)
             stop_hb.wait(1.0)
     threading.Thread(target=hb_loop, daemon=True).start()
 
@@ -878,7 +932,7 @@ def main() -> int:
             if not park_so101_left90(rpi, rpi_pw, state, args.jetson_staging_dir):
                 return 6
             with state.lock:
-                state.slot_a_cnt = 1
+                state.slot_a_cnt = min(6, max(1, int(args.prefill_count) + 1))
                 state.ok_total += 1
                 state.by_part[route["part_type"]] = state.by_part.get(route["part_type"], 0) + 1
                 state.slot_a_fsm = "FULL_WAIT"
@@ -929,13 +983,14 @@ def main() -> int:
         assert tb3 is not None
         # Step 4-5: TB3 L-shaped outbound (-40cm -> right 90° -> -40cm) -> wait for MES button -> return + 2-Stage imp1 dock
         ok_tb3, pos_err, yaw_err, ms_tb3, raw_pose = tb3_run_outbound_and_wait_return(
-            tb3, state, back_mm=args.back_mm, side_mm=args.side_mm, turn_deg=args.turn_deg
+            tb3, state, back_mm=args.back_mm, side_mm=args.side_mm, turn_deg=args.turn_deg,
+            telemetry_udp=(args.telemetry_udp or os.environ.get("TELEMETRY_UDP_TARGET", "")),
         )
         if not ok_tb3:
             state.log_event("ERROR", "TB3_RETURN_DOCK_FAIL", step_ms=ms_tb3, fail_code="DOCK_TOL_EXCEED")
             return 4
         state.log_event("RETURN_DOCKED", "TB3_RETURN_DOCK_PASS", step_ms=ms_tb3, meta={"dock_pos_err_mm": pos_err, "dock_yaw_err_deg": yaw_err, **raw_pose})
-        telemetry.emit_tb3("DOCKED", raw_pose.get("dx_mm", 0.0), raw_pose.get("dy_mm", 0.0), raw_pose.get("dyaw_deg", 0.0))
+        telemetry.send("tb3", state="DOCKED", dx_mm=round(raw_pose.get("dx_mm", 0.0), 2), dy_mm=round(raw_pose.get("dy_mm", 0.0), 2), dyaw_deg=round(raw_pose.get("dyaw_deg", 0.0), 2), odom=[0.0, 0.0, 0.0])
 
         # Compute rigid-body Dobot deck-center compensation from TB3 final 12-frame median ArUco pose
         ret_dx, ret_dy, ret_dr = 0.0, 0.0, 0.0

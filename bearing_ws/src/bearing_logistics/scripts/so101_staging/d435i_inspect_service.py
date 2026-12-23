@@ -34,12 +34,18 @@ from bearing_size_classifier import (
 # Optional non-blocking UDP JSON telemetry (single source of truth for Part A dashboard).
 try:
     import sys as _sys
-    _PKG_ROOT = os.path.abspath(os.path.join(HERE, "..", "..")) if "HERE" in globals() else os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    _HERE_TMP = os.path.dirname(os.path.abspath(__file__))
+    _PKG_ROOT = os.path.abspath(os.path.join(_HERE_TMP, "..", ".."))
     if _PKG_ROOT not in _sys.path:
         _sys.path.insert(0, _PKG_ROOT)
     from bearing_logistics_py.telemetry_udp import UdpTelemetryEmitter as _UdpTelemetryEmitter
 except Exception:
-    _UdpTelemetryEmitter = None  # type: ignore
+    try:
+        if _HERE_TMP not in _sys.path:
+            _sys.path.insert(0, _HERE_TMP)
+        from telemetry_udp import UdpTelemetryEmitter as _UdpTelemetryEmitter  # type: ignore
+    except Exception:
+        _UdpTelemetryEmitter = None  # type: ignore
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CAM_CFG_PATH = os.path.join(HERE, "camera_config.json")
