@@ -15,7 +15,7 @@ from .evidence import dev_path, dump, metadata
 from .field_camera import FRAME_ID
 from .hardware import SERVO
 from .settings import BENCH, OFFSETS, VISION, resolution
-from .tray import pockets
+from .tray_profile import SUCTION_V2, TEAM_PRINT, profile_for
 
 # docs/08 F-A07/F-A15a. Both are strict upper bounds, in metres.
 VISION_LIMIT = .0015
@@ -142,6 +142,10 @@ def _target(pose, info, base, center, half, top):
 def calibrate(bgr, info, measurements):
     """Build a review-only offset candidate. All input lengths are metres."""
     m = measurements
+    try:
+        tray = profile_for(m)
+    except ValueError as exc:
+        raise CalibrationError(str(exc)) from exc
     uncertainty = _positive(m['measurement_uncertainty_m'], 'measurement_uncertainty_m', zero=True)
     marker = {key: m[key] for key in ('marker_side_m', 'marker_surface_z_m')}
     pose = field_pose(bgr, info, **marker)
@@ -152,9 +156,11 @@ def calibrate(bgr, info, measurements):
         raise CalibrationError('Missing or unknown bearing heights')
     heights = {part: _positive(h, part) for part, h in heights.items()}
     highest = max(heights.values())
-    if not (highest < belt and floor < BENCH['tray']['height_m']
+    if not (highest < belt and floor < tray.top_m
             and pose.origin[2] > belt+highest):
         raise CalibrationError('Invalid bearing, tray, conveyor or camera height')
+    if tray.name == SUCTION_V2 and abs(floor-tray.seat_m)+uncertainty >= TEACH_LIMIT:
+        raise CalibrationError('Measured seat height differs from suction_tray_v2')
     checks = {name: _validate_plane(pose, info, m['camera_checks'][name], z, name,
                                     uncertainty, marker['marker_side_m'])
               for name, z in (('table', 0.), ('belt', belt))}
@@ -163,7 +169,7 @@ def calibrate(bgr, info, measurements):
     _target(pose, info, base, pick, BENCH['inspection']['roi_m']/2, highest)
     offsets = dict(so101_base=base.tolist(), camera_d435i=pose.origin.tolist(),
                    conveyor_pick_zone=pick.tolist())
-    grid = np.column_stack((pockets(), [floor]*6))
+    grid = np.column_stack((tray.pockets(), [floor]*6))
     taught = {}
     if set(m['pockets_m']) != set(SLOTS):
         raise CalibrationError('Expected both slots')
@@ -186,7 +192,9 @@ def calibrate(bgr, info, measurements):
     if np.all(np.abs(np.subtract(offsets['slot_a_origin'], offsets['slot_b_origin']))[:2]
               < [BENCH['tray']['width_m'], BENCH['tray']['depth_m']]):
         raise CalibrationError('Tray footprints overlap')
-    return dict(status='candidate_only', marker=marker, workspace_offsets_m=offsets,
+    # Keep unlabelled legacy captures reproducible under apply's exact comparison.
+    profile = {'tray_profile': tray.name} if 'tray_profile' in m else {}
+    return dict(**profile, status='candidate_only', marker=marker, workspace_offsets_m=offsets,
                 vision=dict(conveyor_surface_z_m=belt, bearing_height_m=heights['608ZZ']),
                 pick_top_z_m={part: belt+h for part, h in heights.items()},
                 pockets_m=taught, tray_floor_m=floor, base_yaw_rad=yaw,
@@ -195,8 +203,9 @@ def calibrate(bgr, info, measurements):
                 camera=metadata(info))
 
 
-def template():
-    return dict(marker_side_m=None, marker_surface_z_m=None, measurement_uncertainty_m=None,
+def template(tray_profile=TEAM_PRINT):
+    tray = profile_for(dict(tray_profile=tray_profile))
+    return dict(tray_profile=tray.name, marker_side_m=None, marker_surface_z_m=None, measurement_uncertainty_m=None,
                 conveyor_surface_z_m=None, tray_floor_m=None, pick_xy_m=[None]*2,
                 bearing_heights_m={name: None for name in (*BENCH['bearings'], 'DUMMY_608')},
                 camera_checks={name: [[None]*4 for _ in range(3)] for name in ('table', 'belt')},
@@ -260,7 +269,8 @@ def main(argv=None):
     parser.add_argument('--config', type=Path,
                         help='Local real/dev_test copy of the team configuration')
     commands = parser.add_subparsers(dest='command', required=True)
-    commands.add_parser('template')
+    blank = commands.add_parser('template')
+    blank.add_argument('--tray-profile', choices=(TEAM_PRINT, SUCTION_V2), default=TEAM_PRINT)
     commands.add_parser('capture').add_argument('--serial', required=True)
     fit = commands.add_parser('fit')
     fit.add_argument('--capture', type=Path, required=True)
@@ -290,7 +300,7 @@ def main(argv=None):
                 camera.check(frame)
                 _save_capture(path, bgr, info, frame.serial)
         else:
-            result = template() if args.command == 'template' else _fit(args.capture, args.measurements)
+            result = template(args.tray_profile) if args.command == 'template' else _fit(args.capture, args.measurements)
             dump(path, result, exclusive=True)
         print(path)
     except (KeyError, ValueError, TypeError, OSError, cv2.error, yaml.YAMLError) as exc:

@@ -5,45 +5,11 @@ from pathlib import Path
 import numpy as np
 
 from bearing_workcell.evidence import dev_path, dump
+from bearing_workcell.jaw_geometry import meshes, transformed, under
 from bearing_workcell.kinematics import _rotation, TCP, solve
-from bearing_workcell.settings import BENCH, OFFSETS, SHARE, model
+from bearing_workcell.settings import BENCH, OFFSETS
 from bearing_workcell.team_tray import (BEVEL, INNER, LIP, SEAT, SLOT_H, SLOT_W,
                                         STEM_D, STEM_H, STEM_W, TOP, T, export, pockets)
-
-
-def transformed(points, origin):
-    angles = np.fromstring(origin.get('rpy'), sep=' ')
-    shift = np.fromstring(origin.get('xyz'), sep=' ')
-    return points @ _rotation(*angles).T + shift
-
-
-def meshes():
-    robot = model()
-    files = {}
-    for name in ('gripper_link', 'moving_jaw_so101_v1_link'):
-        faces = []
-        for shape in robot.findall(f'link[@name="{name}"]/collision'):
-            mesh = shape.find('geometry/mesh')
-            path = SHARE/'models/so101'/mesh.get('filename')
-            data = np.fromfile(path, offset=84, dtype=[
-                ('n', '<f4', 3), ('xyz', '<f4', (3, 3)), ('tag', '<u2')])
-            scale = np.fromstring(mesh.get('scale', '1 1 1'), sep=' ')
-            faces.append(transformed(data['xyz']*scale, shape.find('origin')))
-        files[name] = np.concatenate(faces)
-    hinge = robot.find('joint[@name="gripper"]')
-    if hinge.find('axis').get('xyz') != '0 0 1':
-        raise ValueError('Expected SO-101 Z hinge')
-    return files['gripper_link'], files['moving_jaw_so101_v1_link'], hinge.find('origin')
-
-
-def under(tris, z):
-    """Vertices of each triangle clipped at z. Include crossings on long edges."""
-    tri = tris[tris[:, :, 2].min(axis=1) <= z]
-    low = tri[:, :, 2] <= z
-    face, index = np.where(low != np.roll(low, -1, axis=1))
-    a = tri[face, index]
-    v = tri[face, (index+1) % 3] - a
-    return np.vstack((tri[low], a + v*((z-a[:, 2])/v[:, 2])[:, None]))
 
 
 def check_jaws():

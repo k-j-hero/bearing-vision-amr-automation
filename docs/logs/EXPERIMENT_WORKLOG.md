@@ -746,6 +746,15 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
 - **라이브 Gazebo `ESTOP` 경합 검증 (`g3_estop_live_01`)**: `RECOVERING_LOAD` 직후 `ESTOP` → **`/cmd_vel` `150ms` 이후 비영(0) 샘플 `0/10`**, `interrupted_slots=[SLOT_A: HANDOVER_LOCKED]` 유지, `ESTOP` 래치 중 `START` 거부(`accepted=False`), `CLEAR_ESTOP → CONFIRM_RECOVERY` → `IDLE (recovery_ms=488)` 및 이중 적재 차단 확인.
 - **추가 발견 (내일 실물 도킹 튜닝 참고)**: `precision_dock_core.py` 최종 미세 보정(`lin_x = 0.4 * dx_m`)이 `dx=+10.05mm`에서 `0.004 m/s`를 출력해 정지 마찰 데드존 아래에 멈추는 케이스(`hypot=11.50mm > 10.0mm`) 확인 — 실물 Waffle Pi(OpenCR/Dynamixel)에서도 최소 구동 속도 하한(`min_lin_x ≈ 0.015~0.02 m/s`) 검토 필요.
 
+## 2026-12-20 · 파트 A · PR #9 흡착 트레이와 SO-101 적재 호환성
+
+- **형상** · `22b0351`과 `db6e597`의 트레이 v2·데크 v3 모델용 STL은 각각 같은 파일 내용에 권한만 달랐다. 병합본 `fd77bf2`에서 두 파일 모두 `100644`로 정리됐다. 트레이 125 × 90 × 24 mm, 데크 개구부 128 × 93 mm로 중앙 정렬 시 한쪽 여유는 1.5 mm다.
+- **기존 자세** · B 데모의 개도 0.18 rad, 안착면 위 4 mm에서 해제하는 자세를 SO-101 집게 메시와 대조했다. SLOT_A 0번 포켓의 Y=−27.1 mm, Z=22.5 mm 단면에서 가동 집게와 외벽이 606·607ZZ는 1.070 mm, 608ZZ는 0.929 mm 겹쳤다.
+- **A 형상 검사** · [트레이 검사](../../bearing_ws/src/bearing_workcell/FIELD_TRAY.md)에서 두 슬롯 × 6포켓 × 3규격의 36건과 설치 위치·엔코더 반올림을 바꾼 288건이 통과했다. 최소 내경 방향 여유는 각각 0.243 mm와 0.235 mm, 집게와 외벽 여유는 2.908 mm와 1.491 mm다. 설치 편차 시험은 반올림 외 수평 오차 0.15 mm를 가정했다.
+- **티칭 검사** · 합성 자료로 현장 양식, 트레이 검사 보고서와 보정 후보를 연결했다. 해제 높이 3.35 mm의 모의 티칭에서 개도 0.100 및 0.105 rad는 각각 적재 36건과 NG 3건이 통과했다. 0.105 rad에서 최소 외벽 여유는 0.994 mm, 하강 중 최소 포켓 여유는 0.019 mm였다. 0.10501 및 0.18 rad, 잘못된 포켓 배열·높이와 누락된 외벽 검사는 거부했다.
+- **회귀** · 로컬 기준과 PR #9 병합본에 A 수정분을 각각 적용한 별도 폴더에서 ROS 2 Humble 패키지 5개를 빌드했다. 두 구성 모두 루프백에서 A 1,812건, B 46건이 통과했다. 출력 수축, 집게 파지력·퇴피, 인접 부품과의 실제 간섭, 실물 안착과 도킹은 확인하지 않았다.
+- **반올림 대조** · 같은 합성 티칭에서 해제 목표를 설계값 3.40 mm로 설정하면 606ZZ의 SLOT_A 3번에서 엔코더 반올림 후 수평 오차가 0.3157 mm로 0.3 mm 상한을 넘어 거부됐다. 3.35 mm 사례의 최대 수평 오차는 0.2851 mm다. 현장에서 목표 높이를 일괄 변경하지 않고 실제 축과 포켓별 경로를 검증한다.
+
 ## 2026-12-21 · 파트 B · ③ 별도 RPi5 Docker 환경 구축 및 실물 Dobot Magician 스모크 테스트 완료
 
 - **환경 구성 (`192.168.110.135`, RPi5 8GB · Debian 13 trixie)**: RPi5의 Ubuntu 22.04 커널 호환 리스크 및 기존 SD카드 보존을 위해 호스트는 유지하고 `docker.io 26.1.5` + `chrony` + `bearing-rpi-master:humble`(`ros:humble-ros-base` ARM64, `rmw_cyclonedds_cpp`, `ROS_DOMAIN_ID=42`, `--net=host --device=/dev/dobot`) 컨테이너 구성 (`bearing_interfaces` + `bearing_logistics` `colcon build 0.60s`).

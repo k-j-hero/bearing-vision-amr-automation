@@ -4,13 +4,17 @@ import json
 from math import tau
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from bearing_workcell import field_arm, field_routes as review
 from bearing_workcell.field_cycle import STAGES
+from bearing_workcell.jaw_geometry import NORMALS, jaw_support, meshes, transformed, under
+from bearing_workcell.kinematics import TCP, _rotation
 from bearing_workcell.settings import ARM, BENCH, CFG, OFFSETS
+from bearing_workcell.tray_profile import SUCTION_V2, TEAM_PRINT
 from bearing_workcell.tray_policy import MAX_XY_ERROR_MM
-from route_examples import example, print_report
+from route_examples import _pose, example, print_report
 
 
 @pytest.fixture(autouse=True)
@@ -31,6 +35,98 @@ def test_encoder_fk_for_every_destination(dummy):
     assert all(0 < r['fk_xy_mm'] <= MAX_XY_ERROR_MM for r in checked['cases'])
     assert all(r['release_gap_mm'] > 0 for r in checked['cases'])
     json.dumps(checked, allow_nan=False)
+
+
+def _suction_example(opened=.10):
+    """Synthetic encoder readings only. The feeder opening stays wider than the tray opening."""
+    survey, routes, axes = example()
+    survey.update(tray_profile=SUCTION_V2, tray_floor_m=.011)
+    fit = survey['print_fit']
+    fit.update(tray_profile=SUCTION_V2, handle_error_mm=.5)
+    for slot in review.SLOTS:
+        x, y, z = OFFSETS[slot.lower()+'_origin']
+        survey['pockets_m'][slot] = [
+            [x+dx, y+dy, z+.011] for dy in (-.027, .027) for dx in (-.035, 0., .035)]
+    for key, route in routes.items():
+        part, slot, index = key
+        clear = (*route.clear_rad[:-1], opened)
+        steps = dict(route.steps)
+        steps['RETRACT_CLEAR'] = clear
+        if slot != 'NG_ZONE':
+            tx, ty, seat = survey['pockets_m'][slot][index]
+            # Synthetic measured release 0.05 mm under the nominal drop, within z_error_mm.
+            lower = seat+BENCH['bearings'][part][2]/2+(fit['drop_mm']-.05)/1000
+            for stage, z in [('TRANSFER', .054), ('INSERT', .027), ('LOWER', lower),
+                             ('RELEASE', lower), ('WITHDRAW', .027), ('RAISE', .054)]:
+                steps[stage] = (*_pose(tx, ty, z), steps[stage][-1])
+        for stage in ('ABOVE', 'RELEASE', 'WITHDRAW', 'RAISE'):
+            if stage in steps:
+                steps[stage] = (*steps[stage][:-1], opened)
+        routes[key] = replace(route, clear_rad=clear, steps=tuple(steps.items()))
+    return survey, routes, axes
+
+
+@pytest.mark.parametrize('opened', [.100, .105])
+def test_v2_wall_screen_includes_both_slots_and_full_opening_sweep(opened):
+    checked = review.validate_routes(*_suction_example(opened))
+    assert checked['tray_profile'] == SUCTION_V2 and not checked['motion_authorized']
+    assert (checked['tray_routes'], checked['ng_routes']) == (36, 3)
+    cases = [r['descent'] for r in checked['cases'] if r['slot'] != 'NG_ZONE']
+    assert len(cases) == 36 and all(r['jaw_wall_mm'] > 0 for r in cases)
+
+
+def test_v2_rejects_excess_opening_before_and_after_encoder_rounding():
+    # Independently clip the actual moving finger at Z=22.5 mm for the demo's
+    # 608ZZ release height. At the leftmost pocket the wall starts at X=-60.2 mm.
+    _, moving, hinge = meshes()
+    finger = (transformed(moving@_rotation(0., 0., .18).T, hinge)-TCP)*[-1., -1., 1.]
+    clipped = under(finger, .0225-(.011+.0069/2+.004))
+    assert -.035+clipped[:, 0].min() < -.0602
+    for angle in (.10501, .18):
+        with pytest.raises(ValueError, match='Gripper opening'):
+            review.validate_routes(*_suction_example(opened=angle))
+
+
+def test_swept_support_bounds_include_actual_finger_mesh():
+    fixed, moving, hinge = meshes()
+    extent, radius = jaw_support(.02, .105)
+    for q in np.linspace(.02, .105, 9):
+        finger = transformed(moving@_rotation(0., 0., q).T, hinge)
+        points = np.concatenate((fixed, finger)).reshape(-1, 3)-TCP
+        assert np.all(points@NORMALS.T <= extent+1e-12)
+        assert np.linalg.norm(points, axis=1).max() <= radius+1e-12
+
+
+@pytest.mark.parametrize('fault', ['missing_profile', 'wrong_profile', 'wrong_grid',
+                                   'seat', 'rim', 'no_wall_bound', 'wall', 'z_error'])
+def test_v2_rejects_inconsistent_surveys_or_wall_interference(fault):
+    survey, routes, axes = _suction_example()
+    fit = survey['print_fit']
+    match = 'tray profiles'
+    if fault == 'missing_profile':
+        del fit['tray_profile']
+    elif fault == 'wrong_profile':
+        survey['tray_profile'] = TEAM_PRINT
+    elif fault == 'wrong_grid':
+        survey['pockets_m']['SLOT_A'][0][1] += .011
+        match = 'pocket identity'
+    elif fault == 'seat':
+        survey['tray_floor_m'] = .0024
+        match = 'seat height'
+    elif fault == 'rim':
+        fit['rim_z_mm']['SLOT_B/3'] = 24.
+        match = 'pocket heights'
+    elif fault == 'no_wall_bound':
+        fit['handle_error_mm'] = np.nan
+        match = 'wall error bound'
+    elif fault == 'wall':
+        fit['handle_error_mm'] = 2.
+        match = 'gripper clearance'
+    else:
+        fit['z_error_mm'] = 3.5
+        match = 'release height'
+    with pytest.raises(ValueError, match=match):
+        review.validate_routes(survey, routes, axes)
 
 
 @pytest.mark.parametrize('fault', ['missing', 'ng', 'partial_dummy', 'required_dummy', 'identity',
