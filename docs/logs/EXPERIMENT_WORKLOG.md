@@ -1054,6 +1054,9 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
   - TB3 도킹 오차: `demo_baseline` **`8.60mm / 2.51°`** → `demo_imp1` **`2.45mm / 0.65°`** → `demo_full_6slot_final` **`2.24mm / 0.05°`** (`-74.0%` 위치 오차, `-98.0%` 각도 오차).
 - **공식 실험 데이터 Export**: `logs/exp/demo_full_6slot_final/{runs.csv,events.jsonl}` (`runs=2, events=9`), `logs/exp/demo_ng_clips/{runs.csv,events.jsonl}` (`runs=3, events=7`).
 - **하드웨어 인수인계 완료**: 실물 영상 5종·실물 사진 3장·백업 설정 파일 확인 후 `SO-101 LEFT90 (pan=1035)`, `Dobot RIGHT90 (Y=-180.0mm)` 안전 대기 상태로 인수인계 가능 확인.
+- **발표 UI 마감 (`digital_twin/index.html`, `mes_app/frontend/src/{App.vue,style.css}`)**:
+  - 3D 디지털 트윈 v2: Bright Studio 테마(`#edf2f7` 스튜디오 + 화이트 글래스 HUD) 전환 및 실측 `NG_APPROACH`/`NG_ZONE` 티칭 좌표(`12/23`) 동기화(`76510dd`).
+  - 경량 MES: `API-14`/`API-15` XSS-safe 마크다운 뷰어(`.md-view`, 외부 라이브러리 `0건`) 및 `health-brief` `전체 실험 (ALL)` 코호트 선택 드롭다운 추가(`bearing_logistics 69/69`, `mes_app 10/10`, `npm run build` 통과).
 
 
 
