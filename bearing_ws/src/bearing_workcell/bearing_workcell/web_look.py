@@ -25,7 +25,6 @@ CUP = 59.7                          # suction cup beyond the taught flange, radi
 CONVEYOR = (191.4, -131.)
 BELT_TOP = 58.                      # above the table
 POCKETS = [(x, y) for y in (-27, 27) for x in (35, 0, -35)]     # part B's P0..P5 on a tray
-NG = (215., 340.)
 MARKER_DX, CAMERA_X, CAMERA_Z = 198.08, 140., 103.     # docking camera in front of the body origin
 BODY_X = 4.2                        # tray deck centre in front of the body origin
 PARK_TICKS = (1024, 1750, 2250, 3050, 1056, 2280)      # SO-101 left 90 deg, DEC-068
@@ -47,23 +46,24 @@ def layout():
     config = logistics_share()/'config'
     taught = yaml.safe_load((config/'dobot_teach_real.yaml').read_text())
     poses = json.loads((config/'so101_12pockets_ik_real.json').read_text())['poses']
+    reject = json.loads((config/'so101_teach_real.json').read_text())['poses']['NG_ZONE']
 
     def cup(flange):
         r = hypot(*flange[:2])
         return np.array(DOBOT)+np.array(flange[:2])*(r+CUP)/r
 
-    def jaws(name):
-        return 1000*kinematics.forward([(t-2048)*2*pi/4096 for t in poses[name][:5]])[0][:2]
+    def jaws(ticks):
+        return 1000*kinematics.forward([(t-2048)*2*pi/4096 for t in ticks[:5]])[0][:2]
     trays = {s: cup(taught['slots_mm'][s]) for s in ('SLOT_A', 'SLOT_B')}
-    p = np.array([jaws(f'{s}_P{i}_PLACE') for s in trays for i in range(6)])
+    p = np.array([jaws(poses[f'{s}_P{i}_PLACE']) for s in trays for i in range(6)])
     q = np.array([at+xy for at in trays.values() for xy in POCKETS])
     h = (p-p.mean(0)).T @ (q-q.mean(0))                 # rigid fit
     yaw = atan2(h[0, 1]-h[1, 0], h[0, 0]+h[1, 1])
     turn = rot(yaw=yaw)[:2, :2]
     base = q.mean(0)-turn @ p.mean(0)
     seat = taught['tb3_dock_mm'][2]-taught['slots_mm']['SLOT_A'][2]
-    return dict(a=trays['SLOT_A'], b=trays['SLOT_B'], arm=base, yaw=yaw, pick=base+turn @ jaws('CONV_PICK'),
-                dock=cup(taught['tb3_dock_mm']), seat=seat)
+    return dict(a=trays['SLOT_A'], b=trays['SLOT_B'], arm=base, yaw=yaw, pick=base+turn @ jaws(poses['CONV_PICK']),
+                ng=base+turn @ jaws(reject), dock=cup(taught['tb3_dock_mm']), seat=seat)
 
 
 def apply():
@@ -74,8 +74,8 @@ def apply():
     BENCH['base_yaw_rad'] = float(at['yaw'])
     marker = at['dock']+[CAMERA_X+MARKER_DX, 0]
     OFFSETS.update(so101_base=m(at['arm']), dobot_base=m(DOBOT), slot_a_origin=m(at['a']), slot_b_origin=m(at['b']),
-                   conveyor_pick_zone=m(at['pick'], BELT_TOP), ng_zone=m(NG), tb3_dock_deck=m(at['dock'], at['seat']),
-                   dock_marker_wall=m(marker), table_height_abs=TOP/1000)
+                   conveyor_pick_zone=m(at['pick'], BELT_TOP), ng_zone=m(at['ng']),
+                   tb3_dock_deck=m(at['dock'], at['seat']), dock_marker_wall=m(marker), table_height_abs=TOP/1000)
 
 
 class Rest(field_look.Rest):
@@ -132,7 +132,7 @@ class Scenery(Fixtures):
         for i in range(17):
             self.part('mat_line', (-225+35*i, 145, TOP+.42), (.9, 420, .1), 'b0bbc6')
             self.part('mat_line', (55, -65+26.25*i, TOP+.42), (560, .9, .1), 'b0bbc6')
-        x, y = NG
+        x, y, _ = (1000*v for v in OFFSETS['ng_zone'])
         self.part('ng', (x, y, TOP+2), (88, 68, 4), 'dc2626')
         corners = [(x+sx*44, y+sy*34, TOP+6) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
         for a, b in zip(corners, corners[1:]+corners[:1]):

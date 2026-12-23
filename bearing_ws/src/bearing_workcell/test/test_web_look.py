@@ -25,7 +25,8 @@ def test_layout_is_close_to_the_numbers_on_the_page():
     assert at['arm'] == pytest.approx((242.8, 169.7), abs=13) and degrees(at['yaw']) % 360 == pytest.approx(173.6, abs=1)
     cx, cy = look.CONVEYOR
     assert abs(at['pick'][0]-cx) < 40 and at['pick'][1]-cy < 140 and at['pick'][1]-1000*twin_cell.FEED_M-cy > -147
-    assert at['dock'] == pytest.approx((-132., 435.6), abs=.1) and at['seat'] == pytest.approx(3)
+    assert at['dock'] == pytest.approx((-133.95, 435.09), abs=.1) and at['seat'] == pytest.approx(3)
+    assert at['ng'] == pytest.approx((219., 333.8), abs=.1)             # part B's taught NG_ZONE, 12/23
 
 
 def test_taught_pockets_end_on_the_drawn_trays(web):

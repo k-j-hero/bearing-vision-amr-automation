@@ -1919,3 +1919,10 @@ Windows에서 복원한 피킹·공정 시험과 Ubuntu의 가상 센서, 실물
 - **발표 UI 마감 (`digital_twin/index.html`, `mes_app/frontend/src/{App.vue,style.css}`)**:
   - 3D 디지털 트윈 v2: Bright Studio 테마(`#edf2f7` 스튜디오 + 화이트 글래스 HUD) 전환 및 실측 `NG_APPROACH`/`NG_ZONE` 티칭 좌표(`12/23`) 동기화(`76510dd`).
   - 경량 MES: `API-14`/`API-15` XSS-safe 마크다운 뷰어(`.md-view`, 외부 라이브러리 `0건`) 및 `health-brief` `전체 실험 (ALL)` 코호트 선택 드롭다운 추가(`bearing_logistics 69/69`, `mes_app 10/10`, `npm run build` 통과).
+
+### 2026-12-23 파트 B 최신 티칭값에 맞춘 Gazebo 웹 화면 (Part A)
+
+- **현상** · 파트 B 병합 후 `test_web_look.py` 1건 실패(1,974건 통과). `376fbca`에서 `tb3_dock_mm`이 (14.01, 210.99)에서 (12.51, 210.50)으로 바뀌었으나 시험 기댓값은 이전 좌표였다.
+- **조치** · 도킹 기댓값을 (-133.95, 435.09) mm로 바꿨다. `web_look.py`의 불량 자리는 고정 추정값 (215, 340) mm 대신 파트 B `so101_teach_real.json`의 `NG_ZONE` 티칭 자세로 계산한다. 결과는 (219.0, 333.8) mm.
+- **범위** · 표시 화면만 바뀐다. 실물 동작용 좌표와 파트 B 파일은 바꾸지 않았다.
+- **결과** · 파트 A 시험 1,975건 통과, 6건 건너뜀. Gazebo 화면을 직접 띄워 보지는 않았다.
