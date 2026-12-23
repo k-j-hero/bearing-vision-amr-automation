@@ -603,6 +603,14 @@
 - **결정** · `bearing_logistics/scripts/jetson_hil_bridge.py`에 이중 워커(`local` ↔ TCP `:5035` ↔ `usb` 노드명 `part_a_usb_camera`, `ParticipantIndex=20`)를 구현해 상단 D435i JPEG(640×360)와 `/cell/inspect` RPC만 USB-C로 중계한다. `sim_full_cell_node.py`의 `use_jetson_inspect:=true` 플래그로 활성화하며, 오프라인 시 `false` 기본값으로 동작한다.
 - **범위** · `sim/dev_test` 전용이며 Jetson 원본 코드·가중치는 수정하지 않는다.
 
+## DEC-065 · 파트 B 흡착 트레이 v2 기준으로 SO-101 실측과 적재 검사 분리
+
+- **일자·담당** · 2026-12-20 · 파트 A
+- **배경** · [PR #9](https://github.com/k-j-hero/bearing-vision-amr-automation/pull/9)의 흡착 트레이에 T자 지그의 32 × 32 mm 포켓 간격을 적용하면 중심이 11.00~11.40 mm 어긋난다. 안착 높이도 두 지그가 1.1 mm 다르다.
+- **고려한 대안** · 공용 피치를 일괄 변경하면 이전 보정 자료와 개방형 모의 지그의 기준도 바뀐다. 티칭 허용 오차를 넓히면 다른 지그의 좌표를 통과시킬 수 있다.
+- **결정** · 새 현장 양식에는 B의 `suction_tray_v2`를 사용한다. [치수 기준](../../bearing_ws/src/bearing_workcell/bearing_workcell/tray_profile.py)은 피치 35 × 54 mm, 안착면 11 mm, 포켓 림 18 mm, 외벽 24 mm다. 보정 후보와 트레이 실측 자료의 종류 및 포켓 좌표를 대조하고 검토한 B STL의 해시를 확인한다. 이전 무표기 실측 자료는 `team_print`로 유지한다.
+- **적용 범위** · A의 [현장 티칭 검사](../../bearing_ws/src/bearing_workcell/FIELD_ROUTES.md)는 v2 적재 구간 개도의 검사 상한을 0.105 rad로 두고 엔코더 반올림, 두 집게의 회전 범위와 외벽 여유를 확인한다. 실물 구동값은 현장 측정과 별도 검토를 거쳐야 한다. B의 데모와 기존 모의 지그, 공용 설정은 유지한다.
+
 ## DEC-065 · 베어링 규격 판정과 외관 불량 검사의 2단계 역할 분리 (OpenCV 치수 + ROI 크롭 YOLO 2분류)
 
 - **일자·담당** · 2026-12-22 · 강주호 · 파트 B

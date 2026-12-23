@@ -21,6 +21,7 @@ from .field_server import FieldCell, STOP
 from .field_vision import Detector, digest, validate_evaluation
 from .settings import BENCH, CFG, OFFSETS, SHARE, timeout
 from .tray_policy import HOLD_MS, MAX_XY_ERROR_MM, check_xy_error_mm
+from .tray_profile import SUCTION_V2, V2_SHA256, V2_STL, profile_for
 
 STATE = '/cell/state'
 READY = '/workcell/field_ready'
@@ -153,6 +154,14 @@ def check_print(report, survey):
             or policy['residual_accepted'] is not True):
         raise ValueError('Recheck the measured tray with the active release policy')
     result = report['corrected']
+    profile = profile_for(survey)
+    if profile != profile_for(report) or profile != profile_for(result['inputs']):
+        raise ValueError('Tray profiles disagree across calibration and print checks')
+    required = {'bore', 'jaw_neighbour', 'jaw_handle', 'withdraw_opening'}
+    if profile.name == SUCTION_V2:
+        if report.get('export_sha256', {}).get(V2_STL) != V2_SHA256:
+            raise ValueError('Expected the reviewed v2 tray mesh')
+        required.update(('jaw_wall', 'part_wall', 'part_handle', 'jaw_slot', 'jaw_bottom'))
     od = result['max_od_mm']
     if (report.get('source') != 'measured' or report.get('od_source') != 'lot_max'
             or result['rejected'] or result['tick_sampling'] or set(od) != set(BENCH['bearings'])
@@ -182,12 +191,17 @@ def check_print(report, survey):
             for part in od:
                 check = checks[label, part]
                 limits = check['margins_mm']
+                if profile.name == SUCTION_V2:
+                    angle = check.get('open_rad')
+                    if (type(angle) not in (int, float) or not 0 < angle <= profile.open_limit_rad):
+                        raise ValueError('Unverified v2 gripper opening at '+label)
                 if (check['risks'] or check['target_mm'] != site
-                        or not {'bore', 'jaw_neighbour', 'jaw_handle', 'withdraw_opening'} <= limits.keys()
-                        or not all(isfinite(v) and v > 0 for v in limits.values())
+                        or not required <= limits.keys()
+                        or not all(type(v) in (int, float) and isfinite(v) and v > 0 for v in limits.values())
                         or not row['bore_mm'] > od[part]+2*xy_error_mm):
                     raise ValueError('Unverified fit at '+label)
-    return dict(xy_error_mm=xy_error_mm, max_od_mm=od, drop_mm=result['drop_mm'],
+    return dict(tray_profile=profile.name, handle_error_mm=result['inputs']['handle_error_mm'],
+                xy_error_mm=xy_error_mm, max_od_mm=od, drop_mm=result['drop_mm'],
                 z_error_mm=result['inputs']['z_error_mm'],
                 rim_z_mm={key: p['rim_z_mm'] for key, p in pockets.items()},
                 bore_mm={key: p['bore_mm'] for key, p in pockets.items()})

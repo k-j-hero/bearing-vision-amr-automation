@@ -20,7 +20,9 @@ ros2 interface show bearing_workcell_interfaces/srv/VerifyPlace
 
 ```bash
 site=logs/dev/site
-python3 -m bearing_workcell.field_host template "$site"
+python3 -m bearing_workcell.field_host template "$site" --tray-profile suction_tray_v2
+python3 bearing_ws/src/bearing_workcell/tools/field_tray.py --folder "$site/tray" --tray-profile suction_tray_v2
+cp -n "$site/tray/measurements-template.json" "$site/tray-measurements.json"
 ```
 
 **별도 현장 배포본**에서는 `bash integration/init_site.sh`로 통합 양식을 만든다. 더미 포함 시험은 처음부터 `--require-dummy`를 추가한다. 출력된 `SITE=logs/dev/site-…/measure` 경로를 2절의 설치 자료 폴더로 사용한다.
@@ -43,8 +45,7 @@ pkg=bearing_ws/src/bearing_workcell
 read -r -p '설치 자료 폴더 > ' site
 cfg="$site/measured.yaml"
 survey="$site/candidate.json"
-python3 "$pkg/tools/check_team_tray.py" --out "$site/tray"
-python3 "$pkg/tools/field_tray.py" --folder "$site/tray" \
+python3 "$pkg/tools/field_tray.py" --folder "$site/tray" --tray-profile suction_tray_v2 --config "$cfg" \
   --measurements "$site/tray-measurements.json" --max-od "$site/lot-max-od-mm.json"
 tray="$site/tray/preflight-measured.json"
 common=(--config "$cfg" --axes "$site/axes.json" --survey "$survey" --tray "$tray")

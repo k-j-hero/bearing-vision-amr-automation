@@ -16,9 +16,10 @@ from .field_calibration import SLOTS, TEACH_LIMIT
 from .field_cycle import INSERT_STAGES, Route, STAGES
 from .hardware import SERVO
 from .hil_action import PARTS, part_height
+from .jaw_geometry import NORMALS, SLOPE, jaw_support
 from .kinematics import TCP, _frames, _rotation, forward
 from .settings import ARM, BENCH, CFG, OFFSETS
-from .team_tray import STEM_H, TOP, pockets
+from .tray_profile import SUCTION_V2, profile_for
 from .tray_policy import check_xy_error_mm
 
 
@@ -66,6 +67,7 @@ def _pick_error_mm(part, xyz):
 
 
 def _survey(survey):
+    profile = profile_for(survey)
     offsets = survey['workspace_offsets_m']
     for key in ('so101_base', 'conveyor_pick_zone', 'slot_a_origin', 'slot_b_origin'):
         if not np.array_equal(_xyz(offsets[key]), OFFSETS[key]):
@@ -74,19 +76,23 @@ def _survey(survey):
         raise ValueError('No measured SO-101 base yaw')
     rot = _rotation(0, 0, survey['base_yaw_rad'])
     floor = survey['tray_floor_m']
-    if not _number(floor) or not 0 < floor < TOP:
+    if not _number(floor) or not 0 < floor < profile.top_m:
         raise ValueError('Invalid tray seat height')
     if survey['vision']['conveyor_surface_z_m'] != offsets['conveyor_pick_zone'][2]:
         raise ValueError('Survey conveyor and pick heights differ')
     fit = survey['print_fit']
+    if profile != profile_for(fit):
+        raise ValueError('Survey and print fit use different tray profiles')
     check_xy_error_mm(fit['xy_error_mm'])
     drop, z_error = fit['drop_mm'], fit['z_error_mm']
-    if not all(map(_number, (drop, z_error))) or not 0 < z_error < drop < (TOP-floor)*1000:
+    if not all(map(_number, (drop, z_error))) or not 0 < z_error < drop < (profile.top_m-floor)*1000:
         raise ValueError('Invalid measured release height or uncertainty')
     uncertainty = survey['measurement_uncertainty_m']
     if not _number(uncertainty) or not 0 <= uncertainty < TEACH_LIMIT:
         raise ValueError('Missing or excessive field measurement uncertainty')
-    seat_grid = pockets()
+    if profile.name == SUCTION_V2 and abs(floor-profile.seat_m)+uncertainty >= TEACH_LIMIT:
+        raise ValueError('Measured seat height differs from suction_tray_v2')
+    seat_grid = profile.pockets()
     targets = {('NG_ZONE', -1): _xyz(OFFSETS['ng_zone'])}
     for slot in SLOTS:
         origin = _xyz(offsets[slot.lower()+'_origin'])
@@ -94,6 +100,12 @@ def _survey(survey):
             seat = _xyz(measured)
             if dist(seat, origin+[*xy, floor])+uncertainty >= TEACH_LIMIT:
                 raise ValueError(f'Check surveyed pocket identity {slot}/{i}')
+            if profile.name == SUCTION_V2:
+                rim = fit['rim_z_mm'][f'{slot}/{i}']
+                if (not _number(rim) or rim/1000 <= seat[2]
+                        or abs(rim/1000-origin[2]-profile.top_m)+uncertainty >= TEACH_LIMIT
+                        or abs(seat[2]-origin[2]-profile.seat_m)+uncertainty >= TEACH_LIMIT):
+                    raise ValueError(f'Check suction_tray_v2 pocket heights at {slot}/{i}')
             targets[slot, i] = seat
     return _xyz(offsets['so101_base']), rot, targets
 
@@ -125,14 +137,8 @@ def _encoded(route, axes, bounds):
     return clear, stages
 
 
-def _descent(stages, base, rotation, offset, target, height, fit, label, bore, od):
-    """Screen a carried cylinder at <= one encoder tick per axis per sample.
-
-    This models concurrent joint interpolation between encoder-rounded commands.
-    A measured endpoint residual and the change in centre along the path are
-    separate terms. The motor controller need not follow this interpolation.
-    """
-    path = ['TRANSFER']+(['INSERT'] if 'INSERT' in stages else [])+['LOWER']
+def _trajectory(stages, path):
+    """Concurrent interpolation between rounded targets, at most one tick per axis."""
     segments = []
     for a, b in zip(path, path[1:]):
         start, end = np.array(stages[a][:5]), np.array(stages[b][:5])
@@ -146,6 +152,54 @@ def _descent(stages, base, rotation, offset, target, height, fit, label, bore, o
         turn[:, 0, 1] = -np.sin(angle)
         turn[:, 1, 0] = np.sin(angle)
         frames = frames @ origin @ turn
+    return samples, frames
+
+
+def _wall_margin(route, stages, profile, fit, base, rotation, jaw_tolerance):
+    """Screen the nominal taught approach, release and withdrawal against the v2 wall."""
+    path = [key for key in ('TRANSFER', 'INSERT', 'LOWER', 'RELEASE', 'WITHDRAW', 'RAISE')
+            if key in stages]
+    angles = [stages[key][-1] for key in path]
+    requested = [q[-1] for key, q in route.steps if key in path]
+    if max(angles+requested) > profile.open_limit_rad:
+        raise ValueError('Gripper opening exceeds the suction_tray_v2 limit')
+    shape_error = fit['handle_error_mm']
+    if not _number(shape_error) or shape_error <= 0:
+        raise ValueError('Missing measured wall error bound')
+    extent, radius = jaw_support(min(angles)-jaw_tolerance, max(angles)+jaw_tolerance)
+    samples, frames = _trajectory(stages, path)
+    origin = np.asarray(OFFSETS[route.slot.lower()+'_origin'])
+    tcp = base-origin+(frames[:, :3, 3]+frames[:, :3, :3]@TCP)@rotation.T
+    # Bound motion between samples by the sum of joint arc lengths to the
+    # nearest sample. All distances and the four support planes are in metres.
+    links = np.array([np.linalg.norm(t[:3, 3]) for t in _frames()[0]])
+    reach = links[::-1].cumsum()[::-1]-links+np.linalg.norm(TCP)+radius
+    arc = np.max(abs(np.diff(samples, axis=0))@reach)/2
+    tool = rotation@frames[:, :3, :3]
+    reference = np.eye(3)
+    reference[0, 0] = reference[1, 1] = np.sign(tool[0, 0, 0])
+    tilt = radius*np.linalg.norm(NORMALS@(tool-reference), axis=2)
+    # Stay within the straight portion of both X walls, including the four
+    # rounded corners. Ignore the extra space in the top chamfer.
+    x, y = profile.wall_half_m
+    walls = np.repeat([x, y-profile.wall_corner_m], 2)
+    uncertainty = (shape_error+fit['xy_error_mm']+SLOPE*(shape_error+fit['z_error_mm']))/1000
+    projected = tcp@NORMALS.T+extent+tilt+arc*np.linalg.norm(NORMALS, axis=1)
+    margin = np.min(walls-projected-SLOPE*profile.height_m-uncertainty)
+    if not isfinite(margin) or margin <= 0:
+        raise ValueError('Insufficient gripper clearance at the suction_tray_v2 wall')
+    return float(margin*1000)
+
+
+def _descent(stages, base, rotation, offset, target, height, fit, label, bore, od):
+    """Screen a carried cylinder at <= one encoder tick per axis per sample.
+
+    This models concurrent joint interpolation between encoder-rounded commands.
+    A measured endpoint residual and the change in centre along the path are
+    separate terms. The motor controller need not follow this interpolation.
+    """
+    path = ['TRANSFER']+(['INSERT'] if 'INSERT' in stages else [])+['LOWER']
+    samples, frames = _trajectory(stages, path)
     local = frames[:, :3, 3]+frames[:, :3, :3] @ (TCP+offset)
     centres = 1000*(base+local @ rotation.T)
     axis = frames[:, :3, 2] @ rotation.T
@@ -165,9 +219,10 @@ def _descent(stages, base, rotation, offset, target, height, fit, label, bore, o
                 max_rim_drift_mm=float(max(delta)))
 
 
-def _geometry(route, survey, stages, base, rotation, target):
+def _geometry(route, survey, stages, base, rotation, target, jaw_tolerance):
     """Validate taught endpoints and screen the nominal loaded tray descent."""
     part, slot = route.part, route.slot
+    profile = profile_for(survey)
     pick = _xyz(route.pick_m)
     top = survey['pick_top_z_m'][part]
     belt = OFFSETS['conveyor_pick_zone'][2]
@@ -210,7 +265,7 @@ def _geometry(route, survey, stages, base, rotation, target):
     drop = held['LOWER']
     is_ng = slot == 'NG_ZONE'
     for stage in ('TRANSFER', 'RAISE'):
-        clearance = target[2] if is_ng else OFFSETS[slot.lower()+'_origin'][2]+TOP+STEM_H
+        clearance = target[2] if is_ng else OFFSETS[slot.lower()+'_origin'][2]+profile.height_m
         if (held[stage][2]-height/2 <= clearance or held[stage][2] <= drop[2]
                 or dist(held[stage][:2], target[:2]) >= TEACH_LIMIT):
             raise ValueError(f'Expected vertical placement clearance at {stage}')
@@ -242,6 +297,8 @@ def _geometry(route, survey, stages, base, rotation, target):
             raise ValueError('Insufficient radial clearance at release')
         descent = _descent(stages, base, rotation, offset, target, height, fit, label,
                            min(bore, BENCH['tray']['pocket_diameter_m']*1000), od)
+        if profile.name == SUCTION_V2:
+            descent['jaw_wall_mm'] = _wall_margin(route, stages, profile, fit, base, rotation, jaw_tolerance)
     return dict(part=part, slot=slot, index=route.index, fk_xy_mm=float(xy_mm), descent=descent,
                 release_gap_mm=float(bottom_mm), pick_offset_mm=_pick_error_mm(part, route.pick_m))
 
@@ -280,13 +337,15 @@ def validate_routes(survey, routes, axes, *, require_dummy=False):
                 if clear is not None and start != clear:
                     raise ValueError('Different RETRACT_CLEAR between routes')
                 clear = start
-                rows.append(_geometry(route, survey, stages, base, rotation, targets[key[1:]]))
+                rows.append(_geometry(route, survey, stages, base, rotation, targets[key[1:]],
+                                      axes[-1].tolerance_tick*_TICK))
             except (ValueError, TypeError, KeyError, IndexError, OverflowError, ArmFault) as exc:
                 raise ValueError(f'{key}: {exc}') from exc
     except (TypeError, KeyError, IndexError, OverflowError) as exc:
         raise ValueError(f'Invalid route inputs: {exc}') from exc
     ng = sum(r['slot'] == 'NG_ZONE' for r in rows)
-    return dict(routes_checked=len(rows), tray_routes=len(rows)-ng, ng_routes=ng, dummy=dummy,
+    return dict(tray_profile=profile_for(survey).name, routes_checked=len(rows),
+                tray_routes=len(rows)-ng, ng_routes=ng, dummy=dummy,
                 motion_authorized=False, endpoints_only=False, cases=rows)
 
 
