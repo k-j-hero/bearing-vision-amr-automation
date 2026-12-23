@@ -6,17 +6,17 @@
 <title>베어링 검사·AMR 물류 셀 3D 디지털 트윈 v2 (실측 + 안전 인터록 + NG_ZONE)</title>
 <style>
   :root {
-    --bg: #0c1118;
-    --panel: rgba(15, 22, 33, 0.90);
-    --panel-strong: rgba(12, 18, 28, 0.96);
-    --border: rgba(148, 163, 184, 0.22);
-    --text: #e2e8f0;
-    --muted: #94a3b8;
-    --accent: #38bdf8;
-    --ok: #34d399;
-    --warn: #fbbf24;
-    --ng: #f87171;
-    --purple: #c084fc;
+    --bg: #edf2f7;
+    --panel: rgba(255, 255, 255, 0.90);
+    --panel-strong: rgba(255, 255, 255, 0.96);
+    --border: rgba(15, 23, 42, 0.14);
+    --text: #0f172a;
+    --muted: #475569;
+    --accent: #0284c7;
+    --ok: #059669;
+    --warn: #d97706;
+    --ng: #dc2626;
+    --purple: #7c3aed;
   }
   * { box-sizing: border-box; }
   html, body {
@@ -32,7 +32,7 @@
     border: 1px solid var(--border);
     border-radius: 10px;
     padding: 10px 12px;
-    box-shadow: 0 12px 32px rgba(0,0,0,0.48);
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
     z-index: 10;
   }
   #hud-left { top: 12px; left: 12px; width: 292px; max-height: calc(100vh - 24px); overflow-y: auto; }
@@ -58,7 +58,7 @@
     display: flex; gap: 5px; align-items: center; flex-wrap: wrap; justify-content: center;
     max-width: calc(100vw - 640px); padding: 7px 10px;
   }
-  h1 { font-size: 13px; margin: 0 0 2px 0; color: #fff; letter-spacing: -0.2px; }
+  h1 { font-size: 13px; margin: 0 0 2px 0; color: #0f172a; letter-spacing: -0.2px; }
   .sub { font-size: 10.5px; color: var(--muted); margin-bottom: 8px; }
   .sec { border-top: 1px solid var(--border); padding-top: 7px; margin-top: 7px; }
   .sec-title {
@@ -68,64 +68,64 @@
   }
   .row { display: flex; gap: 4px; flex-wrap: wrap; }
   button {
-    background: rgba(51, 65, 85, 0.78); color: var(--text);
-    border: 1px solid var(--border); border-radius: 6px;
+    background: rgba(241, 245, 249, 0.95); color: var(--text);
+    border: 1px solid rgba(15, 23, 42, 0.18); border-radius: 6px;
     padding: 4.5px 7.5px; font-size: 10.5px; cursor: pointer;
     transition: all 0.14s ease; white-space: nowrap;
   }
-  button:hover { background: rgba(71, 85, 105, 0.96); border-color: var(--accent); }
-  button.active { background: rgba(56, 189, 248, 0.25); border-color: var(--accent); color: #fff; font-weight: 600; }
-  button.ok.active { background: rgba(52, 211, 153, 0.22); border-color: var(--ok); }
-  button.ng { border-color: rgba(248,113,113,0.45); color: #fecaca; }
-  button.ng:hover, button.ng.active { background: rgba(220, 38, 38, 0.30); border-color: var(--ng); color: #fff; }
-  button.warn { border-color: rgba(251,191,36,0.45); color: #fde68a; }
-  button.warn:hover, button.warn.active { background: rgba(217, 119, 6, 0.30); border-color: var(--warn); color: #fff; }
+  button:hover { background: #e2e8f0; border-color: var(--accent); }
+  button.active { background: rgba(2, 132, 199, 0.14); border-color: var(--accent); color: #0369a1; font-weight: 700; }
+  button.ok.active { background: rgba(5, 150, 105, 0.14); border-color: var(--ok); color: #047857; }
+  button.ng { border-color: rgba(220, 38, 38, 0.42); color: #b91c1c; }
+  button.ng:hover, button.ng.active { background: rgba(220, 38, 38, 0.14); border-color: var(--ng); color: #991b1b; }
+  button.warn { border-color: rgba(217, 119, 6, 0.42); color: #b45309; }
+  button.warn:hover, button.warn.active { background: rgba(217, 119, 6, 0.14); border-color: var(--warn); color: #92400e; }
   .toggle-list { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 8px; }
-  label.chk { display: flex; align-items: center; gap: 5px; cursor: pointer; font-size: 10.5px; color: #cbd5e1; }
+  label.chk { display: flex; align-items: center; gap: 5px; cursor: pointer; font-size: 10.5px; color: #334155; }
   label.chk input { accent-color: var(--accent); margin: 0; }
   .kv { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 1.5px 0; font-size: 10.5px; }
   .kv .k { color: var(--muted); }
-  .kv .v { color: #f8fafc; font-family: "Consolas", monospace; text-align: right; }
+  .kv .v { color: #0f172a; font-family: "Consolas", monospace; text-align: right; }
   .badge {
     display: inline-block; padding: 1.5px 6px; border-radius: 99px;
     font-size: 9.5px; font-weight: 700; letter-spacing: 0.2px;
   }
-  .badge-ok { background: rgba(52,211,153,0.18); color: var(--ok); border: 1px solid rgba(52,211,153,0.35); }
-  .badge-warn { background: rgba(251,191,36,0.18); color: var(--warn); border: 1px solid rgba(251,191,36,0.35); }
-  .badge-ng { background: rgba(248,113,113,0.22); color: #fecaca; border: 1px solid rgba(248,113,113,0.45); }
-  .badge-info { background: rgba(56,189,248,0.18); color: #bae6fd; border: 1px solid rgba(56,189,248,0.35); }
-  .badge-muted { background: rgba(100,116,139,0.20); color: #cbd5e1; border: 1px solid rgba(148,163,184,0.25); }
+  .badge-ok { background: rgba(5,150,105,0.14); color: #047857; border: 1px solid rgba(5,150,105,0.35); }
+  .badge-warn { background: rgba(217,119,6,0.14); color: #b45309; border: 1px solid rgba(217,119,6,0.35); }
+  .badge-ng { background: rgba(220,38,38,0.14); color: #b91c1c; border: 1px solid rgba(220,38,38,0.38); }
+  .badge-info { background: rgba(2,132,199,0.12); color: #0369a1; border: 1px solid rgba(2,132,199,0.35); }
+  .badge-muted { background: rgba(100,116,139,0.14); color: #475569; border: 1px solid rgba(100,116,139,0.28); }
   .note {
-    background: rgba(251, 191, 36, 0.09); border: 1px solid rgba(251,191,36,0.28);
-    border-radius: 6px; padding: 6px 8px; font-size: 10px; line-height: 1.42; color: #fde68a;
+    background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(217,119,6,0.32);
+    border-radius: 6px; padding: 6px 8px; font-size: 10px; line-height: 1.42; color: #92400e;
   }
   .note-ng {
-    background: rgba(248, 113, 113, 0.09); border: 1px solid rgba(248,113,113,0.30);
-    border-radius: 6px; padding: 5px 8px; font-size: 10px; line-height: 1.4; color: #fecaca;
+    background: rgba(16, 185, 129, 0.10); border: 1px solid rgba(5,150,105,0.32);
+    border-radius: 6px; padding: 5px 8px; font-size: 10px; line-height: 1.4; color: #065f46;
     margin-top: 6px;
   }
   .slot-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
   .slot-card {
-    background: rgba(30, 41, 59, 0.55); border: 1px solid var(--border);
+    background: rgba(248, 250, 252, 0.92); border: 1px solid var(--border);
     border-radius: 7px; padding: 6px 7px;
   }
   .slot-card .st-name { font-weight: 700; font-size: 10.5px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px; }
-  .slot-card .st-fsm { font-family: "Consolas", monospace; font-size: 9.5px; color: #cbd5e1; }
+  .slot-card .st-fsm { font-family: "Consolas", monospace; font-size: 9.5px; color: #475569; }
   .kpi-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 5px; }
-  .kpi { background: rgba(30,41,59,0.52); border: 1px solid var(--border); border-radius: 6px; padding: 4px 3px; text-align: center; }
-  .kpi .num { font-family: "Consolas", monospace; font-size: 13px; font-weight: 700; color: #fff; }
+  .kpi { background: rgba(248,250,252,0.92); border: 1px solid var(--border); border-radius: 6px; padding: 4px 3px; text-align: center; }
+  .kpi .num { font-family: "Consolas", monospace; font-size: 13px; font-weight: 700; color: #0f172a; }
   .kpi .lbl { font-size: 9px; color: var(--muted); }
   .log-box {
-    background: rgba(8, 12, 18, 0.86); border: 1px solid var(--border);
+    background: rgba(248, 250, 252, 0.96); border: 1px solid var(--border);
     border-radius: 6px; padding: 5px 6px; max-height: 120px; overflow-y: auto;
-    font-family: "Consolas", monospace; font-size: 9.3px; line-height: 1.38; color: #cbd5e1;
+    font-family: "Consolas", monospace; font-size: 9.3px; line-height: 1.38; color: #334155;
   }
-  .log-line { border-bottom: 1px dashed rgba(148,163,184,0.12); padding: 2px 0; }
+  .log-line { border-bottom: 1px dashed rgba(15,23,42,0.12); padding: 2px 0; }
   .log-line:last-child { border-bottom: none; }
-  .log-line.ok { color: #6ee7b7; }
-  .log-line.ng { color: #fca5a5; }
-  .log-line.warn { color: #fde68a; }
-  .log-line.info { color: #7dd3fc; }
+  .log-line.ok { color: #047857; }
+  .log-line.ng { color: #b91c1c; }
+  .log-line.warn { color: #b45309; }
+  .log-line.info { color: #0369a1; }
   details { margin-top: 6px; }
   summary { cursor: pointer; font-size: 10px; font-weight: 700; color: var(--accent); user-select: none; padding: 2px 0; }
   .slider-row { display: grid; grid-template-columns: 50px 1fr 44px; gap: 5px; align-items: center; margin: 2.5px 0; font-size: 10px; }
@@ -136,7 +136,7 @@
   #loading {
     position: fixed; inset: 0; display: flex; flex-direction: column;
     align-items: center; justify-content: center; gap: 10px;
-    background: rgba(12, 17, 24, 0.97); z-index: 99; color: #e2e8f0;
+    background: rgba(237, 242, 247, 0.96); z-index: 99; color: #0f172a;
   }
   .spinner {
     width: 34px; height: 34px; border: 3px solid rgba(56,189,248,0.22);
@@ -173,7 +173,7 @@
 
   <div id="coord-note" class="note" style="margin-top:7px;">계산 중...</div>
   <div class="note-ng">
-    <strong>NG_ZONE 안전 가드:</strong> 실물 <code>NG_APPROACH / NG_ZONE</code>은 아직 미티칭입니다. 뷰어의 <code>NG_ZONE</code> 동작은 <b>URDF 기반 추정 미리보기</b>이며, 실기에서는 미저장 시 <code>RC=3</code>으로 즉시 차단됩니다.
+    <strong>NG_ZONE 실물 티칭 완료 (12/23):</strong> <code>NG_APPROACH=[2974,1835,2434,2899,2013]</code> / <code>NG_ZONE=[3010,2020,2452,2737,2013]</code> 실측 반영. 3종 동적 보정 투하(픽 <code>0.68~1.26mm</code>, 투하 <code>0.31~1.00mm</code>) 검증 완료.
   </div>
 
   <div class="sec">
@@ -416,21 +416,21 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 0.92;
+renderer.toneMappingExposure = 1.06;
 wrap.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0c1118);
-scene.fog = new THREE.Fog(0x0c1118, 2.2, 5.2);
+scene.background = new THREE.Color(0xedf2f7);
+scene.fog = new THREE.Fog(0xedf2f7, 2.8, 6.2);
 
 const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.005, 15);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.07;
 
-// Balanced studio lighting (embedded Blender 1000W DAE light stripped in prepDAE!)
-scene.add(new THREE.HemisphereLight(0xcbe2ff, 0x263040, 0.72));
-const keyLight = new THREE.DirectionalLight(0xffffff, 1.15);
+// Crisp bright studio lighting (high contrast on bright PPT slides & projectors)
+scene.add(new THREE.HemisphereLight(0xffffff, 0xcbd5e1, 1.05));
+const keyLight = new THREE.DirectionalLight(0xffffff, 1.35);
 keyLight.position.set(1.0, 1.9, 1.2);
 keyLight.castShadow = true;
 keyLight.shadow.mapSize.set(2048, 2048);
@@ -441,7 +441,7 @@ keyLight.shadow.camera.top = d; keyLight.shadow.camera.bottom = -d;
 keyLight.shadow.bias = -0.0005;
 scene.add(keyLight);
 
-const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.40);
+const rimLight = new THREE.DirectionalLight(0xbae6fd, 0.55);
 rimLight.position.set(-1.1, 0.8, -0.9);
 scene.add(rimLight);
 
@@ -452,13 +452,13 @@ scene.add(world);
 
 const floor = new THREE.Mesh(
   new THREE.PlaneGeometry(4.0, 4.0),
-  new THREE.MeshStandardMaterial({ color: 0x131a24, roughness: 0.93, metalness: 0.05 })
+  new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.92, metalness: 0.02 })
 );
 floor.receiveShadow = true;
 world.add(floor);
 
 const gridGroup = new THREE.Group();
-const grid = new THREE.GridHelper(2.0, 20, 0x334155, 0x1e293b);
+const grid = new THREE.GridHelper(2.0, 20, 0x94a3b8, 0xcbd5e1);
 grid.rotation.x = Math.PI / 2;
 grid.position.z = 0.0005;
 gridGroup.add(grid);
@@ -644,7 +644,7 @@ const ngBorder = new THREE.LineLoop(
 ngBorder.computeLineDistances();
 ngBorder.position.set(NG_ZONE_WORLD.x, NG_ZONE_WORLD.y, 0.181);
 benchGroup.add(ngBorder);
-const ngLbl = makeLabelSprite("NG_ZONE (미티칭 · 추정 미리보기)", "#fca5a5", "rgba(45,12,18,0.92)", 0.145);
+const ngLbl = makeLabelSprite("NG_ZONE (실물 티칭 12/23)", "#fca5a5", "rgba(45,12,18,0.92)", 0.145);
 ngLbl.position.set(NG_ZONE_WORLD.x, NG_ZONE_WORLD.y, 0.220);
 benchGroup.add(ngLbl);
 
@@ -1052,8 +1052,8 @@ const TB3_BODY_CENTER_X = 0.0042;
 
 const tb3 = new THREE.Group();
 world.add(tb3);
-const tb3DarkMat = new THREE.MeshStandardMaterial({ color: 0x222831, roughness: 0.58, metalness: 0.25 });
-const tb3TireMat = new THREE.MeshStandardMaterial({ color: 0x11151b, roughness: 0.9, metalness: 0.08 });
+const tb3DarkMat = new THREE.MeshStandardMaterial({ color: 0x3b4454, roughness: 0.52, metalness: 0.22 });
+const tb3TireMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.85, metalness: 0.08 });
 const brassMat = new THREE.MeshStandardMaterial({ color: 0xd4a438, roughness: 0.35, metalness: 0.85 });
 
 const tb3BaseMesh = new THREE.Mesh(tb3BaseGeoMm, tb3DarkMat);
@@ -1338,8 +1338,10 @@ let currentMode = "real";
 let slotAPos = new THREE.Vector3();
 let slotBPos = new THREE.Vector3();
 let tb3DockPos = new THREE.Vector3();
-let ngAppPreviewTk = [900, 1950, 2150, 2900, 900, 2160];
-let ngPlcPreviewTk = [900, 2050, 2280, 2800, 900, 2160];
+let ngAppPreviewTk = [2974, 1835, 2434, 2899, 2013, 2279];
+let ngPlcPreviewTk = [3010, 2020, 2452, 2737, 2013, 2279];
+const NG_APPROACH_REAL_TK = [2974, 1835, 2434, 2899, 2013, 2279];
+const NG_ZONE_REAL_TK = [3010, 2020, 2452, 2737, 2013, 2279];
 
 function applyLayout(mode) {
   currentMode = mode;
@@ -1409,9 +1411,22 @@ function applyLayout(mode) {
   guideR.position.set(guideX, tb3DockPos.y + 0.184, 0);
   guideR.rotation.set(0, 0, tb3Yaw);
 
-  // Solve URDF preview ticks aimed straight at NG_ZONE
-  ngAppPreviewTk = computeSo101NgPreviewTicks(0.255);
-  ngPlcPreviewTk = computeSo101NgPreviewTicks(0.215);
+  // Use real taught NG_APPROACH / NG_ZONE ticks (12/23) and align NG_ZONE pad to exact FK tip!
+  ngAppPreviewTk = [...NG_APPROACH_REAL_TK];
+  ngPlcPreviewTk = [...NG_ZONE_REAL_TK];
+  setSo101Ticks(ngPlcPreviewTk);
+  const ngTipWorld = getSo101TipInWorld();
+  NG_ZONE_WORLD.set(ngTipWorld.x, ngTipWorld.y, 0.180);
+  ngPad.position.set(NG_ZONE_WORLD.x, NG_ZONE_WORLD.y, 0.182);
+  ngBorder.position.set(NG_ZONE_WORLD.x, NG_ZONE_WORLD.y, 0.181);
+  ngLbl.position.set(NG_ZONE_WORLD.x, NG_ZONE_WORLD.y, 0.220);
+  ngDropPool.forEach((m, i) => {
+    const col = (i % 3) - 1;
+    const row = Math.floor(i / 3) - 0.5;
+    m.position.set(NG_ZONE_WORLD.x + col * 0.024, NG_ZONE_WORLD.y + row * 0.024, 0.184);
+  });
+  CAM_PRESETS.ng.tgt = [NG_ZONE_WORLD.x, 0.20, -NG_ZONE_WORLD.y];
+  CAM_PRESETS.ng.pos = [NG_ZONE_WORLD.x + 0.30, 0.44, -NG_ZONE_WORLD.y - 0.28];
 
   if (trayA.group.parent !== world) world.add(trayA.group);
   goStandby();
@@ -1511,9 +1526,9 @@ function runNgZoneDemo(onDone) {
   setConvBearingMode("ng");
   convBearing.position.set(convCenterX, convCenterY - 0.11, 0.239);
   forcedMutexOwner = "SO101";
-  setStatus("NG 분기 중", "606ZZ → NG_ZONE (미티칭 미리보기)", "badge-ng");
+  setStatus("NG 분기 중", "606ZZ → NG_ZONE (실물 티칭 12/23)", "badge-ng");
   setVision("INSPECTING...");
-  showBanner("NG / 이종 크기(606ZZ) → NG_ZONE 투하 미리보기 (실기 티칭 필수 · 슬롯 카운트 0 유지)", "warn");
+  showBanner("NG / 이종 크기(606ZZ) → NG_ZONE 투하 (실물 티칭 12/23 · 슬롯 카운트 0 유지)", "warn");
   appendLog("EVENT INSPECT | 606ZZ/NG (fail=NONE) -> target_slot=NG_ZONE, pocket_idx=-1", "ng");
 
   const segs = [
@@ -1523,10 +1538,10 @@ function runNgZoneDemo(onDone) {
     { dur: 0.40, lbl: "SO-101 CONV_PICK 하강", fn: u => { setSo101Ticks(lerpTk(so101Ik.poses["CONV_APPROACH"] || transitTk, pickTk, u)); } },
     { dur: 0.45, lbl: "CONV_APPROACH 리프트 (보유)", carry: true, fn: u => { setSo101Ticks(lerpTk(pickTk, so101Ik.poses["CONV_APPROACH"] || transitTk, u)); } },
     { dur: 0.45, lbl: "TRANSIT_HIGH (보유)", carry: true, fn: u => { setSo101Ticks(lerpTk(so101Ik.poses["CONV_APPROACH"] || transitTk, transitTk, u)); } },
-    { dur: 0.65, lbl: "NG_APPROACH (※ 미티칭 추정 상공)", carry: true, fn: u => { setSo101Ticks(lerpTk(transitTk, ngAppPreviewTk, u)); } },
-    { dur: 0.42, lbl: "NG_ZONE 투하 (pocket_idx=-1)", carry: true, fn: u => { setSo101Ticks(lerpTk(ngAppPreviewTk, ngPlcPreviewTk, u)); } },
-    { dur: 0.30, lbl: "GRIP_OPEN (슬롯 카운트 미증가)", showNg: true, fn: () => {} },
-    { dur: 0.42, lbl: "NG_APPROACH 상공 퇴피", fn: u => { setSo101Ticks(lerpTk(ngPlcPreviewTk, ngAppPreviewTk, u)); } },
+    { dur: 0.70, lbl: "NG_APPROACH (실물 티칭 12/23)", carry: true, fn: u => { setSo101Ticks(lerpTk(transitTk, ngAppPreviewTk, u)); } },
+    { dur: 0.85, lbl: "NG_ZONE 투하 (pocket_idx=-1)", carry: true, fn: u => { setSo101Ticks(lerpTk(ngAppPreviewTk, ngPlcPreviewTk, u)); } },
+    { dur: 0.80, lbl: "GRIP_OPEN (슬롯 카운트 미증가)", showNg: true, fn: () => {} },
+    { dur: 0.50, lbl: "NG_APPROACH 상공 퇴피", fn: u => { setSo101Ticks(lerpTk(ngPlcPreviewTk, ngAppPreviewTk, u)); } },
     { dur: 0.65, lbl: "LEFT90 안전 퇴피 (pan <= 1120)", fn: u => { setSo101Ticks(lerpTk(ngAppPreviewTk, SO101_LEFT90_TK, u)); } },
   ];
   let idx = 0, t = 0, dropped = false;
