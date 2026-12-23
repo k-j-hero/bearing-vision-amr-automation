@@ -311,9 +311,9 @@ class PrecisionDockController:
 @dataclass(frozen=True)
 class TwoStageDockConfig:
     l_cam_m: float = 0.076
-    target_dx_m: float = 0.19808     # 2026-12-22 recalibrated parked reference (n=20)
-    ref_dy_m: float = -0.00300       # 2026-12-22 recalibrated parked reference (n=20)
-    ref_dyaw_deg: float = -0.83      # 2026-12-22 recalibrated parked reference (n=20)
+    target_dx_m: float = 0.19869     # 2026-12-23 coupled watermark with Dobot TB3_DOCK [12.51,210.50,131.43] (n=20)
+    ref_dy_m: float = -0.00310       # 2026-12-23 coupled watermark (std=0.022mm)
+    ref_dyaw_deg: float = -1.19      # 2026-12-23 coupled watermark (std=0.201deg)
     slope: float = 0.02830           # d(dy_cam)/d(forward_m) = sin(alpha)
     pre_guide_dx_m: float = 0.180
     stage_dx_tol_mm: float = 12.0

@@ -1,0 +1,3 @@
+run_id,exp_tag,jig_ver,mode,record_type,part_type,verdict,total_ms,handover_wait_ms,recovery_ms,place_err_mm,dock_pos_err_mm,dock_yaw_err_deg,fail_code,timestamp
+int5_20261223_095135,demo_full_6slot_final,v2_suction_real,real,CYCLE,607ZZ,OK,68856,0,0,1.2,,,NONE,2026-12-23T09:52:56.596
+int5_20261223_095135,demo_full_6slot_final,v2_suction_real,real,BATCH,607ZZ,OK,252306,,0,,2.24,0.05,NONE,2026-12-23T09:55:48.467

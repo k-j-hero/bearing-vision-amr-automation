@@ -31,10 +31,30 @@ from bearing_size_classifier import (
     tight_crop_for_yolo,
 )
 
+# Optional non-blocking UDP JSON telemetry (single source of truth for Part A dashboard).
+try:
+    import sys as _sys
+    _HERE_TMP = os.path.dirname(os.path.abspath(__file__))
+    _PKG_ROOT = os.path.abspath(os.path.join(_HERE_TMP, "..", ".."))
+    if _PKG_ROOT not in _sys.path:
+        _sys.path.insert(0, _PKG_ROOT)
+    from bearing_logistics_py.telemetry_udp import UdpTelemetryEmitter as _UdpTelemetryEmitter
+except Exception:
+    try:
+        if _HERE_TMP not in _sys.path:
+            _sys.path.insert(0, _HERE_TMP)
+        from telemetry_udp import UdpTelemetryEmitter as _UdpTelemetryEmitter  # type: ignore
+    except Exception:
+        _UdpTelemetryEmitter = None  # type: ignore
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 CAM_CFG_PATH = os.path.join(HERE, "camera_config.json")
 BELT_CALIB_PATH = os.path.join(HERE, "belt_calib.json")
-DEFAULT_DEFECT_MODEL = os.path.join(HERE, "bearing_defect_v8s_v2_224.pt")
+DEFAULT_DEFECT_MODEL = (
+    os.path.join(HERE, "bearing_defect_v8s_v3_224.pt")
+    if os.path.exists(os.path.join(HERE, "bearing_defect_v8s_v3_224.pt"))
+    else os.path.join(HERE, "bearing_defect_v8s_v2_224.pt")
+)
 
 # Verified SO-101 base_link CONV_PICK anchor (m) from so101_12pockets_ik.json
 CONV_PICK_BASE_M = (0.0298, 0.1953, 0.0513)
@@ -53,6 +73,12 @@ class D435iInspectService(Node):
         self.v_pick = bc["v_pick_target"]
         self.glare_thresh = GLARE_FAIL_THRESHOLD
         self.defect_thresh = DEFECT_THRESHOLD
+        self._telemetry = (
+            _UdpTelemetryEmitter(os.environ.get("TELEMETRY_UDP_TARGET", ""))
+            if _UdpTelemetryEmitter is not None
+            else None
+        )
+        self._last_img_path = os.environ.get("LAST_INSPECT_IMG_PATH", os.path.join(HERE, "last_inspect.jpg"))
 
         self.classifier = BearingSizeClassifier(
             width=int(self.cam_cfg["width"]),
@@ -62,7 +88,7 @@ class D435iInspectService(Node):
             glare_thresh=self.glare_thresh,
         )
 
-        # Stage 2: YOLOv8s-cls v2 surface-defect classifier on Jetson GPU
+        # Stage 2: YOLOv8s-cls v3 (noise-robust GAIN=64) surface-defect classifier on Jetson GPU
         self._defect_model = None
         self._defect_idx = 0
         self._load_defect_model(os.environ.get("DEFECT_MODEL_PATH", DEFAULT_DEFECT_MODEL))
@@ -189,6 +215,16 @@ class D435iInspectService(Node):
                 res.fail_code = "NONE"
             res.step_ms = int((time.monotonic() - t0) * 1000)
             self.get_logger().info(f"No bearing detected (sat={sat:.4f}, verdict={res.verdict}, fail_code={res.fail_code}, {res.step_ms}ms)")
+            if self._telemetry is not None:
+                self._telemetry.emit_inspect(
+                    part_type=res.part_type,
+                    verdict=res.verdict,
+                    od_mm=0.0,
+                    p_defect=None,
+                    glare=float(res.glare_pixel_ratio),
+                    fail_code=res.fail_code,
+                    img="",
+                )
             return res
 
         # Stage 2: Surface-defect YOLO multi-frame median consensus (suppresses 1-frame noise/flicker)
@@ -234,9 +270,25 @@ class D435iInspectService(Node):
             f"u={det['u']:.1f} v={det['v']:.1f} glare={res.glare_pixel_ratio:.4f} "
             f"({res.step_ms}ms)"
         )
+        try:
+            cv2.imwrite(self._last_img_path, img, [cv2.IMWRITE_JPEG_QUALITY, 92])
+        except Exception:
+            pass
+        if self._telemetry is not None:
+            self._telemetry.emit_inspect(
+                part_type=res.part_type,
+                verdict=res.verdict,
+                od_mm=float(det["diam_mm"]),
+                p_defect=(None if p_def < 0.0 else float(p_def)),
+                glare=float(res.glare_pixel_ratio),
+                fail_code=res.fail_code,
+                img=os.path.basename(self._last_img_path),
+            )
         return res
 
     def destroy_node(self) -> bool:
+        if self._telemetry is not None:
+            self._telemetry.close()
         with self._cap_lock:
             if self._cap is not None:
                 try:

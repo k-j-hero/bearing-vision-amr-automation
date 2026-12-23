@@ -126,17 +126,6 @@ class EventIngestRow(BaseModel):
             raise ValueError(f"Invalid fail_code: {v}")
         return v
 
-    @model_validator(mode="after")
-    def _check_record_type_nulls(self) -> "RunIngestRow":
-        # Enforce docs/03 §3.1: inapplicable columns must stay null to avoid corrupting KPIs/exports
-        if self.record_type == "CYCLE":
-            if self.dock_pos_err_mm is not None or self.dock_yaw_err_deg is not None:
-                raise ValueError("CYCLE row must have null dock_pos_err_mm and dock_yaw_err_deg")
-        elif self.record_type == "BATCH":
-            if self.handover_wait_ms is not None or self.place_err_mm is not None:
-                raise ValueError("BATCH row must have null handover_wait_ms and place_err_mm")
-        return self
-
 
 class DiagnoseRequest(BaseModel):
     run_id: Optional[str] = None

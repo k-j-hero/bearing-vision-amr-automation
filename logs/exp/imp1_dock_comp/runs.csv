@@ -1,0 +1,6 @@
+run_id,exp_tag,jig_ver,mode,record_type,part_type,verdict,total_ms,handover_wait_ms,recovery_ms,place_err_mm,dock_pos_err_mm,dock_yaw_err_deg,fail_code,timestamp
+int5_20261223_081257,imp1_dock_comp,v2_suction_real,real,CYCLE,607ZZ,OK,69624,0,0,1.2,,,NONE,2026-12-22T23:14:16.151Z
+int5_20261223_081845,imp1_dock_comp,v2_suction_real,real,BATCH,607ZZ,OK,67369,,0,,3.15,0.02,NONE,2026-12-22T23:19:54.182Z
+ng_20261223_082413,imp1_dock_comp,v2_suction_real,real,CYCLE,607ZZ,NG,56070,0,0,,,,NONE,2026-12-22T23:24:13.148Z
+ng608_20261223_082629,imp1_dock_comp,v2_suction_real,real,CYCLE,608ZZ,NG,55949,0,0,,,,NONE,2026-12-22T23:26:29.124Z
+ng606_20261223_082824,imp1_dock_comp,v2_suction_real,real,CYCLE,606ZZ,NG,56635,0,0,,,,NONE,2026-12-22T23:28:24.037Z

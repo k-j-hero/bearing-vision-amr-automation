@@ -26,18 +26,18 @@
 - [x] **Feature Freeze**: 시뮬레이션 신규 기능 동결 및 `real_cell_template.yaml` / `REAL_BRINGUP_CHECKLIST.md` 전환 완료
 
 ### Gate 3 — 실물 단품 동작 및 경량 MES 연동 준비 (`12/20`)
-- [ ] **실물 검수**: `608ZZ`(10~15개), 소형 비교 규격(5~10개), NG 테스트 샘플(2~3개 분리 표기), 3D 출력 트레이·상단 가이드 실물 검수
-- [ ] **작업대 세팅 및 동결**: 상단 카메라(`1/4"-20` 클램프 암, `45~65cm`), 조명(디퓨저), 고정 `ArUco ID=0`, 정지형 공급 벨트, 도킹 후면 `50×50mm` `ArUco ID=10`(`Z=93mm`) 실물 고정
-- [ ] **단품 동작 확인**:
-  - 파트 A (Jetson + 컨베이어 RPi): 컨베이어 `Modbus :5020 reg[0..1]` 실물 4-Phase 정지 공급, `D435i` 실물 이미지 YOLO/외경 판별, SO-101 실물 티칭 *(※ 실물 Jetson USB-C HIL GPU 추론 파이프라인은 `12/20` 검증 완료)*
-  - 파트 B (별도 RPi + TB3 RPi + 노트북): **Dobot** 순수 Python 시리얼 상차/복귀, Waffle Pi 실물 SLAM/Nav2 + **4단계 도킹 루프(`twist_mux`)**, 별도 RPi 상태 머신·Edge 로거 실물 전환
-- [x] **경량 MES & 관제·진단 AI 에이전트 MVP 연동 (노트북 IT Level 3)**: `FastAPI + PostgreSQL 16(Docker) + Vue.js`에서 `runs.csv`/`events.jsonl` Store-and-Forward 멱등 적재(**실제 `docker stop/start` 단절 후 `runs=8/8, events=8/8` 유실 0·중복 0 확인**), Work Order 발행, 실시간 관제, AI 에이전트 3줄 원인 진단(**`GMS_API_KEY=""` 라이브 폴백 `10~30ms` 확인**), `pytest 11/11` 통과
+- [x] **실물 검수**: `607ZZ`(기본 OK), `608ZZ`(대규격), `606ZZ`(소규격), 표면 불량 `607ZZ NG` 샘플 및 3D 출력 트레이(`suction_tray_v2`)·상단 가이드 실물 검수 완료
+- [x] **작업대 세팅 및 동결**: 상단 D435i/Innomaker 카메라, 조명, 작업대 배치, 정지형 공급 벨트, 도킹 후면 `50×50mm` `ArUco ID=10` 실물 고정 완료
+- [x] **단품 동작 확인**:
+  - 파트 A (Jetson + 컨베이어 RP5): 컨베이어 정지 공급(직결 GPIO `e2e_conv_vision_so101.py`), `D435i` OpenCV 규격 + `YOLOv8s-cls v3` 결함 판별, SO-101 `SLOT_A_P0..P5` 및 `NG_ZONE` 티칭/동적 2D 보정 픽 검증 완료
+  - 파트 B (별도 RPi + TB3 RPi + 노트북): **Dobot** 순수 Python 시리얼 상차/복귀(커플드 보정 `[12.51, 210.50, 131.43]`), Waffle Pi **2-Stage 시각 정밀 도킹(`today_imp1_20261222.py`)**, 중앙 오케스트레이터·로거·HTTP MES 브리지 실물 전환 완료
+- [x] **경량 MES & 관제·진단 AI 에이전트 MVP 연동 (노트북 IT Level 3)**: `FastAPI + PostgreSQL 16(Docker) + Vue.js`에서 `runs.csv`/`events.jsonl` Store-and-Forward 멱등 적재(**실제 `docker stop/start` 단절 후 `runs=8/8, events=8/8` 유실 0·중복 0 확인**), Work Order 발행, 실시간 관제, AI 에이전트 3줄 원인 진단(**`GMS_API_KEY=""` 라이브 폴백 `10~30ms` 및 GMS 라이브 응답 확인**), `pytest 10/10` 통과
 
 ### Gate 4 — 실물 통합, 개선 전후 증명 및 국소 비교 확정 (`12/23`)
-- [ ] **`baseline_real` 확보**: `mode="real"` 상태에서 정지형 기준 1차 실물 기준선 측정 완료 (`logs/exp/`)
-- [ ] **개선 실험(`imp1` 등) 비교 확보**: 한 번에 한 변수(트레이/가이드 `jig_ver`, 조명/캘리브레이션, AMR 정차 가이드 등)만 변경해 전후 정량 지표(`total_ms`, `handover_wait_ms`, `place_err_mm`, `dock_pos_err_mm`, `dock_yaw_err_deg`, `recovery_ms`, `fail_code`) 비교 데이터 확보 및 **MES 전후 비교 리포트·AI 에이전트 배치 요약** 검증
-- [ ] **Physical AI 국소 비교 트랙 (3순위)**: `baseline_real` vs `imp1` 확보 후 여유 시 SO-101 정지형 Pick 구간 비교 데이터(`pai_pick_static`) 확보 *(정속 이동 픽 `pai_pick_moving`은 16일 범위 밖 Future Work 분리)*
-- [ ] **코드·기구 수정 동결**: `12/24`은 일체의 코드·기구 수정을 금지하고 전후 비교 요약표, 로그 검증, `DECISION_LOG`/`EXPERIMENT_WORKLOG` 기반 발표·포트폴리오 정리만 수행
+- [x] **`baseline` / 실물 기준선 확보**: `demo_baseline` (`8.60mm / 2.51°`) 및 `imp1_dock_comp` (`logs/exp/imp1_dock_comp/`) 확보
+- [x] **개선 실험(`imp1` / `demo_full_6slot_final` 등) 비교 확보**: `demo_imp1` (`2.45mm / 0.65°`), `demo_full_6slot` (`1.49mm / 1.21°`), **`demo_full_6slot_final` (`int5_20261223_095135`: `2.24mm / 0.05°`, `252,306ms`, `fail_code=NONE`)** 및 `demo_ng_clips` (`608ZZ`/`606ZZ`/`607ZZ NG` + `NO_PART`) 공식 `logs/exp/` 박제·MES 전후 비교 검증 완료
+- [ ] **Physical AI 국소 비교 트랙 (3순위 — Plan B로 Future Work 확정)**: 핵심 5-노드 실물 완주·발표 영상 5종 우선 완결로 `pai_pick_static`은 16일 범위 밖 Future Work로 분리 *(정속 이동 픽 `pai_pick_moving` 포함)*
+- [x] **코드·기구 수정 동결 준비 (`12/23` 실물 완료)**: 실물 장비 사용·영상 5종·사진 3장·백업 완료. `12/24`은 코드·기구 수정 없이 발표 리허설과 백업 MP4 점검만 수행
 
 ---
 

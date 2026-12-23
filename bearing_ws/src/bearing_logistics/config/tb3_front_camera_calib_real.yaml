@@ -1,0 +1,26 @@
+image_width: 640
+image_height: 480
+camera_name: tb3_front_camera
+camera_matrix:
+  rows: 3
+  cols: 3
+  data:
+  - 1299.328654323196
+  - 0.0
+  - 311.06530169222356
+  - 0.0
+  - 1292.218895897107
+  - 257.361529109141
+  - 0.0
+  - 0.0
+  - 1.0
+distortion_model: plumb_bob
+distortion_coefficients:
+  rows: 1
+  cols: 5
+  data:
+  - 0.053218961730203226
+  - 1.4842956492972836
+  - -0.0016449560475410732
+  - 0.0022261363250274673
+  - -4.333584182939327
