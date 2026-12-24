@@ -22,6 +22,7 @@ from bearing_logistics.srv import OperatorCmd
 from gazebo_msgs.srv import DeleteEntity, SpawnEntity
 from nav2_msgs.action import NavigateToPose
 import rclpy
+from rcl_interfaces.msg import ParameterType
 from rcl_interfaces.srv import GetParameters
 from rclpy.action import ActionServer
 from rclpy.callback_groups import ReentrantCallbackGroup
@@ -214,9 +215,19 @@ def run(folder, report, weights, digest):
         running.callback(lambda: close_controller(master, pool, spinner))
         try:
             params = obs.create_client(GetParameters, '/part_a_bench/get_parameters')
-            req = GetParameters.Request(names=['mode', 'route_feed', 'compressed'])
-            mode, feed, compressed = call(params, req, 'inspect_service').values
-            require(mode.string_value == 'sim' and feed.bool_value and compressed.bool_value, 'Wrong bench mode')
+            req = GetParameters.Request(names=['mode', 'route_feed', 'compressed', 'spawn_seed'])
+            mode, feed, compressed, seed = call(params, req, 'inspect_service').values
+            require(mode.string_value == 'sim' and feed.bool_value and compressed.bool_value
+                    and seed.type == ParameterType.PARAMETER_INTEGER and seed.integer_value >= -1,
+                    'Wrong bench mode or missing spawn seed')
+            report['spawn_seed'] = seed.integer_value
+            # Match the simulated inspection window to the bench, never to a predicted pose.
+            key = 'BEARING_SIM_RANDOM_ENTRY'
+            if key in os.environ:
+                resources.callback(os.environ.__setitem__, key, os.environ[key])
+            else:
+                resources.callback(os.environ.pop, key, None)
+            os.environ[key] = '1' if seed.integer_value >= 0 else '0'
             trial.guard()
             check_graph(obs, camera, started=False)
             trial.prepare_compact_park(view_check=fixture.require_clear_view)

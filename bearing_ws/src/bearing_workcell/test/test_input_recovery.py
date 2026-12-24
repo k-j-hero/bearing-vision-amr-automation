@@ -152,6 +152,56 @@ def test_route_stop_uses_bounded_previous_tread_motion(monkeypatch, distance, re
     assert belt.index == 1
 
 
+def test_mixed_feed_draws_one_seed_per_world_and_replays_every_entry(monkeypatch):
+    from pathlib import Path
+    import runpy
+
+    from launch import LaunchContext
+    from launch.actions import DeclareLaunchArgument
+    from bearing_workcell.conveyor import bearing_position, spawn_position
+
+    launcher = Path(__file__).resolve().parents[1]/'launch'/'bench.launch.py'
+    module = runpy.run_path(str(launcher))
+    resolve = module['resolve_spawn_seed']
+    context = LaunchContext()
+    for action in module['generate_launch_description']().entities:
+        if isinstance(action, DeclareLaunchArgument) and action.name == 'spawn_seed':
+            action.execute(context)
+    default = context.launch_configurations['spawn_seed']
+    draw = Mock(side_effect=[1218, 2**53-1])
+    monkeypatch.setitem(resolve.__globals__, 'randbits', draw)
+    assert resolve(default, False) == -1
+    assert resolve('-1', True) == -1
+    assert resolve('0', True) == 0
+    assert resolve(str(2**63-1), True) == 2**63-1
+    draw.assert_not_called()
+
+    def batch(seed):
+        return [spawn_position(bearing_position(0), seed, i) for i in range(18)]
+
+    first, second = resolve(default, True), resolve(default, True)
+    assert (first, second) == (1218, 2**53-1)
+    assert batch(first) != batch(second)
+    assert batch(first) == batch(resolve(str(first), True))
+    assert batch(second) == batch(resolve(str(second), True))
+    assert draw.call_count == 2
+    for value, mixed in [('-2', True), (str(2**63), True), ('0', False), ('bad', True)]:
+        with pytest.raises(ValueError):
+            resolve(value, mixed)
+
+
+def test_uniform_entry_draws_each_axis_independently(monkeypatch):
+    from bearing_workcell import conveyor
+
+    rng = Mock()
+    rng.uniform.side_effect = [.012, -.006]
+    monkeypatch.setattr(conveyor, 'Random', Mock(return_value=rng))
+    start = (0., 0., .25)
+    assert conveyor.spawn_position(start, 0, 1) == (.012, -.006, .25)
+    dx, dy = conveyor.BENCH['spawn_half_range_m']
+    assert [c.args for c in rng.uniform.call_args_list] == [(-dx, dx), (-dy, dy)]
+
+
 def test_entry_offsets_fit_tread_and_replay_by_serial():
     from bearing_workcell.conveyor import BENCH, bearing_position, spawn_position
     from bearing_workcell.geometry import conveyor

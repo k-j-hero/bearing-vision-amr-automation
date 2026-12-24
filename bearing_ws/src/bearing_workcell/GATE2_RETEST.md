@@ -157,7 +157,9 @@ ros2 launch bearing_workcell bench.launch.py mode:=sim gui:=false hil:=true \
   native_inspection:=true tray:=reference route_fixture:=true route_feed:=true belt_camera:=true
 ```
 
-무작위 투입은 첫 번째 터미널의 실행 명령 끝에 `spawn_seed:=1218`을 붙인다. 두 번째 터미널의 자동 시험은 아래 별도 명령으로 실행한다. 둘 중 하나만 설정하면 공급과 검사 범위가 달라질 수 있다. 기본 시드 `-1`은 고정 투입이다. 같은 시드와 공급 순번은 같은 위치를 재현한다.
+혼합 공급(`route_feed:=true`)은 기본값 `spawn_seed:=auto`로 월드를 시작할 때마다 시드 하나를 뽑는다. 베어링마다 X와 Y를 각각 독립 균등분포로 뽑는다. 한 회차의 구역별 개수는 다를 수 있다. 같은 순번을 재시도하면 위치가 유지된다.
+
+시작 로그의 `spawn_seed` 또는 시험 폴더 `local.json`의 같은 키를 확인한다. 첫 터미널에서 새 월드를 띄울 때 `spawn_seed:=1218`처럼 기록된 숫자를 넘기면 같은 순번의 투입 좌표가 재현된다. 이후 물리 동작과 카메라 관측에는 차이가 생길 수 있다. 기준점 고정 시험은 `spawn_seed:=-1`을 사용한다. 혼합 공급을 끄면 기존 고정 위치를 유지한다.
 
 - [모의 작업대](config/bench.yaml)의 `spawn_half_range_m`은 벨트를 가로로 보았을 때 폭 방향 X ±15 mm, 진행 방향 Y ±8 mm다. 수작업 투입을 가정한 값이다. 개방 상태의 게이트는 기존 회전축에서 배출부 쪽으로 돌리고 중심을 벨트 위 12 mm에 둔다. 실물에서는 개방 가능 여부와 고정벽 간격을 확인해야 한다.
 - 벨트 이동량은 유지한다. 투입 편차 `dx_mm`, `dy_mm`와 정지점의 중심선 기준 위치 편차 `nominal_delta_mm`, 예상 정지점 대비 이송 오차 `transport_error_mm`를 구분한다. 이송 오차와 검출 좌표 대비 실제 물체 중심 오차는 각각 기존 3 mm 한계를 적용한다. 투입 예정 좌표를 영상 분류기나 피킹 목표에 주입하지 않는다.
@@ -178,11 +180,7 @@ ros2 launch bearing_workcell bench.launch.py mode:=sim gui:=false hil:=true \
 python -u "$pkg/tools/verify_auto_line.py" --inspection-camera d435i --weights logs/dev/models/sim-mark-v1.pt
 ```
 
-무작위 투입 시험에서는 위의 기본 명령 대신 아래 한 줄을 실행한다. 확장 영역은 모의 환경에만 적용되며 명령이 끝나면 해제된다.
-
-```bash
-BEARING_SIM_RANDOM_ENTRY=1 python -u "$pkg/tools/verify_auto_line.py" --inspection-camera d435i --weights logs/dev/models/sim-mark-v1.pt
-```
+노트북 단독 시험기는 실행 중인 모의 컨베이어에서 시드를 읽어 검사 범위를 맞춘다. Jetson 연동 시험에서는 아래 절차대로 별도 검사 프로세스에 `BEARING_SIM_RANDOM_ENTRY=1`을 적용한다.
 
 시작할 때 출력한 `Automatic simulation` 뒤의 폴더를 `trial`에 지정한다. 종료 후에는 원본을 수정하지 않고 재검증할 수 있다.
 
@@ -213,7 +211,7 @@ python "$pkg/tools/audit_auto_orders.py" "$trial/central" --trial "$trial/local.
    ```bash
    ros2 launch bearing_workcell bench.launch.py mode:=sim gui:=false hil:=true \
      native_inspection:=true tray:=reference route_fixture:=true route_feed:=true \
-     belt_camera:=true spawn_seed:=1218
+     belt_camera:=true spawn_seed:=auto
    ```
 
 3. Jetson에서 전용 터미널에 검사 서비스를 띄운다. 이번 시험은 기존 모의 정사 보정 영상 한 장을 `--warmup-roi`, 해당 파일의 SHA-256을 `--warmup-sha256`으로 추가해 예열했다. 예열을 생략하면 첫 검사 지연이 달라질 수 있다.

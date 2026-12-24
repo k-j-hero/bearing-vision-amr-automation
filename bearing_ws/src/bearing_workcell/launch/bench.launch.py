@@ -1,9 +1,10 @@
 """Launch the local bench, or only Part A TF for an existing simulation."""
 from pathlib import Path
+from secrets import randbits
 from tempfile import TemporaryDirectory
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction, RegisterEventHandler, Shutdown
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, LogInfo, OpaqueFunction, RegisterEventHandler, Shutdown
 from launch.event_handlers import OnShutdown
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -11,6 +12,16 @@ from launch_ros.parameter_descriptions import ParameterValue
 
 from bearing_workcell.fixture import gazebo_arm, robot, world
 from bearing_workcell.settings import BENCH, CFG, VISION, local_only, timeout
+
+
+def resolve_spawn_seed(value, route_feed):
+    """Draw once per mixed world. Keep automatic seeds exact in JSON consumers."""
+    if value == 'auto':
+        return randbits(53) if route_feed else -1
+    seed = int(value)
+    if not -1 <= seed < 2**63 or (seed != -1 and not route_feed):
+        raise ValueError('Use auto, -1 for fixed entry or a nonnegative route_feed seed')
+    return seed
 
 
 def setup(context):
@@ -41,9 +52,7 @@ def setup(context):
     count = int(LaunchConfiguration('trial_picks').perform(context))
     route_fixture = LaunchConfiguration('route_fixture').perform(context) == 'true'
     route_feed = LaunchConfiguration('route_feed').perform(context) == 'true'
-    spawn_seed = int(LaunchConfiguration('spawn_seed').perform(context))
-    if not -1 <= spawn_seed < 2**63 or (spawn_seed != -1 and not route_feed):
-        raise ValueError('Use spawn_seed:=-1 to disable or a nonnegative seed with route_feed:=true')
+    spawn_seed = resolve_spawn_seed(LaunchConfiguration('spawn_seed').perform(context), route_feed)
     if route_feed and not (route_fixture and native):
         raise ValueError('Mixed conveyor requires route_fixture and native_inspection')
     if route_fixture and (mode != 'sim' or count or not hil):
@@ -88,6 +97,8 @@ def setup(context):
                         '--service-call-timeout', wait]),
         cell,
     ]
+    if route_feed:
+        actions.insert(0, LogInfo(msg=f'Mixed conveyor spawn_seed={spawn_seed} (replay with spawn_seed:={spawn_seed})'))
     if gui:
         actions.append(ExecuteProcess(cmd=['gzclient'], additional_env={'GAZEBO_MODEL_DATABASE_URI': ''},
                                       on_exit=Shutdown(reason='GUI closed')))
@@ -102,8 +113,8 @@ def generate_launch_description():
                               description='Auto publishes world to worktable only for the standalone bench.'),
         DeclareLaunchArgument('route_fixture', default_value='false', choices=['true','false']),
         DeclareLaunchArgument('route_feed', default_value='false', choices=['true','false']),
-        DeclareLaunchArgument('spawn_seed', default_value='-1',
-                              description='Random belt entry for route_feed. -1 fixes the nominal entry.'),
+        DeclareLaunchArgument('spawn_seed', default_value='auto',
+                              description='Mixed feed: auto draws once per run, >=0 replays, -1 fixes the centre.'),
         DeclareLaunchArgument('trial_picks', default_value='0', choices=['0', '1', '6']),
         DeclareLaunchArgument('mode', default_value=CFG['system']['mode'], choices=['sim', 'mock']),
         DeclareLaunchArgument('tray', default_value='team', choices=['team', 'reference', 'suction'],
